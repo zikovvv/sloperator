@@ -79,15 +79,24 @@ describe('a claude turn end to end (fake engine)', () => {
     expect(notices.some((notice) => /failed/.test(notice.title))).toBe(true)
   })
 
-  it('resumes its own thread on the second message', async () => {
+  it('keeps one process across messages, and a retired one resumes its own thread', async () => {
     const id = await newSession('claude')
     await h.post(`/api/session/${id}/send`, { text: 'first' }); await waitFor(finished(id))
+    const pid = JSON.parse(readFileSync(join(h.stateDir, 'running.json'), 'utf8'))[`idle:${id}`]
+    expect(pid).toBeGreaterThan(0)   // the process waits for the next message
     await h.post(`/api/session/${id}/send`, { text: 'second' })
     await waitFor(async () => (await transcript(id)).filter((item) => item.role === 'assistant').length >= 2)
-    const replies = (await transcript(id)).filter((item) => item.role === 'assistant')
-    expect(replies[0].text).toContain('resume=0'); expect(replies[1].text).toContain('resume=1')
-    // Same engine, own thread: no bridge, the prompt is just the message.
-    expect(replies[1].text).toContain('prompt=second')
+    let replies = (await transcript(id)).filter((item) => item.role === 'assistant')
+    // The same process answered: no resume, and its own thread needs no bridge, so the prompt is just the message.
+    expect(replies[1].text).toContain('resume=0'); expect(replies[1].text).toContain('prompt=second')
+    expect(JSON.parse(readFileSync(join(h.stateDir, 'running.json'), 'utf8'))[`idle:${id}`]).toBe(pid)
+    expect((await h.post(`/api/session/${id}/retire`, {})).status).toBe(200)
+    await waitFor(async () => { try { process.kill(pid, 0); return false } catch { return true } })
+    await h.post(`/api/session/${id}/send`, { text: 'third' })
+    await waitFor(async () => (await transcript(id)).filter((item) => item.role === 'assistant').length >= 3)
+    replies = (await transcript(id)).filter((item) => item.role === 'assistant')
+    expect(replies[2].text).toContain('resume=1'); expect(replies[2].text).toContain('prompt=third')
+    expect((await h.post('/api/session/nope/retire', {})).status).toBe(404)
   })
 })
 

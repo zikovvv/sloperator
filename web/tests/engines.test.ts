@@ -51,10 +51,12 @@ describe('codexArgs', () => {
 
 describe('claudeArgs', () => {
   it('resumes by id, otherwise pins a fresh session id', () => {
-    expect(claudeArgs(session({ engine: 'claude' }), 'p', 'old', 'new')).toContain('--resume')
-    const fresh = claudeArgs(session({ engine: 'claude' }), 'p', null, 'new')
+    expect(claudeArgs(session({ engine: 'claude' }), 'old', 'new')).toContain('--resume')
+    const fresh = claudeArgs(session({ engine: 'claude' }), null, 'new')
     expect(fresh).toContain('--session-id')
     expect(fresh).not.toContain('--resume')
-    expect(fresh.at(-1)).toBe('p')
+    // Messages come over stdin, one line each, so the process outlives a turn.
+    expect(fresh.slice(0, 5)).toEqual(['-p', '--input-format', 'stream-json', '--output-format', 'stream-json'])
+    expect(fresh).not.toContain('p')
   })
 })

@@ -29,8 +29,8 @@ describe('the server over its whole life', () => {
         const created = await json(await h.post(`/api/worktree/${mainID}/session`, {}))
         await h.patch(`/api/session/${created.id}`, { engine: 'claude', accessMode: 'edits', steeringMode: 'queue' })
         await h.post(`/api/session/${created.id}/send`, { text })
-        const [task] = await until(async () => (await json(await h.get('/api/tasks'))).tasks,
-          (all: any[]) => all.some((task) => task.sessionID === created.id), 'the agent')
+        const task = (await until(async () => (await json(await h.get('/api/tasks'))).tasks,
+          (all: any[]) => all.some((task) => task.sessionID === created.id), 'the agent')).find((task: any) => task.sessionID === created.id)
         return { id: created.id as string, pid: task.pid as number }
       }
       const stubborn = await session('STUBBORN')
@@ -38,8 +38,9 @@ describe('the server over its whole life', () => {
       await until(async () => alive(stubborn.pid), (still) => !still, 'the stubborn agent to be killed', 5000)
       const polite = await session('SLOW')
       await h.post(`/api/session/${polite.id}/stop`, {})
-      await until(async () => alive(polite.pid), (still) => !still, 'the polite agent to go', 5000)
-      await sleep(600)   // both escalation timers fire and find nothing to do
+      // With a grace this short the escalation reaches a polite one too; its turn ends either way.
+      await until(async () => (await json(await h.get('/api/tasks'))).tasks, (all: any[]) => !all.some((task) => task.sessionID === polite.id), 'the polite turn to end', 5000)
+      await sleep(600)   // both escalation timers fire and find nothing more to do
       expect((await h.get('/api/state')).status).toBe(200)
     } finally {
       delete process.env.ORCHESTRATOR_KILL_GRACE_MS

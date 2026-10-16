@@ -13,16 +13,18 @@ export function ActivityPanel({ sessionID, running }: { sessionID: string; runni
   const [open, setOpen] = useStoredFlag('orchestrator.activityOpen', false)
   const [now, setNow] = useState(Date.now())
 
+  const inBackground = !!activity?.background.length
   useEffect(() => {
     let live = true
     const load = () => void api.activity(sessionID)
       .then((next) => { if (live) { setActivity(next); setNow(Date.now()) } })
       .catch(() => {})
     load()
-    // Idle sessions are read once, for what their last turn did; running ones every second.
-    const timer = running ? setInterval(load, 1000) : null
+    // Idle sessions are read once, for what their last turn did; running ones every second, and
+    // ones with work still in the background every two, until it ends.
+    const timer = running ? setInterval(load, 1000) : inBackground ? setInterval(load, 2000) : null
     return () => { live = false; if (timer) clearInterval(timer) }
-  }, [sessionID, running])
+  }, [sessionID, running, inBackground])
 
   if (!activity || (!activity.tools.length && !activity.background.length && !activity.finished.length && !activity.processes.length && !activity.agents.length)) return null
   const parts = [

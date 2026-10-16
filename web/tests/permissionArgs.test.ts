@@ -12,21 +12,20 @@ describe('where Claude Code brings its prompts', () => {
   const host = 'http://127.0.0.1:1/mcp/tok'
   it('gives every session the orchestrator\'s tools, and points all but full access at the host for prompts', () => {
     for (const mode of ['edits', 'safe', 'full'] as const) {
-      const args = claudeArgs(session(mode), 'hi', null, 'new', host)
+      const args = claudeArgs(session(mode), null, 'new', host)
       expect(JSON.parse(args[args.indexOf('--mcp-config') + 1])).toEqual({ mcpServers: { orchestrator: { type: 'http', url: host } } })
       const allowed = args.indexOf('--allowedTools')
       expect(args[allowed + 1].split(',')).toEqual(['rename_session', 'list_workspace', 'update_session', 'update_worktree',
         'create_session', 'create_worktree', 'manage_folder', 'manage_stack'].map((tool) => `mcp__orchestrator__${tool}`))
-      // Both flags take lists: an option must follow, or the prompt would be read as one more entry.
+      // Both flags take lists: an option must follow, or whatever came next would be read as one more entry.
       expect(args[allowed + 2]).toMatch(/^--/)
-      expect(args.at(-1)).toBe('hi')   // the prompt stays last, where the engine reads it
     }
-    const edits = claudeArgs(session('edits'), 'hi', null, 'new', host)
+    const edits = claudeArgs(session('edits'), null, 'new', host)
     expect(edits[edits.indexOf('--permission-prompt-tool') + 1]).toBe('mcp__orchestrator__approve')
-    const full = claudeArgs(session('full'), 'hi', null, 'new', host)
+    const full = claudeArgs(session('full'), null, 'new', host)
     expect(full).toContain('--dangerously-skip-permissions')
     expect(full).not.toContain('--permission-prompt-tool')
-    const bare = claudeArgs(session('edits'), 'hi', null, 'new')   // no host given
+    const bare = claudeArgs(session('edits'), null, 'new')   // no host given
     expect(bare).not.toContain('--mcp-config'); expect(bare).not.toContain('--permission-prompt-tool')
   })
 })

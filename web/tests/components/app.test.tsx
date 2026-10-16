@@ -500,7 +500,7 @@ describe('App corners', () => {
     await mountApp(store, defaults)
     await waitFor(() => expect(screen.getByText('history')).toBeTruthy())
     cleanup(); vi.resetModules()
-    const task = { sessionID: 's1', title: 'First', engine: 'claude', worktree: 'acme', pid: 1, startedAt: Date.now(), tools: [], background: [], finished: [], processes: [] }
+    const task = { sessionID: 's1', title: 'First', engine: 'claude', running: true, worktree: 'acme', pid: 1, startedAt: Date.now(), tools: [], background: [], finished: [], processes: [] }
     // s2 has said something and is no longer running: that is what earns a dot, and ⌘⇧A goes there.
     const { calls } = await mountApp({ ...store, running: new Set(), transcripts: { ...store.transcripts, s2: [{ id: 'x', role: 'assistant', text: 'done elsewhere', timestamp: 3 }] } },
       { ...defaults, tasks: async () => ({ tasks: [task], terminals: [] }) })

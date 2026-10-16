@@ -8,7 +8,10 @@ let h: Harness
 let sessionID = ''
 const log = join(mkdtempSync(join(tmpdir(), 'orch-args-')), 'args.log')
 const json = async (response: Response) => response.json()
-const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [])
+const all = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [])
+/** How each process was started; the prompts it was then handed are logged on lines of their own. */
+const lines = () => all().filter((line) => !line.startsWith('PROMPT '))
+const prompts = () => all().filter((line) => line.startsWith('PROMPT '))
 const until = async <T,>(read: () => Promise<T>, ok: (value: T) => boolean, what: string, ms = 20_000): Promise<T> => {
   const deadline = Date.now() + ms
   for (;;) {
@@ -49,7 +52,7 @@ describe('settings changed while a turn runs', () => {
     expect(restarted).toContain('--resume fake-')
     expect(restarted).toContain('--model claude-opus-5 --effort max')
     expect(restarted).toContain('--dangerously-skip-permissions')
-    expect(restarted).toContain('Continue exactly where you left off')
+    await until(async () => prompts(), (all) => /Continue exactly where you left off/.test(all.at(-1) ?? ''), 'the continuation to be handed over')
     const transcript = await json(await h.get(`/api/transcript/${sessionID}`))
     expect(transcript.some((item: any) => item.role === 'info' && /Applying mid-turn: model claude-opus-5, effort max, access full/.test(item.text))).toBe(true)
     // The continuation is the engine's prompt, not a message the person wrote.
@@ -58,18 +61,19 @@ describe('settings changed while a turn runs', () => {
     await until(tasks, (all) => !all.some((entry) => entry.sessionID === sessionID), 'the continuation to end')
     await h.patch(`/api/session/${sessionID}`, { steeringMode: 'queue' })
     await h.post(`/api/session/${sessionID}/send`, { text: 'STALL again' })
-    await until(async () => lines(), (all) => all.length === 3, 'the second turn to start')
+    await until(tasks, (all) => all.some((entry) => entry.sessionID === sessionID), 'the second turn to start')
+    expect(lines()).toHaveLength(2)   // the same process takes the next message
     // Back to the defaults is a change too.
     await h.patch(`/api/session/${sessionID}`, { model: null, effort: null })
-    await until(async () => lines(), (all) => all.length === 4, 'the turn to restart without a model')
-    expect(lines()[3]).not.toContain('--model'); expect(lines()[3]).not.toContain('--effort')
+    await until(async () => lines(), (all) => all.length === 3, 'the turn to restart without a model')
+    expect(lines()[2]).not.toContain('--model'); expect(lines()[2]).not.toContain('--effort')
     await until(tasks, (all) => !all.some((entry) => entry.sessionID === sessionID), 'that continuation to end')
     // Another engine resumes its own way.
     await h.post(`/api/session/${sessionID}/send`, { text: 'STALL once more' })
-    await until(async () => lines(), (all) => all.length === 5, 'the third turn to start')
+    await until(tasks, (all) => all.some((entry) => entry.sessionID === sessionID), 'the third turn to start')
     await h.patch(`/api/session/${sessionID}`, { engine: 'codex' })
-    await until(async () => lines(), (all) => all.length >= 6, 'codex to take over')
-    expect(lines()[5]).toContain('exec --json')
+    await until(async () => lines(), (all) => all.length >= 4, 'codex to take over')
+    expect(lines()[3]).toContain('exec --json')
     const infos = (await json(await h.get(`/api/transcript/${sessionID}`))).filter((item: any) => item.role === 'info').map((item: any) => item.text)
     expect(infos).toContainEqual(expect.stringMatching(/Applying mid-turn: model default, effort default\./))
     expect(infos).toContainEqual(expect.stringMatching(/Applying mid-turn: engine codex/))

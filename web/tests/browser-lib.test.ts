@@ -81,7 +81,7 @@ describe('api wrappers', () => {
     }))
   })
   it('calls every route with the right method and body', async () => {
-    await api.send('s', 'hi', [{ file: 'a', line: 1, body: 'b' }]); await api.stop('s'); await api.patchSession('s', { title: 't' } as any)
+    await api.send('s', 'hi', [{ file: 'a', line: 1, body: 'b' }]); await api.stop('s'); await api.retire('s'); await api.patchSession('s', { title: 't' } as any)
     await api.deleteSession('s'); await api.newSession('w'); await api.addProject('/p'); await api.deleteProject('p')
     await api.newWorktree('p', { name: 'n' }); await api.patchWorktree('w', { name: 'n' }); await api.deleteWorktree('w'); await api.deleteWorktree('w', true)
     await api.addGroup('p', 'g'); await api.removeGroup('p', 'g'); await api.moveWorktree('w', 'g'); await api.reorderGroups('p', ['a'])

@@ -1,4 +1,4 @@
-import { mkdirSync, symlinkSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, symlinkSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { startHarness, type Harness } from './helpers/server.ts'
@@ -109,6 +109,39 @@ describe('engine output edge cases', () => {
     await h.post(`/api/session/${session.id}/stop`, {})
     await waitFor(async () => !(await json(await h.get('/api/tasks'))).body.tasks.some((task: any) => task.sessionID === session.id), 15000)
   }, 30_000)
+})
+
+describe('a Claude process that will not go', () => {
+  const engineScript = (name: string, body: string) => {
+    writeFileSync(join(h.stateDir, 'engines', name), `#!/bin/bash\necho '{"type":"system","subtype":"init","session_id":"${name}"}'\n${body}\n`, { mode: 0o755 })
+    rmSync(join(h.stateDir, 'engines/claude')); symlinkSync(join(h.stateDir, 'engines', name), join(h.stateDir, 'engines/claude'))
+  }
+  const turnOver = (id: string) => waitFor(async () => !(await json(await h.get('/api/tasks'))).body.tasks.some((task: any) => task.sessionID === id), 15000)
+  const result = `echo '{"type":"result","total_cost_usd":0,"duration_ms":1,"num_turns":1,"usage":{"input_tokens":1,"output_tokens":1}}'`
+
+  it('is killed when it ignores the end of its input, and when it stops taking messages while alive', async () => {
+    // Answers one message, then sleeps through the end of its input: retiring it has to escalate.
+    engineScript('claude-deaf', `read -r line; ${result}; sleep 60`)
+    const session = (await json(await h.post(`/api/worktree/${worktreeID}/session`, {}))).body
+    await h.patch(`/api/session/${session.id}`, { engine: 'claude' })
+    await h.post(`/api/session/${session.id}/send`, { text: 'one' })
+    await turnOver(session.id)
+    const pid = JSON.parse(readFileSync(join(h.stateDir, 'running.json'), 'utf8'))[`idle:${session.id}`]
+    expect((await h.post(`/api/session/${session.id}/retire`, {})).status).toBe(200)
+    await waitFor(async () => { try { process.kill(pid, 0); return false } catch { return true } }, 15000)
+
+    // Answers one message, then closes its input but stays alive: the next message has nowhere to go.
+    engineScript('claude-shut', `read -r line; ${result}; exec 0<&-; sleep 60`)
+    const other = (await json(await h.post(`/api/worktree/${worktreeID}/session`, {}))).body
+    await h.patch(`/api/session/${other.id}`, { engine: 'claude' })
+    await h.post(`/api/session/${other.id}/send`, { text: 'one' })
+    await turnOver(other.id)
+    await h.post(`/api/session/${other.id}/send`, { text: 'two' })
+    await waitFor(async () => (await json(await h.get(`/api/transcript/${other.id}`))).body.some((item: any) => /stopped taking messages/.test(item.text)), 15000)
+    await turnOver(other.id)
+    const items = (await json(await h.get(`/api/transcript/${other.id}`))).body
+    expect(items.filter((item: any) => item.role === 'error')).toMatchObject([{ text: expect.stringMatching(/^Process exited with status 1\nThe agent process stopped taking messages: /), canRetry: true }])
+  }, 60_000)
 })
 
 describe('terminal socket details', () => {

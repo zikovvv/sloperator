@@ -39,6 +39,7 @@ export function TasksTab({ onOpenSession, onStopSession }: {
       {data?.tasks.map((task) => <TaskCard key={task.sessionID} task={task} now={now}
                                             onOpen={() => onOpenSession(task.sessionID)}
                                             onStop={() => onStopSession(task.sessionID)}
+                                            onRetire={() => void api.retire(task.sessionID).catch((failure) => setError(failure.message))}
                                             onKill={kill} />)}
 
       {data && data.terminals.length > 0 && (
@@ -56,9 +57,9 @@ export function TasksTab({ onOpenSession, onStopSession }: {
   )
 }
 
-function TaskCard({ task, now, onOpen, onStop, onKill }: {
+function TaskCard({ task, now, onOpen, onStop, onRetire, onKill }: {
   task: AgentTask; now: number
-  onOpen: () => void; onStop: () => void; onKill: (pid: number) => void
+  onOpen: () => void; onStop: () => void; onRetire: () => void; onKill: (pid: number) => void
 }) {
   return (
     <section className="panel p-3">
@@ -71,9 +72,12 @@ function TaskCard({ task, now, onOpen, onStop, onKill }: {
         {task.worktree && <span className="chip">{task.worktree}</span>}
         <span className="font-mono text-[10px] text-ink-500">agent pid {task.pid}</span>
         <span className="font-mono text-[11px] text-ink-400">{elapsed(task.startedAt, now)}</span>
-        <button className="btn-danger py-0.5 text-[11px]" title="Ends the turn: the agent and everything under it" onClick={onStop}>Stop turn</button>
+        {task.running
+          ? <button className="btn-danger py-0.5 text-[11px]" title="Ends the turn: the agent and everything under it" onClick={onStop}>Stop turn</button>
+          : <button className="btn-danger py-0.5 text-[11px]" title="Ends the agent process and its background work; the next message resumes the thread" onClick={onRetire}>Stop background work</button>}
       </div>
-      {!task.tools.length && !task.background.length && !task.processes.length && !task.finished.length && (
+      {!task.running && <div className="text-[11px] text-ink-500">No turn on: only its background work is still running.</div>}
+      {task.running && !task.tools.length && !task.background.length && !task.processes.length && !task.finished.length && (
         <div className="text-[11px] text-ink-500">Thinking — no tool call or command yet.</div>)}
       <TurnActivity tools={task.tools} background={task.background} finished={task.finished} processes={task.processes} agents={[]}
                     running startedAt={task.startedAt} now={now} onKill={onKill} />

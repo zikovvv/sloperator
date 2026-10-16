@@ -39,15 +39,17 @@ export const CLAUDE_MD_PREAMBLE =
   'for the whole session. Project-level CLAUDE.md files (already injected as project docs) are ' +
   'authoritative. Ignore any AGENTS.md files.'
 
-export function claudeArgs(session: Session, prompt: string, resumeID: string | null, newID: string, promptHost?: string) {
-  const args = ['-p', '--output-format', 'stream-json', '--verbose']
+/**
+ * One process per session, fed messages over stdin, so what a turn starts in the background is
+ * still there when the next message comes. Settings are on the command line: a change means a
+ * new process, resuming the same thread.
+ */
+export function claudeArgs(session: Session, resumeID: string | null, newID: string, promptHost?: string) {
+  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
   // The orchestrator's own tools reach every session. Both flags take lists, so an option must follow.
   if (promptHost) {
     args.push('--mcp-config', JSON.stringify({ mcpServers: { [PROMPT_SERVER]: { type: 'http', url: promptHost } } }),
               '--allowedTools', OPEN_TOOLS.map((tool) => `mcp__${PROMPT_SERVER}__${tool}`).join(','))
-    // The CLI kills background commands and subagents the moment a turn ends. Before it stops it asks the app,
-    // which says no while any are still running.
-    args.push('--settings', JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: `/usr/bin/curl -s -m 5 '${promptHost}/stop'` }] }] } }))
     // In print mode nobody answers a prompt, so unapproved tools and questions are refused; full access never prompts.
     if (session.accessMode !== 'full') args.push('--permission-prompt-tool', PROMPT_TOOL_NAME)
   }
@@ -58,8 +60,17 @@ export function claudeArgs(session: Session, prompt: string, resumeID: string | 
   else args.push('--dangerously-skip-permissions')
   if (session.model) args.push('--model', session.model)
   if (session.effort) args.push('--effort', session.effort)
-  args.push(prompt)
   return args
+}
+
+/** A message for the process's stdin, one line. */
+export function userMessage(text: string): string {
+  return JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n'
+}
+
+/** Asks the process to end its turn the way ctrl-c would in the terminal, without ending the process. */
+export function interruptRequest(): string {
+  return JSON.stringify({ type: 'control_request', request_id: crypto.randomUUID(), request: { subtype: 'interrupt' } }) + '\n'
 }
 
 /**
@@ -130,7 +141,7 @@ export function parseClaudeLine(line: string): AgentEvent[] {
       }
       // What the CLI cut short, most often by ending the turn on it: said in the chat, where the agent may not have.
       if (obj.subtype === 'task_notification' && obj.status === 'stopped') {
-        return [{ type: 'info', text: `Stopped before it finished, in the background: ${obj.summary}` }]
+        return [{ type: 'info', text: `Stopped before it finished: ${obj.summary}` }]
       }
       // Claude Code refused something itself (no host, or --permission-prompts none): say so.
       if (obj.subtype === 'permission_denied') {
@@ -285,11 +296,12 @@ export function killTree(pid: number, signal: NodeJS.Signals) {
   }
 }
 
+/** `stdin` open: the process is fed messages (Claude); closed: it has its prompt on the command line (Codex). */
 export function spawnAgent(
-  executable: string, args: string[], cwd: string,
+  executable: string, args: string[], cwd: string, stdin: 'open' | 'closed' = 'closed',
 ): ChildProcess {
   // Claude Code abandons an MCP tool call after 60s by default, which a person answering an approval
   // easily outlasts; give it longer than the app itself waits for an answer.
   const env = { ...agentEnv(), MCP_TOOL_TIMEOUT: String(ANSWER_TIMEOUT_MS + 60_000) }
-  return spawn(executable, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  return spawn(executable, args, { cwd, env, stdio: [stdin === 'open' ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
 }

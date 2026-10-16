@@ -61,6 +61,8 @@ export interface AgentTask {
   sessionID: string
   title: string
   engine: string
+  /** A turn is on. Off: only its background work is still running. */
+  running: boolean
   worktree: string | null
   pid: number | null
   startedAt: number
@@ -75,6 +77,8 @@ export const api = {
   send: (sessionID: string, text: string, comments?: unknown[]) =>
     post(`/api/session/${sessionID}/send`, { text, comments }),
   stop: (sessionID: string) => post(`/api/session/${sessionID}/stop`),
+  /** Ends the agent process and whatever it still runs in the background; the next message resumes the thread. */
+  retire: (sessionID: string) => post(`/api/session/${sessionID}/retire`),
   nameSession: (sessionID: string) =>
     json<{ ok: boolean; title: string }>(`/api/session/${sessionID}/name`, { method: 'POST' }),
   patchSession: (sessionID: string, patch: Partial<Session>) =>

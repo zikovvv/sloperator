@@ -73,7 +73,7 @@ describe('ActivityPanel', () => {
     expect(screen.getByTestId('tool-output').textContent).toBe('ok 12 tests')
   })
 
-  it('asks every second while the session runs, once when it idles, and says nothing when there is nothing', async () => {
+  it('asks every second while the session runs, every two while work runs in the background, once when it idles, and says nothing when there is nothing', async () => {
     vi.useFakeTimers()
     const { rerender } = await mount()
     await act(async () => {})
@@ -98,6 +98,14 @@ describe('ActivityPanel', () => {
     rerender(<ActivityPanel sessionID="s3" running={false} />)
     await act(async () => {})
     expect(screen.queryByTestId('activity-panel')).toBeNull()
+    // Work left in the background is followed too, more slowly, until it ends.
+    activity.mockImplementation(async () => ({ ...idle, background: [{ id: 'b1', kind: 'command', description: 'run the whole suite', startedAt: now - 1000 }] }))
+    rerender(<ActivityPanel sessionID="s4" running={false} />)
+    await act(async () => {})
+    const asked = activity.mock.calls.length
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(activity).toHaveBeenCalledTimes(asked + 1)
+    expect(screen.getByRole('button').textContent).toBe('▾Last turn · 1 in the background')
   })
 
   it('reports a kill that failed, and stays quiet when the server cannot be asked', async () => {

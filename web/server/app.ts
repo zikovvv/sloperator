@@ -39,7 +39,7 @@ import { bridgePrompt, composePrompt, parseComments } from './compose.ts'
 import { isWatching, notify, setAttention, type Notice } from './notify.ts'
 import { AUTO_TITLE_MESSAGES, DEFAULT_SESSION_TITLE, generateTitle, titleFromMessage, titlePrompt } from './titles.ts'
 import {
-  claudeArgs, codexArgs, killTree, parseClaudeLine, parseCodexLine, spawnAgent, agentEnv,
+  claudeArgs, codexArgs, killTree, parseClaudeLine, parseCodexLine, spawnAgent, agentEnv, userMessage, interruptRequest,
   type AgentEvent, type Usage,
 } from './engines.ts'
 
@@ -84,13 +84,33 @@ export async function startServer(options: ServerOptions) {
   const state: AppState = loadState()
   const transcripts = new Map<string, TranscriptItem[]>()
   interface InFlightTool { name: string; detail: string; startedAt: number; input?: unknown }
-  /** A turn in progress. It always has a pid: a spawn that failed is never tracked here. */
-  const running = new Map<string, {
-    session: Session; child: ChildProcess; pid: number; engine: Session['engine']; toolItems: Map<string, string>
-    /** What the agent left running behind the turn, and how often it was told not to end the turn on it. */
-    background: BackgroundTask[]; stopsRefused: number
-    inFlight: Map<string, InFlightTool>; finished: FinishedTool[]; startedAt: number
-  }>()
+  /** A turn in progress: a message handed to the engine and no result back yet. It always has a pid. */
+  interface Turn {
+    session: Session; child: ChildProcess; pid: number; engine: Session['engine']; worktree: Worktree
+    toolItems: Map<string, string>; inFlight: Map<string, InFlightTool>; finished: FinishedTool[]; startedAt: number
+    /** The engine already said what went wrong: its exit status adds nothing. */
+    reported: boolean
+    /** The working tree as the turn found it; against the tree it leaves, that is what the turn did. */
+    before: ReturnType<typeof snapshotTree>
+  }
+  const running = new Map<string, Turn>()
+  /**
+   * Claude's process for a session, kept between turns and fed each message over stdin, so what a
+   * turn starts in the background (commands, subagents) is still running when the next message comes.
+   * Codex runs one process per turn.
+   */
+  interface ClaudeEngine {
+    child: ChildProcess; pid: number; token: string
+    /** The settings it was started with: a change means a new process, resuming the thread. */
+    settings: string
+    background: BackgroundTask[]; toolItems: Map<string, string>; stderr: string
+    /** Why a message could not be written to it, when that is what ended it. */
+    stdinFailed: string | null
+    idleTimer: ReturnType<typeof setTimeout> | null
+    /** Its session is gone: whatever it still says has nowhere to go. */
+    dropped: boolean
+  }
+  const engines = new Map<string, ClaudeEngine>()
   /** What the last turn of each session ran, kept for the panel once the turn is over. */
   const lastFinished = new Map<string, FinishedTool[]>()
   const FINISHED_KEPT = 40
@@ -98,17 +118,11 @@ export async function startServer(options: ServerOptions) {
 
   for (const session of state.sessions) transcripts.set(session.id, loadTranscript(session.id))
 
-  /** Mirror of `running` on disk, so a crashed or restarted server can find its agents again. */
-  /**
-   * Interrupts an agent the way a terminal would, then escalates: SIGINT for a graceful stop,
-   * SIGTERM if it is still there after two seconds, SIGKILL after six. A single SIGINT is
-   * ignored by anything mid-command, and the turn then runs to completion as if nothing happened.
-   */
   /** Sessions whose turn we cut short on purpose: what the engine says on its way out is not an error. */
   const interrupted = new Set<string>()
 
-  // Claude Code brings every permission prompt and every question here, through a per-turn URL
-  // only that turn knows. The request shows up in the chat and waits for the person's answer.
+  // Claude Code brings every permission prompt and every question here, through a per-process URL
+  // only that process knows. The request shows up in the chat and waits for the person's answer.
   const broker = new PermissionBroker()
   const promptTokens = new Map<string, string>()   // token -> session
   /** A request still waiting for the person; its permission object is the one inside the transcript item. */
@@ -131,24 +145,66 @@ export async function startServer(options: ServerOptions) {
 
   // How long a stopped agent gets to finish on its own before the harder signals; tests shorten it.
   const KILL_GRACE_MS = Number(process.env.ORCHESTRATOR_KILL_GRACE_MS ?? 2000)
-  function interrupt(pid: number, sessionID: string) {
+  /**
+   * Ends a turn the way ctrl-c would, then escalates. Claude is asked over its control channel, so
+   * its process and the background work in it go on; Codex gets SIGINT. A turn still running after
+   * that gets SIGTERM, then SIGKILL: the process dies and the next message starts it again.
+   */
+  function interrupt(sessionID: string) {
+    const turn = running.get(sessionID)
+    if (!turn) return
     interrupted.add(sessionID)
-    killTree(pid, 'SIGINT')
-    const alive = () => { try { process.kill(pid, 0); return true } catch { return false } }
-    setTimeout(() => { if (alive()) killTree(pid, 'SIGTERM') }, KILL_GRACE_MS).unref()
-    setTimeout(() => { if (alive()) killTree(pid, 'SIGKILL') }, KILL_GRACE_MS * 3).unref()
+    const engine = engines.get(sessionID)
+    if (engine && engine.child === turn.child) engine.child.stdin!.write(interruptRequest())
+    else killTree(turn.pid, 'SIGINT')
+    const still = () => running.get(sessionID)?.child === turn.child
+    setTimeout(() => { if (still()) killTree(turn.pid, 'SIGTERM') }, KILL_GRACE_MS).unref()
+    setTimeout(() => { if (still()) killTree(turn.pid, 'SIGKILL') }, KILL_GRACE_MS * 3).unref()
   }
 
+  /** An idle Claude process with nothing in the background is let go after this long; the next message resumes the thread. */
+  const ENGINE_IDLE_MS = Number(process.env.ORCHESTRATOR_ENGINE_IDLE_MS ?? 10 * 60_000)
+  /** Ends a session's Claude process gently; what it still ran in the background ends with it. */
+  function retireEngine(sessionID: string) {
+    const engine = engines.get(sessionID)
+    if (!engine) return
+    engines.delete(sessionID)
+    if (engine.idleTimer) clearTimeout(engine.idleTimer)
+    engine.child.stdin?.end()
+    setTimeout(() => { if (pidIsAlive(engine.pid)) killTree(engine.pid, 'SIGKILL') }, KILL_GRACE_MS * 3).unref()
+    recordRunning()
+  }
+  function armIdle(sessionID: string) {
+    const engine = engines.get(sessionID)
+    if (!engine) return
+    if (engine.idleTimer) clearTimeout(engine.idleTimer)
+    if (running.has(sessionID) || engine.background.length) return
+    // A turn or new background work in the meantime clears this before it fires.
+    engine.idleTimer = setTimeout(() => retireEngine(sessionID), ENGINE_IDLE_MS)
+    engine.idleTimer.unref()
+  }
+  /** Kills everything a session has: its turn, its process, its background work. For a session or worktree going away. */
+  function endAgent(sessionID: string) {
+    const engine = engines.get(sessionID)
+    if (engine) { engine.dropped = true; engines.delete(sessionID); if (engine.idleTimer) clearTimeout(engine.idleTimer); killTree(engine.pid, 'SIGTERM') }
+    const turn = running.get(sessionID)
+    if (turn && turn.engine === 'codex') killTree(turn.pid, 'SIGTERM')
+    running.delete(sessionID)
+  }
+
+  /** Mirror of every agent process on disk, so a crashed or restarted server can find them again. */
   function recordRunning() {
     const record: Record<string, number> = {}
-    for (const [sessionID, active] of running) record[sessionID] = active.pid
+    for (const [sessionID, turn] of running) record[sessionID] = turn.pid
+    // An idle process is reaped the same way, but its session was not interrupted by it.
+    for (const [sessionID, engine] of engines) if (!running.has(sessionID)) record[`idle:${sessionID}`] = engine.pid
     writeRunningRecord(RUNNING_RECORD, record)
   }
 
   // Agents from a previous instance have nobody reading their output: kill them and say so.
   for (const sessionID of reapOrphans(readRunningRecord(RUNNING_RECORD), pidIsAlive,
                                       (pid) => killTree(pid, 'SIGKILL'))) {
-    if (!transcripts.has(sessionID)) continue
+    if (sessionID.startsWith('idle:') || !transcripts.has(sessionID)) continue
     const items = transcripts.get(sessionID)!
     items.push({
       id: crypto.randomUUID(), role: 'error', timestamp: Date.now(),
@@ -361,13 +417,6 @@ export async function startServer(options: ServerOptions) {
         broadcast({ type: 'patch', sessionID: session.id, itemID, toolOutput: target.toolOutput })
         break
       }
-      case 'background': {
-        // Events are only applied for the turn that is running, so it is there.
-        const active = running.get(session.id)!
-        active.background = event.tasks.map((task) => (
-          { ...task, startedAt: active.background.find((known) => known.id === task.id)?.startedAt ?? Date.now() }))
-        break
-      }
       case 'done': {
         const usage: Usage = event.usage
         session.inputTokens += usage.input
@@ -396,6 +445,7 @@ export async function startServer(options: ServerOptions) {
       }
       case 'failed':
         if (interrupted.has(session.id)) break   // we asked it to stop; the reason is already in the log
+        running.get(session.id)!.reported = true   // every engine's failure comes inside a turn
         append(session.id, { role: 'error', text: event.message, engine: session.engine, canRetry: true })
         raise({
           title: `${session.title} failed`,
@@ -413,6 +463,136 @@ export async function startServer(options: ServerOptions) {
         }
         break
     }
+  }
+
+  /** Reads a process's stdout line by line. */
+  function readLines(child: ChildProcess, onLine: (line: string) => void) {
+    let buffer = ''
+    child.stdout?.on('data', (chunk: Buffer) => {
+      buffer += chunk.toString('utf8')
+      let newline: number
+      while ((newline = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, newline)
+        buffer = buffer.slice(newline + 1)
+        if (line.trim()) onLine(line)
+      }
+    })
+  }
+
+  /** A turn is on: the engine was handed a message, or spoke up on its own. */
+  function beginTurn(session: Session, child: ChildProcess, pid: number, toolItems: Map<string, string>) {
+    const worktree = worktreeFor(session)
+    const idle = engines.get(session.id)?.idleTimer
+    if (idle) clearTimeout(idle)
+    // Started before the agent and read in parallel with it: a turn takes far longer than this snapshot.
+    running.set(session.id, { session, child, pid, engine: session.engine, worktree, toolItems, inFlight: new Map(), finished: [], startedAt: Date.now(), reported: false, before: snapshotTree(worktree.path) })
+    recordRunning()
+    pushRunning()
+  }
+
+  /** The turn ended: by its result, or because its process died (`code` says how). */
+  async function finishTurn(sessionID: string, child: ChildProcess, code: number | null, stderr: string) {
+    const turn = running.get(sessionID)
+    if (!turn || turn.child !== child) return
+    const { session, worktree } = turn
+    lastFinished.set(sessionID, turn.finished)
+    running.delete(sessionID)
+    recordRunning()
+    broker.cancelSession(sessionID, 'The turn ended before anyone answered.')
+    const moveTo = state.worktrees.find((candidate) => candidate.id === pendingMoves.get(sessionID))
+    pendingMoves.delete(sessionID)
+    // Asked to move while it ran: it goes in the same breath as the turn ending, so nothing can start in between.
+    if (moveTo) moveSession(session, moveTo)
+    state.lastSeen[sessionID] = {
+      ...(state.lastSeen[sessionID] ?? {}), [session.engine]: itemsOf(sessionID).length,
+    }
+    const wasInterrupted = interrupted.delete(sessionID)
+    // A deliberate stop or steer ends the process early; that is not something to report as an error.
+    if (code !== 0 && code !== null && !turn.reported && !wasInterrupted) {
+      const detail = stderr.split('\n').slice(-6).join('\n')
+      append(sessionID, {
+        role: 'error',
+        text: `Process exited with status ${code}${detail ? `\n${detail}` : ''}`,
+        canRetry: true,
+      })
+    }
+    const [start, end] = await Promise.all([turn.before, snapshotTree(worktree.path)])
+    if (start && end) state.lastTurn[worktree.id] = { before: start, after: end, sessionID, endedAt: Date.now() }
+    saveState(state)
+    pushRunning()
+    launchQueued(sessionID)
+    armIdle(sessionID)
+  }
+
+  const settingsOf = (session: Session, worktreePath: string) => JSON.stringify([session.accessMode, session.model, session.effort, worktreePath])
+
+  /** The session's Claude process, started if there is none fit for its thread and settings. */
+  function claudeEngineFor(session: Session, worktree: Worktree): ClaudeEngine | null {
+    const settings = settingsOf(session, worktree.path)
+    const current = engines.get(session.id)
+    const gone = current && (current.child.exitCode !== null || current.child.signalCode !== null)
+    if (current && !gone && current.settings === settings) return current
+    if (current) retireEngine(session.id)
+    const executable = findExecutable('claude')
+    if (!executable) {
+      append(session.id, { role: 'error', text: 'Could not find `claude` on PATH.', canRetry: true })
+      return null
+    }
+    const token = crypto.randomUUID()
+    const newID = crypto.randomUUID()
+    const child = spawnAgent(executable, claudeArgs(session, session.claudeSessionID ?? null, newID, `http://127.0.0.1:${PORT}/mcp/${token}`), worktree.path, 'open')
+    child.on('error', (error) => {
+      append(session.id, { role: 'error', text: `Could not start claude: ${error.message}`, canRetry: true })
+    })
+    // A spawn that failed has no pid and nothing to track; its error event, above, says why.
+    if (!child.pid) return null
+    const engine: ClaudeEngine = {
+      child, pid: child.pid, token, settings,
+      background: [], toolItems: new Map(), stderr: '', stdinFailed: null, idleTimer: null, dropped: false,
+    }
+    engines.set(session.id, engine)
+    promptTokens.set(token, session.id)
+    const mine = () => engines.get(session.id) === engine
+    // A message written to a process that no longer takes any: a turn cannot start there, so the process
+    // is ended, and its exit, below, reports why.
+    child.stdin!.on('error', (error: Error) => {
+      engine.stdinFailed = `The agent process stopped taking messages: ${error.message}`
+      killTree(engine.pid, 'SIGKILL')
+    })
+    readLines(child, (line) => {
+      // A retired process still gets to say what it cut short; a deleted session's says nothing.
+      if (engine.dropped) return
+      for (const event of parseClaudeLine(line)) {
+        if (event.type === 'background') {
+          engine.background = event.tasks.map((task) => (
+            { ...task, startedAt: engine.background.find((known) => known.id === task.id)?.startedAt ?? Date.now() }))
+          if (mine()) armIdle(session.id)
+          continue
+        }
+        // A task it left in the background finished: the CLI speaks up by itself, which is a turn like any other.
+        if (!running.has(session.id) && ['assistant', 'thinking', 'toolStart', 'failed'].includes(event.type)) {
+          beginTurn(session, child, child.pid!, engine.toolItems)
+        }
+        applyEvent(session, event, engine.toolItems)
+        if (event.type === 'done' || event.type === 'failed') void finishTurn(session.id, child, null, engine.stderr)
+      }
+    })
+    child.stderr?.on('data', (chunk: Buffer) => { engine.stderr = (engine.stderr + chunk.toString('utf8')).slice(-64 * 1024) })
+    // On exit, not close: a command it left in the background would hold its pipes open after it is gone.
+    child.on('exit', (code) => {
+      promptTokens.delete(token)
+      engine.dropped = true
+      if (mine()) {
+        engines.delete(session.id)
+        if (engine.idleTimer) clearTimeout(engine.idleTimer)
+        if (engine.background.length) {
+          append(session.id, { role: 'info', text: `The agent process ended with work still in the background: ${engine.background.map((task) => task.description).join('; ')}` })
+        }
+      }
+      recordRunning()
+      void finishTurn(session.id, child, engine.stdinFailed ? 1 : code, engine.stdinFailed ?? engine.stderr)
+    })
+    return engine
   }
 
   /** Starts the next turn of a session that exists: every caller checked, or holds, the session. */
@@ -442,86 +622,48 @@ export async function startServer(options: ServerOptions) {
     const bridge = needsBridge ? bridgePrompt(unseen, 0) : null
     const prompt = bridge ? bridge + queued.join('\n\n') : queued.join('\n\n')
 
-    const executable = findExecutable(session.engine)
+    if (session.engine === 'claude') {
+      const engine = claudeEngineFor(session, worktree)
+      if (!engine) return
+      if (engine.idleTimer) clearTimeout(engine.idleTimer)
+      beginTurn(session, engine.child, engine.pid, engine.toolItems)
+      engine.child.stdin!.write(userMessage(prompt))
+      state.queuedMessages[sessionID] = []
+      saveState(state)
+      return
+    }
+
+    const executable = findExecutable('codex')
     if (!executable) {
-      append(sessionID, { role: 'error', text: `Could not find \`${session.engine}\` on PATH.`, canRetry: true })
+      append(sessionID, { role: 'error', text: 'Could not find `codex` on PATH.', canRetry: true })
       return
     }
     const promptToken = crypto.randomUUID()
-    const host = `http://127.0.0.1:${PORT}/mcp/${promptToken}`
-    const args = session.engine === 'claude'
-      ? claudeArgs(session, prompt, session.claudeSessionID ?? null, crypto.randomUUID(), host)
-      : codexArgs(session, prompt, session.codexThreadID ?? null, host)
-
-    // The working tree as the turn finds it; against the tree it leaves, that is what the turn did.
-    // Started before the agent and read in parallel with it: a turn takes far longer than this snapshot.
-    const before = snapshotTree(worktree.path)
-    const child = spawnAgent(executable, args, worktree.path)
+    const child = spawnAgent(executable, codexArgs(session, prompt, session.codexThreadID ?? null, `http://127.0.0.1:${PORT}/mcp/${promptToken}`), worktree.path)
     child.on('error', (error) => {
-      append(sessionID, { role: 'error', text: `Could not start ${session.engine}: ${error.message}`, canRetry: true })
+      append(sessionID, { role: 'error', text: `Could not start codex: ${error.message}`, canRetry: true })
     })
-    // A spawn that failed has no pid and nothing to track; its error event, above, says why.
     if (!child.pid) return
     promptTokens.set(promptToken, sessionID)
     const toolItems = new Map<string, string>()
     const startedCodexItems = new Set<string>()
-    running.set(sessionID, { session, child, pid: child.pid, engine: session.engine, toolItems, background: [], stopsRefused: 0, inFlight: new Map(), finished: [], startedAt: Date.now() })
-    recordRunning()
+    beginTurn(session, child, child.pid, toolItems)
     state.queuedMessages[sessionID] = []
     saveState(state)
-    pushRunning()
 
-    let stdout = ''
     let stderr = ''
     // A session deleted mid-turn has nothing left to write to; whatever its engine still says is dropped.
     const owned = () => running.get(sessionID)?.child === child
-    child.stdout?.on('data', (chunk: Buffer) => {
+    readLines(child, (line) => {
       if (!owned()) return
-      stdout += chunk.toString('utf8')
-      let newline: number
-      while ((newline = stdout.indexOf('\n')) >= 0) {
-        const line = stdout.slice(0, newline)
-        stdout = stdout.slice(newline + 1)
-        if (!line.trim()) continue
-        const events = session.engine === 'claude'
-          ? parseClaudeLine(line)
-          : parseCodexLine(line, startedCodexItems)
-        for (const event of events) applyEvent(session, event, toolItems)
-      }
+      for (const event of parseCodexLine(line, startedCodexItems)) applyEvent(session, event, toolItems)
     })
     child.stderr?.on('data', (chunk: Buffer) => {
       stderr = (stderr + chunk.toString('utf8')).slice(-64 * 1024)
     })
-    child.on('close', async (code) => {
+    child.on('close', (code) => {
       promptTokens.delete(promptToken)
-      broker.cancelSession(sessionID, 'The turn ended before anyone answered.')
-      const mine = owned()
-      if (mine) { lastFinished.set(sessionID, running.get(sessionID)!.finished); running.delete(sessionID) }
-      recordRunning()
-      const moveTo = state.worktrees.find((candidate) => candidate.id === pendingMoves.get(sessionID))
-      pendingMoves.delete(sessionID)
-      if (!mine) return
-      // Asked to move while it ran: it goes in the same breath as the turn ending, so nothing can start in between.
-      if (moveTo) moveSession(session, moveTo)
-      state.lastSeen[sessionID] = {
-        ...(state.lastSeen[sessionID] ?? {}), [session.engine]: itemsOf(sessionID).length,
-      }
-      const alreadyReported = itemsOf(sessionID).slice(-2).some((item) => item.role === 'error')
-      const wasInterrupted = interrupted.delete(sessionID)
-      // A deliberate stop or steer ends the process early; that is not something to report as an error.
-      if (code !== 0 && code !== null && !alreadyReported && !wasInterrupted) {
-        const detail = stderr.split('\n').slice(-6).join('\n')
-        append(sessionID, {
-          role: 'error',
-          text: `Process exited with status ${code}${detail ? `\n${detail}` : ''}`,
-          canRetry: true,
-        })
-      }
-      const [start, end] = await Promise.all([before, snapshotTree(worktree.path)])
-      if (start && end) state.lastTurn[worktree.id] = { before: start, after: end, sessionID, endedAt: Date.now() }
-      saveState(state)
-      pushRunning()
-      launchQueued(sessionID)
+      void finishTurn(sessionID, child, code, stderr)
     })
   }
 
@@ -611,7 +753,7 @@ export async function startServer(options: ServerOptions) {
     if (active) {
       if (session.steeringMode === 'steer') {
         append(sessionID, { role: 'info', text: 'Steering: interrupting current turn…' })
-        interrupt(active.pid, sessionID)
+        interrupt(sessionID)
       } else {
         append(sessionID, { role: 'info', text: 'Queued — will be delivered when the agent finishes.' })
       }
@@ -639,8 +781,15 @@ export async function startServer(options: ServerOptions) {
   })
 
   app.post('/api/session/:id/stop', (request, response) => {
-    const active = running.get(request.params.id)
-    if (active) interrupt(active.pid, request.params.id)
+    interrupt(request.params.id)
+    response.json({ ok: true })
+  })
+
+  /** Ends the session's agent process, and with it whatever it still ran in the background. The next message resumes the thread. */
+  app.post('/api/session/:id/retire', (request, response) => {
+    if (!state.sessions.some((session) => session.id === request.params.id)) return response.status(404).json({ error: 'no such session' })
+    if (running.has(request.params.id)) return response.status(409).json({ error: 'A turn is running: stop it first' })
+    retireEngine(request.params.id)
     response.json({ ok: true })
   })
 
@@ -715,10 +864,6 @@ export async function startServer(options: ServerOptions) {
     response.json(session)
   })
 
-  const describeTask = (task: BackgroundTask) => `${task.description} (${task.kind === 'agent' ? 'subagent' : 'command'})`
-  /** How often one turn is told to wait for its background work before it is let go, so it cannot loop forever. */
-  const STOP_REFUSALS = 5
-
   /** Sessions asked to move while their turn ran, and where to: carried out when the turn ends. */
   const pendingMoves = new Map<string, string>()
 
@@ -766,7 +911,7 @@ export async function startServer(options: ServerOptions) {
     state.queuedMessages[session.id] = [...queuedFor(session.id),
       `Settings changed while you were working (${changes.join(', ')}). Continue exactly where you left off; do not redo what already finished.`]
     saveState(state)
-    interrupt(active.pid, session.id)
+    interrupt(session.id)
   }
 
   app.post('/api/worktree/:id/session', (request, response) => {
@@ -1027,9 +1172,7 @@ export async function startServer(options: ServerOptions) {
 
   function forgetWorktree(worktreeID: string) {
     for (const session of state.sessions.filter((item) => item.worktreeID === worktreeID)) {
-      const active = running.get(session.id)
-      if (active) killTree(active.pid, 'SIGTERM')
-      running.delete(session.id)
+      endAgent(session.id)
       transcripts.delete(session.id)
       delete state.queuedMessages[session.id]
       delete state.drafts[session.id]
@@ -1469,9 +1612,7 @@ export async function startServer(options: ServerOptions) {
     if (!state.sessions.some((session) => session.id === request.params.id)) {
       return response.status(404).json({ error: 'No such session' })
     }
-    const active = running.get(request.params.id)
-    if (active) killTree(active.pid, 'SIGTERM')
-    running.delete(request.params.id)
+    endAgent(request.params.id)
     transcripts.delete(request.params.id)
     state.sessions = state.sessions.filter((session) => session.id !== request.params.id)
     delete state.queuedMessages[request.params.id]
@@ -1818,22 +1959,6 @@ export async function startServer(options: ServerOptions) {
     if (result.body === undefined) return response.status(result.status).end()
     response.status(result.status).json(result.body)
   })
-  /**
-   * The turn's stop hook: Claude Code asks before it ends a turn. While something the agent started is
-   * still running in the background the answer is no, with why, because ending the turn kills it.
-   */
-  app.get('/mcp/:token/stop', (request, response) => {
-    const active = running.get(promptTokens.get(request.params.token) ?? '')
-    if (!active?.background.length || active.stopsRefused >= STOP_REFUSALS) return response.json({})
-    active.stopsRefused += 1
-    response.json({
-      decision: 'block',
-      reason: `Still running in the background: ${active.background.map(describeTask).join('; ')}. `
-        + 'This turn is a one-shot process: when it ends they are killed, and nothing wakes you when they finish. '
-        + 'Wait for them now (sleep and read their output, or block on them), then give your final answer. '
-        + 'Stop any you no longer need. If one is meant to outlive this turn, stop it, start it again fully detached (nohup … &) and say so.',
-    })
-  })
   app.get('/mcp/:token', (_request, response) => response.status(405).end())
   app.delete('/mcp/:token', (_request, response) => response.status(405).end())
 
@@ -1893,13 +2018,15 @@ export async function startServer(options: ServerOptions) {
     const session = state.sessions.find((candidate) => candidate.id === request.params.id)
     if (!session) return response.status(404).json({ error: 'No such session' })
     const active = running.get(session.id)
+    const engine = engines.get(session.id)
     const activity: SessionActivity = {
       running: !!active,
       startedAt: active?.startedAt ?? null,
       tools: active ? [...active.inFlight.entries()].map(([id, tool]) => ({ id, ...tool })) : [],
-      background: active?.background ?? [],
+      background: engine?.background ?? [],
       finished: active?.finished ?? lastFinished.get(session.id) ?? [],
-      processes: active ? descendantsOf(active.pid, processTable()) : [],
+      // Between turns the process is still there for its background work, and so are the processes under it.
+      processes: active ? descendantsOf(active.pid, processTable()) : engine?.background.length ? descendantsOf(engine.pid, processTable()) : [],
       agents: subagentTranscripts(worktreeFor(session).path, session.claudeSessionID),
     }
     response.json(activity)
@@ -1908,13 +2035,23 @@ export async function startServer(options: ServerOptions) {
   app.get('/api/tasks', (_request, response) => {
     const table = processTable()
     const tasks = [...running.entries()].map(([sessionID, active]) => ({
-      sessionID, title: active.session.title, engine: active.engine,
+      sessionID, title: active.session.title, engine: active.engine, running: true,
       worktree: worktreeFor(active.session).name, pid: active.pid, startedAt: active.startedAt,
       tools: [...active.inFlight.entries()].map(([id, tool]) => ({ id, ...tool })),
-      background: active.background,
+      background: engines.get(sessionID)?.background ?? [],
       finished: active.finished,
       processes: descendantsOf(active.pid, table),
     }))
+    // A session with no turn on but work still in the background is at work all the same.
+    for (const [sessionID, engine] of engines) {
+      const session = state.sessions.find((candidate) => candidate.id === sessionID)
+      if (running.has(sessionID) || !engine.background.length || !session) continue
+      tasks.push({
+        sessionID, title: session.title, engine: 'claude', running: false,
+        worktree: worktreeFor(session).name, pid: engine.pid, startedAt: Math.min(...engine.background.map((task) => task.startedAt)),
+        tools: [], background: engine.background, finished: lastFinished.get(sessionID)!, processes: descendantsOf(engine.pid, table),
+      })
+    }
     response.json({ tasks, terminals: listTerminals() })
   })
 
@@ -1922,8 +2059,8 @@ export async function startServer(options: ServerOptions) {
   app.delete('/api/tasks/process/:pid', (request, response) => {
     const pid = Number(request.params.pid)
     const table = processTable()
-    const ours = [...running.values()].some((active) =>
-      active.pid === pid || descendantsOf(active.pid, table).some((entry) => entry.pid === pid))
+    const agents = [...[...running.values()].map((turn) => turn.pid), ...[...engines.values()].map((engine) => engine.pid)]
+    const ours = agents.some((agent) => agent === pid || descendantsOf(agent, table).some((entry) => entry.pid === pid))
     if (!ours) return response.status(403).json({ error: 'That process does not belong to an agent of this app.' })
     killTree(pid, 'SIGKILL')
     response.json({ ok: true })
@@ -1981,6 +2118,7 @@ export async function startServer(options: ServerOptions) {
   function windDown() {
     closeAllTerminals()
     for (const [, active] of running) killTree(active.pid, 'SIGKILL')
+    for (const [, engine] of engines) killTree(engine.pid, 'SIGKILL')
     stopAllLanguageServers()
     writeRunningRecord(RUNNING_RECORD, {})
     saveState(state)

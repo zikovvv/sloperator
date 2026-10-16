@@ -16,7 +16,7 @@ describe('TasksTab', () => {
   it('renders agents with subagents, commands and processes; stop, open and kill work; errors show', async () => {
     const { api, calls, impl } = apiMock()
     let tasks: any = { tasks: [{
-      sessionID: 's1', title: 'Job', engine: 'claude', worktree: 'main', pid: 42, startedAt: Date.now() - 3_700_000,
+      sessionID: 's1', title: 'Job', engine: 'claude', running: true, worktree: 'main', pid: 42, startedAt: Date.now() - 3_700_000,
       tools: [{ id: 't1', name: 'Task', detail: 'sub', startedAt: Date.now() - 65_000 }, { id: 't2', name: 'Bash', detail: 'ls', startedAt: Date.now() - 5000 }],
       background: [{ id: 'b1', kind: 'command', description: 'run the whole suite', startedAt: Date.now() - 1000 }],
       finished: [],
@@ -41,6 +41,14 @@ describe('TasksTab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' })); expect(impl.closeTerminal).toHaveBeenCalledWith('x')
     tasks = { tasks: [{ ...tasks.tasks[0], tools: [], background: [], processes: [] }], terminals: [] }
     await waitFor(() => expect(screen.getByText(/Thinking — no tool call/)).toBeTruthy(), { timeout: 4000 })
+    // No turn on, work still in the background: the row stays, with a way to end that work.
+    impl.retire = vi.fn(async () => { throw new Error('retire refused') })
+    tasks = { tasks: [{ ...tasks.tasks[0], running: false, tools: [], processes: [], background: [{ id: 'b1', kind: 'command', description: 'run the whole suite', startedAt: Date.now() - 1000 }] }], terminals: [] }
+    await waitFor(() => expect(screen.getByText(/No turn on: only its background work/)).toBeTruthy(), { timeout: 4000 })
+    expect(screen.queryByRole('button', { name: 'Stop turn' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Stop background work' }))
+    await waitFor(() => expect(screen.getByText('retire refused')).toBeTruthy())
+    expect(impl.retire).toHaveBeenCalledWith('s1')
     tasks = { tasks: [], terminals: [] }
     await waitFor(() => expect(screen.getByText(/No agent is running/)).toBeTruthy(), { timeout: 4000 })
     impl.tasks = vi.fn(async () => { throw new Error('down') })

@@ -4,6 +4,10 @@ if [ "$1" = "login" ]; then echo "FAKE-CODEX-LOGIN"; exit 0; fi
 prompt="${@: -1}"
 [ -n "$FAKE_ARGS_LOG" ] && printf '%s\n' "$*" >> "$FAKE_ARGS_LOG"
 echo '{"type":"thread.started","thread_id":"thread-fake"}'
+echo "fake codex: starting" >&2
+if [[ "$prompt" == *"SLOW"* ]]; then sleep 30; fi
+# DEAFEND: ignores the polite signals and speaks a moment later, when its session may be gone.
+if [[ "$prompt" == *"DEAFEND"* ]]; then trap '' INT TERM; sleep 1; echo '{"type":"item.completed","item":{"id":"m9","type":"agent_message","text":"late words"}}'; fi
 # RETITLE: the same rename through the orchestrator's server, found in the -c mcp_servers override.
 url=""; for a in "$@"; do [[ "$a" == mcp_servers.orchestrator.url=* ]] && url=$(printf '%s' "$a" | sed -e 's/^mcp_servers.orchestrator.url="//' -e 's/"$//'); done
 if [ -n "$url" ] && [[ "$prompt" == *"RETITLE"* ]]; then

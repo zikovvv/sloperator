@@ -70,8 +70,9 @@ Project  (git repo; git init happens automatically when you add a non-git folder
 - **Stacks**: a stack of worktrees where each layer builds on the one below; update them bottom
   to top, open their pull requests chained, land the bottom one.
 - **Live activity**: every tool call, process and subagent of a running turn, with kill switches.
-  A turn stays open while commands or subagents it started in the background are still running,
-  and they are listed while they do.
+  A Claude session is one process that stays up between turns, so commands and subagents an agent
+  starts in the background keep running after its turn ends; they are listed until they finish,
+  and the agent reports back in the chat when they do. Stop and steer end the turn, not the work.
 - **Claude Infra tab**: browse/edit global + project CLAUDE.md, memories, hooks, skills, agents,
   commands without digging through dotfiles.
 - **Usage tab**: a Claude | Codex switch; each side shows the plan's limits (session and weekly,

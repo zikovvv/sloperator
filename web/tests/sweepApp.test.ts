@@ -107,6 +107,33 @@ describe('engines that misbehave', () => {
     expect(items.find((entry) => entry.role === 'error').text).toBe('Process exited with status 3')
   })
 
+  it('stops a Codex turn with a signal, drops what it says once its session is deleted, and says when it cannot start', async () => {
+    const id = await newSession('codex')
+    await h.post(`/api/session/${id}/send`, { text: 'SLOW codex' })
+    await until(tasks, (all) => all.some((task) => task.sessionID === id), 'the codex turn')
+    await h.post(`/api/session/${id}/stop`)
+    await until(tasks, (all) => !all.some((task) => task.sessionID === id), 'the codex turn to end')
+    expect((await transcript(id)).filter((entry) => entry.role === 'error')).toEqual([])
+    const doomed = await newSession('codex')
+    await h.post(`/api/session/${doomed}/send`, { text: 'DEAFEND codex' })
+    const [task] = (await until(tasks, (all) => all.some((task) => task.sessionID === doomed), 'the second codex turn')).filter((task) => task.sessionID === doomed)
+    expect((await h.del(`/api/session/${doomed}`)).status).toBe(200)
+    // It shrugs off the signal and speaks a moment later; its session is gone, so nothing lands anywhere.
+    await until(async () => { try { process.kill(task.pid, 0); return true } catch { return false } }, (still) => !still, 'the codex process to be gone')
+    expect(await transcript(doomed)).toEqual([])
+    expect((await h.get('/api/state')).status).toBe(200)
+    const broken = mkdtempSync(join(tmpdir(), 'orch-broken-codex-'))
+    writeFileSync(join(broken, 'codex'), '#!/bin/bash\n', { mode: 0o644 })
+    const saved = process.env.ORCHESTRATOR_ENGINES_DIR
+    process.env.ORCHESTRATOR_ENGINES_DIR = broken
+    try {
+      const third = await newSession('codex')
+      await h.post(`/api/session/${third}/send`, { text: 'hello' })
+      const items = await until(() => transcript(third), (all) => all.some((entry) => entry.role === 'error'), 'the start failure')
+      expect(items.find((entry) => entry.role === 'error').text).toMatch(/^Could not start codex: spawn .*EACCES/)
+    } finally { process.env.ORCHESTRATOR_ENGINES_DIR = saved }
+  })
+
   it('shows what Codex did without words or output, and says when it finished', async () => {
     const watcher = notices(); await watcher.ready
     const id = await newSession('codex')
@@ -132,7 +159,7 @@ describe('engines that misbehave', () => {
   it('lets the agent process itself be killed from the tasks list', async () => {
     const id = await newSession()
     await h.post(`/api/session/${id}/send`, { text: 'STALL' })
-    const [task] = await until(tasks, (all) => all.some((task) => task.sessionID === id && task.processes.length > 0), 'the stalled agent')
+    const task = (await until(tasks, (all) => all.some((task) => task.sessionID === id && task.processes.length > 0), 'the stalled agent')).find((task) => task.sessionID === id)
     expect(task.title).toBeTruthy(); expect(task.worktree).toBeTruthy()
     expect((await h.del(`/api/tasks/process/${task.pid}`)).status).toBe(200)
     await until(tasks, (all) => !all.some((task) => task.sessionID === id), 'the agent to be gone')
