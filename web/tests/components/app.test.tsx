@@ -618,11 +618,22 @@ describe('the map', () => {
   })
 
   it('says what to do when there is no project, keeps a board the socket sent, and lets late answers go', async () => {
-    await mountApp({ ...mapStore(), connected: false, projects: [], worktrees: [], sessions: [], transcripts: {} }, { settings: mapOn, skills: async () => ({ skills: [] }) })
-    await waitFor(() => expect(screen.getByRole('button', { name: /Add a project in Settings/ })).toBeTruthy())
+    const listing = { path: '/home', parent: null, isGit: false, more: 0, folders: [{ name: 'thing', path: '/home/thing', isGit: true }] }
+    const addProject = vi.fn(async () => ({ ok: true, id: 'new' }))
+    await mountApp({ ...mapStore(), connected: false, projects: [], worktrees: [], sessions: [], transcripts: {} }, { settings: mapOn, skills: async () => ({ skills: [] }), folders: async () => listing, addProject })
+    // The empty map adds a project in place, and so does the logo's menu.
+    const addHere = await screen.findByRole('button', { name: '+ Add a project' })
     expect(screen.getByRole('button', { name: 'Projects and views' }).querySelector('.bg-bad')).toBeTruthy()   // not connected
-    fireEvent.click(screen.getByRole('button', { name: /Add a project in Settings/ }))
-    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy())
+    fireEvent.click(addHere)
+    fireEvent.change(within(screen.getByRole('dialog', { name: 'Add project' })).getByLabelText('Folder path'), { target: { value: '/home/thing' } })
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add project' })).getByRole('button', { name: /Add this folder|Add and create/ }))
+    await waitFor(() => expect(addProject).toHaveBeenCalledWith('/home/thing'))
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('orchestrator.mapProject')!)).toBe('new'))   // and the map shows it
+    fireEvent.click(screen.getByRole('button', { name: 'Projects and views' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '+ Add project…' }))
+    expect(screen.queryByTestId('map-menu')).toBeNull()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Add project' })).toBeNull()
     cleanup(); vi.resetModules()
     const boardCall = vi.fn(async () => board)
     await mountApp({ ...mapStore(), boards: { p: board } }, { settings: mapOn, board: boardCall, live: async () => ({ sessions: {} }), skills: async () => ({ skills: [] }), newWorktree: async () => ({}) })

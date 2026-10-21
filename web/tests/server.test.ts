@@ -38,11 +38,12 @@ describe('projects', () => {
     expect((await json(await h.post('/api/project', { path: '/nope/never' }))).status).toBe(400)
   })
   it('adds a git project with a main worktree in the main folder', async () => {
-    const { status } = await json(await h.post('/api/project', { path: h.repo }))
+    const { status, body: added } = await json(await h.post('/api/project', { path: h.repo }))
     expect(status).toBe(200)
     const state = (await json(await h.get('/api/state'))).body
     const project = state.projects.find((entry: any) => entry.path === h.repo)
     projectID = project.id
+    expect(added.id).toBe(project.id)   // the caller can go straight to it
     expect(project.worktreeGroups).toEqual(['main'])
     const main = state.worktrees.find((entry: any) => entry.projectID === projectID && entry.isMain)
     mainWorktreeID = main.id
@@ -51,6 +52,7 @@ describe('projects', () => {
   it('is idempotent for the same path', async () => {
     const { body } = await json(await h.post('/api/project', { path: h.repo }))
     expect(body.alreadyAdded).toBe(true)
+    expect(body.id).toBe(projectID)
   })
   it('git-inits a plain folder', async () => {
     const plain = join(h.stateDir, 'plain'); mkdirSync(plain)

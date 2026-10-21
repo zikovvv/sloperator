@@ -1179,9 +1179,8 @@ export async function startServer(options: ServerOptions) {
   app.post('/api/project', async (request, response) => {
     const path = String(request.body.path ?? '')
     if (!path || !existsSync(path)) return response.status(400).json({ error: 'No such folder' })
-    if (state.projects.some((project) => project.path === path)) {
-      return response.json({ ok: true, alreadyAdded: true })
-    }
+    const known = state.projects.find((project) => project.path === path)
+    if (known) return response.json({ ok: true, alreadyAdded: true, id: known.id })
     let isGit = await gitService.isGitRepo(path)
     if (!isGit) {
       await gitService.git(path, ['init'])
@@ -1201,7 +1200,7 @@ export async function startServer(options: ServerOptions) {
     })
     saveState(state)
     pushState()
-    response.json({ ok: true })
+    response.json({ ok: true, id: project.id })
   })
 
   app.delete('/api/project/:id', (request, response) => {

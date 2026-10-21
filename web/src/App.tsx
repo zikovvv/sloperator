@@ -9,6 +9,7 @@ import { PR_STATE_TONE, PullRequestsTab } from './components/PullRequests.tsx'
 import { CommandPalette, type Command } from './components/CommandPalette.tsx'
 import { NewWorktreeDialog, SettingsDialog } from './components/NewWorktreeDialog.tsx'
 import { WorktreeSetup } from './components/WorktreeSetup.tsx'
+import { FolderPicker } from './components/FolderPicker.tsx'
 import { readStored, startDrag, useStoredFlag, useStoredNumber, useStoredValue, writeStored } from './lib/resizable.ts'
 import { FALLBACK_CATALOG, type ModelCatalog } from '../shared/models.ts'
 import { ModelSelect } from './components/ModelSelect.tsx'
@@ -78,6 +79,7 @@ export default function App() {
   }, [setMapMode])
   const [mapProjectID, setMapProjectID] = useStoredValue<string | null>('orchestrator.mapProject', null)
   const [mapMenu, setMapMenu] = useState(false)
+  const [addingProject, setAddingProject] = useState(false)
   const [fetchedBoards, setFetchedBoards] = useState<Record<string, Board>>({})
   const [live, setLive] = useState<LiveMap>({ sessions: {} })
 
@@ -564,7 +566,7 @@ export default function App() {
                    }} />)}
         {!mapProject && (
           <div className="grid h-full place-items-center text-ink-500">
-            <button className="btn-primary" onClick={() => setSettingsOpen(true)}>Add a project in Settings, or switch the map off</button>
+            <button className="btn-primary" onClick={() => setAddingProject(true)}>+ Add a project</button>
           </div>)}
         <button className="map-glass map-logo" aria-label="Projects and views" aria-expanded={mapMenu} onClick={() => setMapMenu((open) => !open)}>
           <span className={`h-1.5 w-1.5 rounded-full ${store.connected ? 'bg-ok' : 'bg-bad'}`} />Sloperator<span className="text-ink-500">▾</span>
@@ -576,6 +578,8 @@ export default function App() {
               <button key={candidate.id} role="menuitemradio" aria-checked={candidate.id === mapProject?.id}
                       className={`block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10 ${candidate.id === mapProject?.id ? 'text-accent' : ''}`}
                       onClick={() => { setMapProjectID(candidate.id); closeWindow(); setMapMenu(false) }}>{candidate.name}</button>))}
+            <button role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left text-ink-400 hover:bg-white/10"
+                    onClick={() => { setAddingProject(true); setMapMenu(false) }}>+ Add project…</button>
             <div className="label px-2 pt-2">Views</div>
             {TABS.map(([id, label]) => (
               <button key={id} role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10"
@@ -583,6 +587,13 @@ export default function App() {
             <button role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10" onClick={() => { setPaletteOpen(true); setMapMenu(false) }}>Jump anywhere ⌘K</button>
           </div>)}
         {mapMenu && <div className="fixed inset-0 z-20" data-testid="map-menu-backdrop" onClick={() => setMapMenu(false)} />}
+        {addingProject && (
+          <FolderPicker title="Add project" onCancel={() => setAddingProject(false)}
+                        onPick={(path) => {
+                          setAddingProject(false)
+                          // The new project is the one the map shows next.
+                          void api.addProject(path).then((added: { id: string }) => { setMapProjectID(added.id); closeWindow(); refresh() }).catch(reportError)
+                        }} />)}
         <button className="map-glass absolute right-3 top-2 z-30 rounded-full px-2.5 py-1.5 text-[14px]" aria-label="Settings" title="Settings"
                 onClick={() => setSettingsOpen(true)}>⚙</button>
         {mapWindow && (
