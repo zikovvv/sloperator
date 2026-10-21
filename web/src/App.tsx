@@ -602,7 +602,8 @@ export default function App() {
               <span className="truncate">{tab === 'sessions' ? place : TABS.find(([id]) => id === tab)?.[1]}</span>
               <button className="icon-button ml-auto" aria-label="Back to the map" title="Back to the map (Esc)" onClick={closeWindow}>✕</button>
             </div>
-            <div className="flex min-h-0 flex-1 flex-col">{mainPane}</div>
+            {/* A row, as in the classic layout: the pane is held to the window's height and its chat scrolls inside. */}
+            <div className="flex min-h-0 flex-1">{mainPane}</div>
           </div>)}
         {overlays}
       </div>

@@ -135,6 +135,8 @@
   box-shadow: 0 30px 90px rgb(0 0 0 / 0.55);
   animation: map-window-in 180ms ease-out;
 }
+/* Over the map the window is narrower than a screen: the review takes at most half of it, the chat the rest. */
+.map-window [data-testid="review-column"] { max-width: 50%; }
 @keyframes map-window-in { from { opacity: 0; transform: translateY(12px) scale(0.985); } to { opacity: 1; transform: none; } }
 .map-slide { animation: map-window-in 200ms ease-out; }
 .map-slide h1 { @apply mb-4 text-[26px] font-semibold; }

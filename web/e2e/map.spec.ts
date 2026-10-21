@@ -57,6 +57,17 @@ test('the Map switch turns the app into a canvas: folders, a session opened from
   await expect(sessionNode).toBeVisible()
   await sessionNode.click()
   await expect(page.getByTestId('map-window')).toContainText('New session')
+  // A long conversation scrolls inside the chat; the window keeps its title bar and its size.
+  await page.getByRole('combobox', { name: 'Engine' }).selectOption('claude')
+  const box = page.getByPlaceholder(/Message the agent/)
+  await box.fill(Array.from({ length: 300 }, (_, index) => `paragraph ${index}`).join('\n\n')); await box.press('Enter')
+  await expect(page.locator('p').filter({ hasText: /^FAKE-REPLY/ })).toBeVisible()
+  const windowBox = await page.getByTestId('map-window').evaluate((element) => ({ scroll: element.scrollTop, over: element.scrollHeight - element.clientHeight }))
+  expect(windowBox).toEqual({ scroll: 0, over: 0 })
+  await expect(page.getByRole('button', { name: 'Back to the map' })).toBeInViewport()
+  await expect(box).toBeInViewport()
+  const widths = await page.evaluate(() => ({ window: document.querySelector('[data-testid="map-window"]')!.clientWidth, review: document.querySelector('[data-testid="review-column"]')!.getBoundingClientRect().width }))
+  expect(widths.review).toBeLessThanOrEqual(widths.window / 2 + 1)   // the chat keeps half the window
   await page.getByRole('button', { name: 'Back to the map' }).click()
 
   // The logo opens projects and views; a view opens in the window too.
