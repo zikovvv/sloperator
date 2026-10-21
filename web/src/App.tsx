@@ -81,7 +81,7 @@ export default function App() {
   const [mapMenu, setMapMenu] = useState(false)
   const [addingProject, setAddingProject] = useState(false)
   const [fetchedBoards, setFetchedBoards] = useState<Record<string, Board>>({})
-  const [live, setLive] = useState<LiveMap>({ sessions: {} })
+  const [live, setLive] = useState<LiveMap>({ sessions: {}, previews: {} })
 
   const session = store.sessions.find((candidate) => candidate.id === sessionID) ?? null
   const worktree = store.worktrees.find(
@@ -552,7 +552,9 @@ export default function App() {
       <div className="relative h-full w-full overflow-hidden" data-testid="map-shell">
         <div className="titlebar absolute inset-x-0 top-0 z-20 h-9" />
         {mapProject && mapBoard && (
-          <MapView project={mapProject} board={mapBoard} sessions={store.sessions} worktrees={store.worktrees}
+          <MapView project={mapProject} projects={store.projects} board={mapBoard} sessions={store.sessions} worktrees={store.worktrees}
+                   onSwitchProject={(id) => { setMapProjectID(id); closeWindow() }} onAddProject={() => setAddingProject(true)}
+                   onRemoveProject={(id) => void api.deleteProject(id).then(() => { closeWindow(); refresh() }).catch(reportError)}
                    running={store.running} asking={store.asking} live={live} active={!mapWindow}
                    onOpenSession={openSession} onOpenPR={(number) => { setPRQuery(`#${number}`); setTab('prs') }}
                    onNewSession={() => void api.newWorktree(mapProject.id)

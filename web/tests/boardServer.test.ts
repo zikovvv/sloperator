@@ -88,6 +88,16 @@ describe('every operation on the map', () => {
     expect((await board()).regions.find((region: any) => region.id === inner)).toMatchObject({ title: 'Deeper', color: '#6fbf73', collapsed: true })
     const moved = (await change({ op: 'move_region', id: inner, x: 3000, y: 3000 })).board
     expect(moved.regions.find((region: any) => region.id === inner)).toMatchObject({ parent: null, x: 3000, y: 3000 })
+    // Between two folders is no place, for a region or a node.
+    const west = (await change({ op: 'add_region', title: 'West', x: 6000, y: 0 })).id
+    const east = (await change({ op: 'add_region', title: 'East', x: 6300, y: 0 })).id
+    expect((await change({ op: 'move_region', id: inner, x: 6200, y: 60 })).status).toBe(400)
+    const stray = (await change({ op: 'add_note', title: 'Stray', x: 8000, y: 0 })).id
+    const refused = await change({ op: 'move_node', id: stray, x: 6200, y: 60 })
+    expect(refused).toMatchObject({ status: 400, error: expect.stringContaining('between two folders') })
+    expect((await change({ op: 'move_node', id: stray, x: 6020, y: 60 })).board.nodes.find((node: any) => node.id === stray).region).toBe(west)
+    await change({ op: 'remove_region', id: west, residents: 'remove' }); await change({ op: 'remove_region', id: east })
+    expect((await change({ op: 'move_node', id: 'nope', x: 0, y: 0 })).status).toBe(200)   // nothing to move: nothing moves
     const resized = (await change({ op: 'resize_region', id: inner, w: 500, h: 400 })).board
     expect(resized.regions.find((region: any) => region.id === inner)).toMatchObject({ w: 500, h: 400 })
     const shrunk = (await change({ op: 'resize_region', id: inner })).board   // no size given: as small as it goes
@@ -215,7 +225,8 @@ describe('what is alive on the map', () => {
     expect((await json(await h.get(`/api/project/${projectID}/live`))).sessions[id]).toBeUndefined()
     await h.post(`/api/session/${id}/send`, { text: 'BUSY a while' })
     const live = await until(async () => json(await h.get(`/api/project/${projectID}/live`)), (value) => value.sessions[id]?.tool === 'Task', 'the subagent')
-    expect(live.sessions[id]).toEqual({ running: true, background: [], tool: 'Task', agents: 1 })
+    expect(live.sessions[id]).toEqual({ running: true, background: [], tool: 'Task', subagents: [{ id: 't6', description: expect.any(String), startedAt: expect.any(Number) }] })
+    expect(live.previews[id]).toMatchObject({ role: 'user', text: 'BUSY a while', messages: 1 })   // what the card shows
     await h.post(`/api/session/${id}/stop`)
     await idle(id)
     expect((await json(await h.get(`/api/project/${projectID}/live`))).sessions[id]).toBeUndefined()
@@ -225,13 +236,13 @@ describe('what is alive on the map', () => {
     const live = async () => (await json(await h.get(`/api/project/${projectID}/live`))).sessions
     const codex = await newSession(mainID, { engine: 'codex' })
     await h.post(`/api/session/${codex}/send`, { text: 'SLOW' })
-    expect((await until(live, (value) => !!value[codex], 'the codex turn'))[codex]).toEqual({ running: true, background: [], tool: null, agents: 0 })
+    expect((await until(live, (value) => !!value[codex], 'the codex turn'))[codex]).toEqual({ running: true, background: [], tool: null, subagents: [] })
     await h.post(`/api/session/${codex}/stop`)
     await idle(codex)
     const claude = await newSession(mainID)
     await h.post(`/api/session/${claude}/send`, { text: 'BG please' })
     const after = await until(live, (value) => value[claude]?.running === false, 'the turn to end with work still running')
-    expect(after[claude]).toMatchObject({ running: false, tool: null, agents: 0 })
+    expect(after[claude]).toMatchObject({ running: false, tool: null, subagents: [] })
     expect(after[claude].background.map((task: any) => task.kind)).toEqual(['command', 'agent'])
     // Deleting the session ends the engine and its background work with it; an idle engine goes the same way.
     expect((await h.del(`/api/session/${claude}`)).status).toBe(200)

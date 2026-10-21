@@ -554,7 +554,7 @@ describe('the map', () => {
 
   it('replaces the bars with a canvas when the switch is on, opens sessions and views in a window, and comes back with Esc', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    const live = vi.fn(async () => ({ sessions: { s1: { running: false, background: [], tool: null, agents: 0 } } }))
+    const live = vi.fn(async () => ({ previews: {}, sessions: { s1: { running: false, background: [], tool: null, subagents: [] } } }))
     const boardCall = vi.fn(async () => board)
     // The main checkout is archived: the first live one serves for files opened from the map.
     const { calls } = await mountApp({ ...mapStore(), projects: [project, other], worktrees: [{ ...main, isMain: false }, { ...main, id: 'wm', isArchived: true }] }, { settings: mapOn, board: boardCall, live, skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
@@ -590,6 +590,19 @@ describe('the map', () => {
     expect(JSON.parse(localStorage.getItem('orchestrator.mapProject')!)).toBe('q')
     fireEvent.click(screen.getByRole('button', { name: 'Projects and views' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'acme' }))
+    // The name at the top does the same, and adds and removes projects.
+    const crumbMenu = () => fireEvent.click(within(screen.getByTestId('crumbs')).getByRole('button', { name: 'acme ▾' }))
+    crumbMenu(); fireEvent.click(within(screen.getByRole('menu', { name: 'Projects' })).getByRole('menuitemradio', { name: 'other' }))
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('orchestrator.mapProject')!)).toBe('q'))
+    fireEvent.click(screen.getByRole('button', { name: 'Projects and views' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'acme' }))
+    await waitFor(() => expect(within(screen.getByTestId('crumbs')).getByRole('button', { name: 'acme ▾' })).toBeTruthy())
+    crumbMenu(); fireEvent.click(within(screen.getByRole('menu', { name: 'Projects' })).getByRole('menuitem', { name: '+ Add project…' }))
+    expect(screen.getByRole('dialog', { name: 'Add project' })).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    crumbMenu(); fireEvent.click(screen.getByRole('button', { name: 'Remove other' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(calls).toContainEqual(['deleteProject', ['q']]))
     // A file named on a slide opens in the review panel, over the map.
     fireEvent.click(screen.getByRole('button', { name: 'Walkthrough' }))
     fireEvent.click(await screen.findByText('the file'))
@@ -636,7 +649,7 @@ describe('the map', () => {
     expect(screen.queryByRole('dialog', { name: 'Add project' })).toBeNull()
     cleanup(); vi.resetModules()
     const boardCall = vi.fn(async () => board)
-    await mountApp({ ...mapStore(), boards: { p: board } }, { settings: mapOn, board: boardCall, live: async () => ({ sessions: {} }), skills: async () => ({ skills: [] }), newWorktree: async () => ({}) })
+    await mountApp({ ...mapStore(), boards: { p: board } }, { settings: mapOn, board: boardCall, live: async () => ({ sessions: {}, previews: {} }), skills: async () => ({ skills: [] }), newWorktree: async () => ({}) })
     await waitFor(() => expect(screen.getByTestId('map')).toBeTruthy())
     expect(boardCall).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: '+ Session' }))   // nothing came back: nothing opens
@@ -644,7 +657,7 @@ describe('the map', () => {
     expect(screen.queryByTestId('map-window')).toBeNull()
     cleanup(); vi.resetModules()
     // A file on a slide with no checkout to show it in: nothing opens.
-    await mountApp({ ...mapStore(), worktrees: [], sessions: [], boards: { p: board } }, { settings: mapOn, live: async () => ({ sessions: {} }), skills: async () => ({ skills: [] }) })
+    await mountApp({ ...mapStore(), worktrees: [], sessions: [], boards: { p: board } }, { settings: mapOn, live: async () => ({ sessions: {}, previews: {} }), skills: async () => ({ skills: [] }) })
     await waitFor(() => expect(screen.getByTestId('map')).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: 'Walkthrough' }))
     fireEvent.click(await screen.findByText('the file'))
@@ -656,7 +669,7 @@ describe('the map', () => {
     await waitFor(() => expect(screen.getByTestId('map-shell')).toBeTruthy())
     await new Promise((resolve) => setTimeout(resolve, 20))
     cleanup()
-    giveBoard(board); giveLive({ sessions: {} })   // after the shell is gone: dropped
+    giveBoard(board); giveLive({ sessions: {}, previews: {} })   // after the shell is gone: dropped
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
 })

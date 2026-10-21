@@ -24,8 +24,8 @@ function sampleBoard(): Board {
   board = addRegion(board, { id: 'worktree:w1', kind: 'worktree', ref: 'w1', title: 'main', color: '#d98c4a', parent: null, collapsed: false, x: 0, y: 0, w: 600, h: 400 })
   board = addRegion(board, { id: 'worktree:w2', kind: 'worktree', ref: 'w2', title: 'Login fix', color: '#5b9ad8', parent: null, collapsed: false, x: 700, y: 0, w: 600, h: 500 })
   board = addRegion(board, { id: 'folder:f', kind: 'folder', ref: null, title: 'Pile', color: '#6fbf73', parent: 'worktree:w2', collapsed: false, x: 20, y: 200, w: 300, h: 200 })
-  board = addNode(board, { id: 'session:s1', kind: 'session', ref: 's1', title: 'First', region: 'worktree:w1', data: { engine: 'claude' }, x: 20, y: 50 })
-  board = addNode(board, { id: 'session:s2', kind: 'session', ref: 's2', title: 'Second', region: 'worktree:w2', data: { engine: 'codex' }, x: 20, y: 50 })
+  board = addNode(board, { id: 'session:s1', kind: 'session', ref: 's1', title: 'First', region: 'worktree:w1', data: { engine: 'claude' }, x: 20, y: 50, w: 240, h: 120 })
+  board = addNode(board, { id: 'session:s2', kind: 'session', ref: 's2', title: 'Second', region: 'worktree:w2', data: { engine: 'codex' }, x: 20, y: 50, w: 240, h: 120 })
   board = addNode(board, { id: 'pr:7', kind: 'pr', ref: '7', title: 'Add widgets', region: 'worktree:w1', data: { state: 'OPEN', branch: 'feat/widgets' }, x: 300, y: 50 })
   board = addNode(board, { id: 'note:n', kind: 'note', ref: null, title: 'Memo', region: 'folder:f', data: { text: 'remember the base' }, x: 20, y: 40 })
   board = addNode(board, { id: 'presentation:d', kind: 'presentation', ref: null, title: 'Plan', region: null, data: { slides: ['# One', '# Two'] }, x: 100, y: 700 })
@@ -39,8 +39,8 @@ async function mount(overrides: Partial<Parameters<typeof import('../../src/comp
   const api = new Proxy({}, { get: (_t, key: string) => impl[key] ?? ((...args: any[]) => { calls.push([key, args]); return Promise.resolve({ board: sampleBoard() }) }) })
   vi.doMock('../../src/lib/api.ts', () => ({ api }))
   const { MapView } = await import('../../src/components/map/MapView.tsx')
-  const handlers = { onOpenSession: vi.fn(), onOpenPR: vi.fn(), onNewSession: vi.fn(), onOpenFile: vi.fn() }
-  const props = { project, board: sampleBoard(), sessions, worktrees, running: new Set(['s1']), asking: new Set<string>(), live: { sessions: {} }, active: true, ...handlers, ...overrides }
+  const handlers = { onOpenSession: vi.fn(), onOpenPR: vi.fn(), onNewSession: vi.fn(), onOpenFile: vi.fn(), onSwitchProject: vi.fn(), onAddProject: vi.fn(), onRemoveProject: vi.fn() }
+  const props = { project, projects: [project], board: sampleBoard(), sessions, worktrees, running: new Set(['s1']), asking: new Set<string>(), live: { sessions: {}, previews: {} }, active: true, ...handlers, ...overrides }
   const view = render(<MapView {...props} />)
   return { calls, view, handlers, MapView, props }
 }
@@ -54,18 +54,22 @@ const pointer = (target: Element, from: [number, number], to: [number, number]) 
 
 describe('what the map shows', () => {
   it('draws every region and node where it is, the links between them, and what is alive', async () => {
-    await mount({ live: { sessions: { s1: { running: true, background: [{ id: 'b', kind: 'command', description: 'run the suite', startedAt: 1 }], tool: 'Bash', agents: 2 } } } })
+    await mount({ live: { previews: {}, sessions: { s1: { running: true, background: [{ id: 'b', kind: 'command', description: 'run the suite', startedAt: 1 }], tool: 'Bash', subagents: [{ id: 'a1', description: 'review the diff', startedAt: 1 }, { id: 'a2', description: 'read the tests', startedAt: 1 }] } } } })
     expect(screen.getAllByTestId('region').map((element) => element.getAttribute('aria-label'))).toEqual(['main', 'Login fix', 'Pile'])
     expect(region('folder:f').style.left).toBe('720px')   // inside its worktree: positions add up
     expect(screen.getAllByTestId('node')).toHaveLength(5)
-    expect(node('session:s1').textContent).toContain('claude · $1.50 · Bash')
+    expect(node('session:s1').textContent).toContain('claude · $1.50'); expect(node('session:s1').textContent).toContain('working · Bash')
+    expect(node('session:s1').className).toContain('map-node-working')   // the light runs round it
     expect(node('session:s2').textContent).toContain('codex')
     expect(node('pr:7').textContent).toContain('#7 Add widgets'); expect(node('pr:7').textContent).toContain('feat/widgets')
     expect(node('note:n').textContent).toContain('remember the base')
     expect(node('presentation:d').textContent).toContain('2 slides')
-    expect(screen.getByTestId('satellites').textContent).toContain('command'); expect(screen.getByTestId('satellites').textContent).toContain('2 subagents')
+    // Its subagents and background command, as live cards wired to it.
+    expect(screen.getAllByTestId('live-card').map((card) => card.textContent)).toEqual([expect.stringContaining('review the diff'), expect.stringContaining('read the tests'), expect.stringContaining('run the suite')])
+    expect(screen.getAllByTestId('live-card')[2].textContent).toMatch(/^command/)
+    expect(screen.getByTestId('edges').querySelectorAll('path.map-edge-live')).toHaveLength(3)
     expect(within(screen.getByTestId('edges')).getAllByText('about')).toHaveLength(1)
-    expect(screen.getByTestId('edges').querySelectorAll('path')).toHaveLength(1)   // the link to nothing is skipped
+    expect(screen.getByTestId('edges').querySelectorAll('path:not(.map-edge-live)')).toHaveLength(1)   // the link to nothing is skipped
     expect(screen.getByTestId('crumbs').textContent).toContain('acme')
     expect(screen.getByTestId('map-tools').textContent).toContain('100%')
   })
@@ -182,16 +186,16 @@ describe('opening things', () => {
     expect(preview.textContent).toContain('Second'); expect(preview.textContent).toContain('Pile')
     expect(region('worktree:w2').textContent).toContain('double-click to open')
     fireEvent.doubleClick(region('worktree:w2'))
-    expect(screen.getByTestId('crumbs').textContent).toContain('acme›Login fixEsc to go up')
+    expect(screen.getByTestId('crumbs').textContent).toContain('acme ▾›Login fixEsc to go up')
     expect(node('session:s2')).toBeTruthy(); expect(region('folder:f')).toBeTruthy()
     expect(node('session:s1')).toBeNull()   // the rest of the map is away
     expect(JSON.parse(localStorage.getItem('orchestrator.map.p.focus')!)).toBe('worktree:w2')
     fireEvent.doubleClick(region('folder:f'))   // not collapsed: a double-click opens nothing
     fireEvent.click(within(screen.getByTestId('crumbs')).getByRole('button', { name: 'Login fix' }))
     fireEvent.keyDown(window, { key: 'Escape' })
-    expect(screen.getByTestId('crumbs').textContent).toBe('acme')
+    expect(screen.getByTestId('crumbs').textContent).toBe('acme ▾')
     fireEvent.doubleClick(region('worktree:w2'))
-    fireEvent.click(within(screen.getByTestId('crumbs')).getByRole('button', { name: 'acme' }))
+    fireEvent.click(within(screen.getByTestId('crumbs')).getByRole('button', { name: 'acme ▾' }))
     expect(node('session:s1')).toBeTruthy()
     // An empty collapsed folder says so; a focused region that vanishes lets go of the focus.
     let shrunk = { ...collapsed, regions: collapsed.regions.map((entry) => (entry.id === 'folder:f' ? { ...entry, collapsed: true } : entry)), nodes: collapsed.nodes.filter((entry) => entry.id !== 'note:n') }
@@ -202,7 +206,7 @@ describe('opening things', () => {
     expect(screen.getByTestId('crumbs').textContent).toContain('Pile')
     shrunk = { ...shrunk, regions: shrunk.regions.filter((entry) => entry.id !== 'folder:f') }
     view.rerender(<MapView {...props} board={shrunk} />)
-    await waitFor(() => expect(screen.getByTestId('crumbs').textContent).toBe('acme'))
+    await waitFor(() => expect(screen.getByTestId('crumbs').textContent).toBe('acme ▾'))
     // Esc does nothing while the map is not what is in front.
     fireEvent.doubleClick(region('worktree:w2'))
     view.rerender(<MapView {...props} board={shrunk} active={false} />)
@@ -371,17 +375,19 @@ describe('the corners of the map', () => {
     await mount({
       board, running: new Set<string>(), asking: new Set(['s1']),
       worktrees: [worktrees[0], { ...worktrees[1], branch: null }],
-      live: { sessions: { s1: { running: false, background: [{ id: 'a', kind: 'agent', description: 'review', startedAt: 1 }], tool: null, agents: 1 } } },
+      live: { previews: { s1: { text: 'all done here', role: 'assistant', at: Date.now() - 3 * 3600_000, messages: 4 } }, sessions: { s1: { running: false, background: [{ id: 'a', kind: 'agent', description: 'review', startedAt: 1 }], tool: null, subagents: [] } } },
     })
     expect(node('session:s1').querySelector('.bg-warn')).toBeTruthy()   // waiting on an answer
     expect(node('session:s2').querySelector('.bg-ink-500')).toBeTruthy()
     expect(node('session:s1').textContent).toContain('claude · $1.50')
-    expect(node('session:s3').textContent).toBe('Gone')
+    expect(node('session:s3').textContent).toContain('Gone'); expect(node('session:s3').textContent).toContain('not started'); expect(node('session:s3').textContent).toContain('Nothing said yet.')
+    expect(node('session:s1').textContent).toContain('waiting for you'); expect(node('session:s1').textContent).toContain('4 messages')
+    expect(screen.getAllByTestId('session-preview')[0].textContent).toBe('agent: all done here')
     expect(node('pr:8').querySelector('.bg-purple-400')).toBeTruthy(); expect(node('pr:8').textContent).toContain('pull request')
     expect(node('pr:9').querySelector('.bg-bad')).toBeTruthy(); expect(node('pr:9').textContent).toContain('https://example.com/pr/9')
-    expect(node('note:blank').textContent).toBe('Blank')
-    expect(screen.getByTestId('satellites').textContent).toBe('subagent1 subagent')
-    expect(screen.getByTestId('edges').querySelectorAll('path')).toHaveLength(2)   // the link to the region is drawn to its middle
+    expect(node('note:blank').textContent).toBe('Blanklinks')   // its title and its one connector
+    expect(screen.getByTestId('live-card').textContent).toMatch(/^subagent.*review$/)   // background agent work counts as a subagent
+    expect(screen.getByTestId('edges').querySelectorAll('path:not(.map-edge-live)')).toHaveLength(2)   // the link to the region is drawn to its middle
     expect(region('worktree:w2').textContent).not.toContain('orch/login')
     fireEvent.click(region('worktree:w1'))   // a plain click on a region is nothing
     fireEvent.click(node('note:blank'))
@@ -433,5 +439,257 @@ describe('the corners of the map', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Ask the agent…' }))
     fireEvent.click(screen.getByRole('dialog', { name: 'Ask about Memo' }))   // the backdrop
     expect(screen.queryByLabelText('Question')).toBeNull()
+  })
+})
+
+describe('what came out of the live testing', () => {
+  it('carries a folder contents while it is dragged, lights the folder it would land in, and refuses a spot between two', async () => {
+    const toasts: string[] = []
+    window.addEventListener('orchestrator:toast', (event) => toasts.push((event as CustomEvent).detail.text))
+    const { calls } = await mount()
+    const map = screen.getByTestId('map')
+    // Pile (in Login fix) moves down: its note moves the same.
+    const noteLeft = () => node('note:n').style.left
+    const before = { pile: region('folder:f').style.top, note: node('note:n').style.top }
+    fireEvent.pointerDown(region('folder:f').querySelector('.map-region-title')!, { button: 0, clientX: 0, clientY: 0, pointerId: 1 })
+    fireEvent.pointerMove(map, { clientX: 0, clientY: 60, pointerId: 1 })
+    expect(parseFloat(region('folder:f').style.top) - parseFloat(before.pile)).toBe(60)
+    expect(parseFloat(node('note:n').style.top) - parseFloat(before.note)).toBe(60)
+    expect(region('worktree:w2').className).toContain('map-region-target')   // still lands in its worktree
+    fireEvent.pointerUp(map, { pointerId: 1 })
+    expect(noteLeft()).toBeTruthy()
+    await waitFor(() => expect(region('folder:f').style.top).toBe(before.pile))   // the server's answer is the old spot here
+    // A worktree carries the folder inside it too; a one-pixel wobble is still a click.
+    const pileTop = parseFloat(region('folder:f').style.top)
+    fireEvent.pointerDown(region('worktree:w2').querySelector('.map-region-title')!, { button: 0, clientX: 0, clientY: 0, pointerId: 1 })
+    fireEvent.pointerMove(map, { clientX: 1, clientY: 1, pointerId: 1 })
+    fireEvent.pointerMove(map, { clientX: 0, clientY: 30, pointerId: 1 })
+    expect(parseFloat(region('folder:f').style.top) - pileTop).toBe(30)
+    fireEvent.pointerUp(map, { pointerId: 1 })
+    fireEvent.pointerDown(node('note:n'), { button: 0, clientX: 0, clientY: 0, pointerId: 1 })
+    fireEvent.pointerMove(map, { clientX: 1, clientY: 1, pointerId: 1 })
+    fireEvent.pointerUp(map, { pointerId: 1 })
+    fireEvent.click(node('note:n'))
+    expect(screen.getByRole('dialog', { name: 'Edit note' })).toBeTruthy()   // opened: it did not really move
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    // Out on the board's open space, nothing lights up.
+    fireEvent.pointerDown(node('presentation:d'), { button: 0, clientX: 0, clientY: 0, pointerId: 1 })
+    fireEvent.pointerMove(map, { clientX: 0, clientY: 200, pointerId: 1 })
+    expect(document.querySelectorAll('.map-region-target')).toHaveLength(0)
+    fireEvent.pointerUp(map, { pointerId: 1 })
+    // A folder across the gap between two worktrees is refused like anything else.
+    fireEvent.pointerDown(region('folder:f').querySelector('.map-region-title')!, { button: 0, clientX: 0, clientY: 0, pointerId: 1 })
+    fireEvent.pointerMove(map, { clientX: -200, clientY: 0, pointerId: 1 })
+    expect(region('folder:f').className).toContain('map-drop-forbidden')
+    fireEvent.pointerUp(map, { pointerId: 1 })
+    // The presentation (on the board itself) dragged to sit across main and Login fix: refused.
+    await waitFor(() => expect(document.querySelector('.map-drop-forbidden')).toBeNull())
+    const movesBefore = calls.filter(([, args]) => args[1]?.op === 'move_node').length
+    fireEvent.pointerDown(node('presentation:d'), { button: 0, clientX: 0, clientY: 0, pointerId: 1 })
+    fireEvent.pointerMove(map, { clientX: 450, clientY: -600, pointerId: 1 })   // x 550..770, y 100..164: across both worktrees
+    expect(node('presentation:d').className).toContain('map-drop-forbidden')
+    expect(region('worktree:w1').className).toContain('map-region-between'); expect(region('worktree:w2').className).toContain('map-region-between')
+    fireEvent.pointerUp(map, { pointerId: 1 })
+    await waitFor(() => expect(toasts.some((text) => /Not between two folders/.test(text))).toBe(true))
+    expect(calls.filter(([, args]) => args[1]?.op === 'move_node')).toHaveLength(movesBefore)   // nothing sent
+    expect(node('presentation:d').className).not.toContain('map-drop-forbidden')
+    fireEvent.click(node('presentation:d'))   // the release was a drag, not a click
+    expect(screen.queryByTestId('presentation')).toBeNull()
+  })
+
+  it('moves a node with everything its links lead to while ⌘ is held, and alone without it', async () => {
+    let board = sampleBoard()
+    board = addNode(board, { id: 'note:far', kind: 'note', ref: null, title: 'Far', region: null, data: {}, x: 400, y: 900 })
+    board = connect(board, 'e3', 'pr:7', 'note:far', null)   // s1 → pr:7 → note:far, and pr:7 is not a region link
+    board = connect(board, 'e4', 'note:far', 'worktree:w2', null)   // a link to a region does not drag the region
+    const { calls } = await mount({ board })
+    const map = screen.getByTestId('map')
+    const top = (id: string) => parseFloat(node(id).style.top)
+    const before = { pr: top('pr:7'), far: top('note:far'), w2: region('worktree:w2').style.top }
+    fireEvent.pointerDown(node('session:s1'), { button: 0, clientX: 0, clientY: 0, pointerId: 1, metaKey: true })
+    fireEvent.pointerMove(map, { clientX: 0, clientY: 40, pointerId: 1 })
+    expect(top('pr:7') - before.pr).toBe(40); expect(top('note:far') - before.far).toBe(40)
+    expect(region('worktree:w2').style.top).toBe(before.w2)
+    fireEvent.pointerUp(map, { pointerId: 1 })
+    await waitFor(() => expect(calls.filter(([, args]) => args[1]?.op === 'move_node').map(([, args]) => args[1].id)).toEqual(['session:s1', 'pr:7', 'note:far']))
+    // Ctrl does the same off a Mac; no key moves just the one.
+    calls.length = 0
+    fireEvent.pointerDown(node('session:s1'), { button: 0, clientX: 0, clientY: 0, pointerId: 1, ctrlKey: true })
+    fireEvent.pointerMove(map, { clientX: 10, clientY: 0, pointerId: 1 })
+    fireEvent.pointerUp(map, { pointerId: 1 })
+    await waitFor(() => expect(calls.filter(([, args]) => args[1]?.op === 'move_node')).toHaveLength(3))
+    calls.length = 0
+    fireEvent.pointerDown(node('session:s1'), { button: 0, clientX: 0, clientY: 0, pointerId: 1 })
+    fireEvent.pointerMove(map, { clientX: 10, clientY: 0, pointerId: 1 })
+    fireEvent.pointerUp(map, { pointerId: 1 })
+    await waitFor(() => expect(calls.filter(([, args]) => args[1]?.op === 'move_node')).toHaveLength(1))
+  })
+
+  it('draws links from named points, and starts one from any of them', async () => {
+    let board = sampleBoard()
+    board = connect(board, 'e5', 'session:s1', 'note:n', 'commands')
+    board = connect(board, 'e6', 'worktree:w1', 'presentation:d', null)   // from a region: its right edge
+    const { calls } = await mount({ board })
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Link from links of First' }), { button: 0, pointerId: 1 })   // a press on a point is not a drag
+    expect(document.querySelector('.cursor-grabbing')).toBeNull()
+    expect(within(node('session:s1')).getAllByRole('button', { name: /^Link from/ }).map((port) => port.getAttribute('aria-label')))
+      .toEqual(['Link from subagents of First', 'Link from commands of First', 'Link from links of First'])
+    expect(within(node('pr:7')).getAllByRole('button', { name: /^Link from/ })).toHaveLength(2)
+    const paths = [...screen.getByTestId('edges').querySelectorAll('path')].map((path) => path.getAttribute('d'))
+    expect(paths.some((d) => d!.startsWith('M 260 '))).toBe(true)   // leaves s1 (x 20 + 240) at its right edge
+    fireEvent.click(screen.getByRole('button', { name: 'Link from subagents of First' }))
+    expect(screen.getByText(/Click what to link it to/)).toBeTruthy()
+    fireEvent.click(node('note:n'))
+    expect(calls.at(-1)).toEqual(['changeBoard', ['p', { op: 'connect', from: 'session:s1', to: 'note:n', label: 'subagents' }]])
+    fireEvent.click(screen.getByRole('button', { name: 'Link from links of First' }))
+    fireEvent.click(node('pr:7'))
+    expect(calls.at(-1)).toEqual(['changeBoard', ['p', { op: 'connect', from: 'session:s1', to: 'pr:7' }]])
+    fireEvent.click(screen.getByRole('button', { name: 'Link from branch of Add widgets' }))
+    fireEvent.click(screen.getByRole('button', { name: 'cancel' }))
+    expect(screen.queryByText(/Click what to link it to/)).toBeNull()
+    fireEvent.click(node('pr:7')); fireEvent.click(node('note:n'))
+    expect(calls.filter(([, args]) => args[1]?.op === 'connect')).toHaveLength(2)   // the cancelled one linked nothing
+  })
+
+  it('lets a session card be told something without opening it', async () => {
+    const send = vi.fn(async () => ({ ok: true }))
+    const { handlers } = await mount({}, { send })
+    const box = screen.getByLabelText('Message First') as HTMLInputElement
+    fireEvent.pointerDown(box, { button: 0, pointerId: 1 })   // typing is not dragging
+    fireEvent.click(box)
+    expect(handlers.onOpenSession).not.toHaveBeenCalled()
+    fireEvent.keyDown(box, { key: 'Enter' })   // nothing written: nothing sent
+    fireEvent.change(box, { target: { value: '  run the tests again  ' } })
+    fireEvent.keyDown(box, { key: 'Escape' })   // Esc in a field is the field's, not the map's
+    fireEvent.keyDown(box, { key: 'a' })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(send).toHaveBeenCalledWith('s1', 'run the tests again', []))
+    await waitFor(() => expect(box.value).toBe(''))
+    expect(box.placeholder).toContain('Sent')
+    fireEvent.change(box, { target: { value: 'x' } })
+    expect(box.placeholder).not.toContain('Sent')
+  })
+
+  it('says why a card message did not go', async () => {
+    const toasts: string[] = []
+    window.addEventListener('orchestrator:toast', (event) => toasts.push((event as CustomEvent).detail.text))
+    await mount({}, { send: vi.fn(async () => { throw new Error('the session is gone') }) })
+    const box = screen.getByLabelText('Message First') as HTMLInputElement
+    fireEvent.change(box, { target: { value: 'hello' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(toasts).toContain('the session is gone'))
+    expect(box.value).toBe('hello')   // kept, to try again
+  })
+
+  it('shows all of anything hovered for a moment, and nothing while dragging', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const hover = async (element: Element) => {
+      fireEvent.pointerEnter(element, { clientX: 10, clientY: 10 })
+      await act(async () => { vi.advanceTimersByTime(400) })
+      return screen.getByTestId('hover-card').textContent
+    }
+    const live = { previews: { s2: { text: 'can you look', role: 'user' as const, at: Date.now(), messages: 1 } }, sessions: { s1: { running: true, background: [{ id: 'b', kind: 'command' as const, description: 'npm test', startedAt: 1 }], tool: 'Bash', subagents: [] } } }
+    let board = sampleBoard()
+    board = addNode(board, { id: 'presentation:solo', kind: 'presentation', ref: null, title: 'One pager', region: null, data: { slides: ['# Only'] }, x: 900, y: 900 })
+    board = addNode(board, { id: 'note:empty', kind: 'note', ref: null, title: 'Empty one', region: null, data: {}, x: 900, y: 1100 })
+    board = addNode(board, { id: 'pr:5', kind: 'pr', ref: '5', title: '#5', region: null, data: {}, x: 900, y: 1300 })
+    board = addNode(board, { id: 'session:s9', kind: 'session', ref: 's9', title: 'Quiet', region: null, data: { engine: 'codex' }, x: 1300, y: 1300, w: 240, h: 120 })
+    board = addNode(board, { id: 'session:ghost', kind: 'session', ref: 'ghost', title: 'Ghost', region: null, data: {}, x: 1700, y: 1300, w: 240, h: 120 })
+    board = addNode(board, { id: 'note:n2', kind: 'note', ref: null, title: 'Second note', region: 'folder:f', data: { text: 'more' }, x: 20, y: 140 })
+    await mount({ live, sessions: [...sessions, sessionOf('s9', 'w1', 'Quiet', { totalCostUSD: 0, model: 'gpt-5.5', engine: 'codex' })], running: new Set(['s1', 's9']), board })
+    expect(await hover(node('note:n'))).toBe('Memoremember the base')
+    fireEvent.pointerLeave(node('note:n'))
+    expect(screen.queryByTestId('hover-card')).toBeNull()
+    expect(await hover(node('note:empty'))).toBe('Empty oneNothing written yet')
+    expect(await hover(node('session:s1'))).toBe('Firstclaude$1.50 so farrunning Bashin the background: npm test')
+    expect(await hover(node('session:s9'))).toBe('Quietcodex · gpt-5.5working')
+    expect(await hover(node('session:s2'))).toBe('Secondcodex')   // idle: no status line
+    expect(await hover(node('session:ghost'))).toBe('Ghost')   // no session behind it, no engine on the node
+    expect(node('session:s2').querySelector('[data-testid="session-preview"]')!.textContent).toBe('you: can you look')
+    expect(node('session:s9').querySelector('[data-testid="session-status"]')!.textContent).toBe('working')
+    expect(await hover(node('pr:7'))).toBe('#7 Add widgetsOPENfeat/widgets')
+    expect(await hover(node('pr:5'))).toBe('#5pull request')
+    expect(await hover(node('presentation:d'))).toContain('Plan2 slidesOne')
+    expect(await hover(node('presentation:solo'))).toContain('1 slide')
+    expect(await hover(region('worktree:w2').querySelector('.map-region-title')!)).toBe('Login fixorch/login/wt/login1 session · 1 folder · 2 notes')
+    expect(await hover(region('worktree:w1').querySelector('.map-region-title')!)).toBe('main' + 'main/acme' + '1 session · 1 pull request')
+    expect(await hover(region('folder:f').querySelector('.map-region-title')!)).toBe('Pile2 notes')
+    const emptyBoard_ = { ...board, nodes: board.nodes.filter((entry) => entry.region !== 'folder:f') }
+    cleanup(); vi.resetModules()
+    await mount({ board: emptyBoard_, worktrees: [worktrees[0], { ...worktrees[1], branch: null }] })
+    expect(await hover(region('folder:f').querySelector('.map-region-title')!)).toBe('PileEmpty')
+    expect(await hover(region('worktree:w2').querySelector('.map-region-title')!)).toContain('no branch')
+    // A press puts it away.
+    fireEvent.pointerDown(region('folder:f').querySelector('.map-region-title')!, { button: 0, clientX: 0, clientY: 0, pointerId: 1 })
+    expect(screen.queryByTestId('hover-card')).toBeNull()
+    fireEvent.pointerUp(screen.getByTestId('map'), { pointerId: 1 })
+    fireEvent.pointerEnter(node('presentation:d'), { clientX: 1, clientY: 1 })
+    fireEvent.pointerEnter(node('pr:7'), { clientX: 1, clientY: 1 })   // the newest hover wins
+    await act(async () => { vi.advanceTimersByTime(400) })
+    expect(screen.getByTestId('hover-card').textContent).toContain('#7')
+    fireEvent.pointerDown(node('pr:7'), { button: 0, clientX: 0, clientY: 0, pointerId: 1 })
+    expect(screen.queryByTestId('hover-card')).toBeNull()
+    fireEvent.pointerUp(screen.getByTestId('map'), { pointerId: 1 })
+    vi.useRealTimers()
+  })
+
+  it('folds a folder into a card from its title, shows live work on the card, and unfolds it again', async () => {
+    const { calls, view, MapView, props } = await mount()
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Collapse Login fix' }), { button: 0, pointerId: 1 })   // pressing it does not grab the folder
+    expect(document.querySelector('.cursor-grabbing')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Login fix' }))
+    expect(calls.at(-1)).toEqual(['changeBoard', ['p', { op: 'update_region', id: 'worktree:w2', collapsed: true }]])
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'Collapse Login fix' }))   // the button's own double-click renames nothing
+    expect(screen.queryByLabelText('Region title')).toBeNull()
+    const folded = { ...sampleBoard(), regions: sampleBoard().regions.map((entry) => (entry.id === 'worktree:w2' ? { ...entry, collapsed: true } : entry)) }
+    view.rerender(<MapView {...props} board={folded} running={new Set(['s2'])}
+                           live={{ previews: {}, sessions: { s2: { running: true, background: [{ id: 'b', kind: 'command', description: 'build', startedAt: 1 }], tool: null, subagents: [{ id: 'a', description: 'look', startedAt: 1 }] } } }} />)
+    expect(screen.getByTestId('live-badge').textContent).toBe('1 working · 2 in the background')
+    expect(region('worktree:w2').querySelector('.map-region-title')!.textContent).toContain('Login fix')   // the name stays readable
+    expect(screen.queryAllByTestId('live-card')).toHaveLength(0)   // folded away with their session
+    view.rerender(<MapView {...props} board={folded} running={new Set<string>()} />)
+    expect(screen.queryByTestId('live-badge')).toBeNull()
+    view.rerender(<MapView {...props} board={folded} running={new Set<string>()} live={{ previews: {}, sessions: { s2: { running: false, background: [{ id: 'b', kind: 'command', description: 'build', startedAt: 1 }], tool: null, subagents: [] } } }} />)
+    expect(screen.getByTestId('live-badge').textContent).toBe('1 in the background')
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Login fix' }))
+    expect(calls.at(-1)).toEqual(['changeBoard', ['p', { op: 'update_region', id: 'worktree:w2', collapsed: false }]])
+  })
+
+  it('switches, adds and removes projects from the name at the top', async () => {
+    const other: Project = { ...project, id: 'q', name: 'widgets', path: '/widgets' }
+    const { handlers } = await mount({ projects: [project, other] })
+    const open = () => fireEvent.click(within(screen.getByTestId('crumbs')).getByRole('button', { name: 'acme ▾' }))
+    open()
+    const menu = () => screen.getByRole('menu', { name: 'Projects' })
+    expect(within(menu()).getByRole('menuitemradio', { name: 'acme' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.keyDown(window, { key: 'Escape' })   // the map stays where it is while the list is open
+    fireEvent.click(within(menu()).getByRole('menuitemradio', { name: 'widgets' }))
+    expect(handlers.onSwitchProject).toHaveBeenCalledWith('q')
+    expect(screen.queryByRole('menu', { name: 'Projects' })).toBeNull()
+    open(); fireEvent.click(within(menu()).getByRole('menuitem', { name: '+ Add project…' }))
+    expect(handlers.onAddProject).toHaveBeenCalled()
+    open(); fireEvent.click(within(menu()).getByRole('button', { name: 'Remove widgets' }))
+    expect(screen.getByText('Remove widgets from Sloperator?')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByText('Remove widgets from Sloperator?')).toBeNull()
+    expect(handlers.onRemoveProject).not.toHaveBeenCalled()
+    open(); fireEvent.click(within(menu()).getByRole('button', { name: 'Remove widgets' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(handlers.onRemoveProject).toHaveBeenCalledWith('q')
+    open(); fireEvent.click(screen.getByTestId('project-menu-backdrop'))
+    expect(screen.queryByRole('menu', { name: 'Projects' })).toBeNull()
+  })
+})
+
+describe('how long since', () => {
+  it('reads in minutes, hours and days, or as running time', async () => {
+    const { ago } = await import('../../src/components/map/MapView.tsx')
+    const now = Date.now()
+    expect(ago(now)).toBe('just now')
+    expect(ago(now - 5 * 60_000)).toBe('5 min ago')
+    expect(ago(now - 3 * 3600_000)).toBe('3 h ago')
+    expect(ago(now - 2 * 86400_000)).toBe('2 d ago')
+    expect(ago(now, 'running for')).toBe('running for a moment')
+    expect(ago(now - 90 * 60_000, 'running for')).toBe('running for 2 h')
   })
 })

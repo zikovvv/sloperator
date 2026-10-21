@@ -103,8 +103,13 @@
 }
 .map-region:hover { box-shadow: 0 0 0 1px rgb(var(--ink-100) / 0.08), 0 20px 60px rgb(0 0 0 / 0.25); }
 .map-region-focus { border-style: dashed; background: transparent !important; }
+/* While dragging: the folder it would land in, and the two it would sit between. */
+.map-region-target { box-shadow: 0 0 0 2px rgb(var(--accent) / 0.85), 0 0 24px rgb(var(--accent) / 0.25); }
+.map-region-between { box-shadow: 0 0 0 2px rgb(224 108 117 / 0.9); }
+.map-drop-forbidden { outline: 2px dashed rgb(224 108 117 / 0.95); outline-offset: 3px; opacity: 0.8; }
 .map-region-collapsed { box-shadow: 0 14px 40px rgb(0 0 0 / 0.35); }
 .map-region-title { height: 34px; border-radius: 1rem 1rem 0 0; }
+.map-fold { @apply grid h-5 w-5 shrink-0 place-items-center rounded-md text-[11px] opacity-60 transition hover:bg-white/10 hover:opacity-100; }
 .map-rename { @apply rounded bg-ink-950/70 px-1.5 py-0.5 text-[13px] font-semibold text-ink-100 outline-none; min-width: 120px; }
 .map-resize { background: linear-gradient(135deg, transparent 50%, rgb(var(--ink-100) / 0.25) 50%); border-bottom-right-radius: 1rem; }
 .map-node {
@@ -146,3 +151,28 @@
    neither where they are shown nor in the body-level box mermaid measures them in (id d<render id>). */
 .mermaid-box svg { margin: 0 auto; max-width: 100%; }
 .mermaid-box .label, [id^="dmermaid-"] .label { font-size: inherit; font-weight: inherit; text-transform: none; letter-spacing: normal; color: inherit; }
+
+/* A working session: a slow light runs round its border. */
+@property --map-spin { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+.map-node-working { border-color: transparent !important; background:
+  linear-gradient(rgb(var(--ink-900) / 0.96), rgb(var(--ink-900) / 0.96)) padding-box,
+  conic-gradient(from var(--map-spin), rgb(var(--accent) / 0.15), rgb(var(--accent) / 0.95), rgb(111 191 115 / 0.9), rgb(var(--accent) / 0.15) 40%) border-box !important;
+  animation: map-spin 2.4s linear infinite; box-shadow: 0 0 28px rgb(var(--accent) / 0.18); }
+@keyframes map-spin { to { --map-spin: 360deg; } }
+.map-working-text::after { content: '…'; display: inline-block; animation: map-dots 1.2s steps(4) infinite; width: 1.2em; overflow: hidden; vertical-align: bottom; }
+@keyframes map-dots { from { width: 0; } to { width: 1.2em; } }
+.map-session-preview { background: rgb(var(--ink-950) / 0.55); border: 1px solid rgb(var(--ink-100) / 0.06); mask-image: linear-gradient(to bottom, #000 75%, transparent); }
+.map-session-input { @apply w-full rounded-md bg-ink-950/70 px-2 py-1 text-[11px] text-ink-100 outline-none ring-1 ring-white/5 focus:ring-accent/60; }
+
+/* The named points links leave from, on a node's right edge. */
+.map-port { @apply absolute -right-[7px] grid h-3.5 w-3.5 -translate-y-1/2 place-items-center rounded-full border border-white/25 bg-ink-800 transition hover:scale-125 hover:border-accent; }
+.map-port::after { content: ''; @apply h-1.5 w-1.5 rounded-full bg-ink-400; }
+.map-port:hover::after { @apply bg-accent; }
+.map-port-label { @apply pointer-events-none absolute right-4 whitespace-nowrap text-[9px] text-ink-500; }
+
+/* Live work: a session's subagents and background commands, wired to it. */
+.map-live-card { background: rgb(var(--ink-900) / 0.9); border: 1px solid rgb(111 191 115 / 0.35); box-shadow: 0 8px 24px rgb(0 0 0 / 0.35); animation: map-window-in 200ms ease-out; }
+.map-live-subagent { border-color: rgb(198 120 221 / 0.45); }
+.map-edge-live { stroke: rgb(111 191 115 / 0.55); stroke-dasharray: 5 5; animation: map-flow 0.9s linear infinite; }
+@keyframes map-flow { to { stroke-dashoffset: -10; } }
+.map-live-badge { @apply flex items-center gap-1 rounded-full bg-ink-950/80 px-1.5 py-0.5 text-[9px] text-ok; }

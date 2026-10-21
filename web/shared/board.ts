@@ -40,8 +40,13 @@ export interface Rect { x: number; y: number; w: number; h: number }
 
 export const COLORS = ['#d98c4a', '#5b9ad8', '#6fbf73', '#c678dd', '#e5c07b', '#56b6c2', '#e06c75', '#8a8f98']
 export const NODE_SIZE: Record<NodeKind, { w: number; h: number }> = {
-  session: { w: 220, h: 72 }, pr: { w: 220, h: 64 }, note: { w: 200, h: 90 }, presentation: { w: 220, h: 64 },
+  session: { w: 240, h: 300 }, pr: { w: 220, h: 64 }, note: { w: 200, h: 90 }, presentation: { w: 220, h: 64 },
 }
+/** The named points on a node's right side that its links leave from; a link's label picks one, "links" otherwise. */
+export const PORTS: Record<NodeKind, string[]> = {
+  session: ['subagents', 'commands', 'links'], pr: ['branch', 'links'], note: ['links'], presentation: ['links'],
+}
+export const portOf = (kind: NodeKind, label: string | null) => (label && PORTS[kind].includes(label) ? label : 'links')
 const REGION_MIN = { w: 260, h: 140 }
 const PAD = 16
 const TITLE = 34
@@ -136,16 +141,7 @@ function fit(board: Board, regionID: string | null): Board {
 
 /** The deepest region whose box holds this board point, other than `except` and what is inside it. */
 export function regionAt(board: Board, point: { x: number; y: number }, except: string | null = null): Region | null {
-  const excluded = new Set<string>()
-  if (except) {
-    excluded.add(except)
-    for (let grew = true; grew;) {
-      grew = false
-      for (const region of board.regions) {
-        if (region.parent && excluded.has(region.parent) && !excluded.has(region.id)) { excluded.add(region.id); grew = true }
-      }
-    }
-  }
+  const excluded = withInside(board, except)
   let best: Region | null = null
   for (const region of board.regions) {
     if (excluded.has(region.id) || region.collapsed) continue
@@ -156,11 +152,40 @@ export function regionAt(board: Board, point: { x: number; y: number }, except: 
   return best
 }
 
-/** Moves a region to a board point, into whatever region is there; what it holds comes along. */
+/** A region and everything inside it, at any depth. */
+function withInside(board: Board, id: string | null): Set<string> {
+  const ids = new Set<string>(id ? [id] : [])
+  for (let grew = !!id; grew;) {
+    grew = false
+    for (const region of board.regions) {
+      if (region.parent && ids.has(region.parent) && !ids.has(region.id)) { ids.add(region.id); grew = true }
+    }
+  }
+  return ids
+}
+
+/**
+ * Where something dropped on this board rectangle belongs: inside the deepest folder it touches.
+ * Touching two folders that sit side by side is no place at all.
+ */
+export function dropTarget(board: Board, rect: Rect, except: string | null = null): { holder: Region | null } | { straddles: Region[] } {
+  const skip = withInside(board, except)
+  const touched = board.regions.filter((region) => !skip.has(region.id) && !region.collapsed
+    && overlaps(rect, { ...absoluteOf(board, region, region.parent), w: region.w, h: region.h }))
+  const nested = (a: Region, b: Region) => ancestorsOf(board, a.parent).includes(b) || ancestorsOf(board, b.parent).includes(a)
+  const apart = touched.filter((region) => touched.some((other) => other !== region && !nested(region, other)))
+  if (apart.length) return { straddles: apart }
+  const depth = (region: Region) => ancestorsOf(board, region.parent).length
+  return { holder: touched.sort((a, b) => depth(b) - depth(a))[0] ?? null }
+}
+
+/** Moves a region to a board point, into the folder it touches; what it holds comes along. Between two folders it stays put. */
 export function moveRegion(board: Board, id: string, to: { x: number; y: number }): Board {
   const region = regionOf(board, id)
   if (!region) return board
-  const holder = regionAt(board, { x: to.x + 20, y: to.y + 20 }, id)
+  const target = dropTarget(board, { ...to, w: region.w, h: region.h }, id)
+  if ('straddles' in target) return board
+  const holder = target.holder
   const parent = holder?.id ?? null
   const origin = holder ? absoluteOf(board, holder, holder.parent) : { x: 0, y: 0 }
   const moved = { ...region, parent, x: Math.max(0, to.x - origin.x), y: Math.max(parent ? TITLE : 0, to.y - origin.y) }
@@ -178,11 +203,13 @@ export function resizeRegion(board: Board, id: string, size: { w: number; h: num
   return fit(separate(next, region.parent, id), region.parent)
 }
 
-/** Moves a node to a board point, into whatever region is there. */
+/** Moves a node to a board point, into the folder it touches. Between two folders it stays put. */
 export function moveNode(board: Board, id: string, to: { x: number; y: number }): Board {
   const node = board.nodes.find((entry) => entry.id === id)
   if (!node) return board
-  const holder = regionAt(board, { x: to.x + node.w / 2, y: to.y + node.h / 2 })
+  const target = dropTarget(board, { ...to, w: node.w, h: node.h })
+  if ('straddles' in target) return board
+  const holder = target.holder
   const region = holder?.id ?? null
   const origin = holder ? absoluteOf(board, holder, holder.parent) : { x: 0, y: 0 }
   const moved = { ...node, region, x: Math.max(0, to.x - origin.x), y: Math.max(region ? TITLE : 0, to.y - origin.y) }
@@ -283,6 +310,13 @@ export function syncBoard(board: Board, worktrees: Worktree[], sessions: Session
     } else {
       const moved = node.region !== home && !ancestorsOf(next, node.region).some((region) => region.id === home)
       if (moved) next = moveNode(next, id, absoluteOf(next, freeSpot(next, home, node), home))
+      // A card drawn at an older size takes today's, and makes room for it.
+      const size = NODE_SIZE.session
+      if (node.w !== size.w || node.h !== size.h) {
+        next = { ...next, nodes: next.nodes.map((entry) => (entry.id === id ? { ...entry, ...size } : entry)) }
+        const holder = next.nodes.find((entry) => entry.id === id)!.region
+        next = fit(separate(next, holder, id), holder)
+      }
       if (node.title !== session.title || node.data.engine !== session.engine) {
         next = { ...next, nodes: next.nodes.map((entry) => (entry.id === id ? { ...entry, title: session.title, data: { ...entry.data, engine: session.engine } } : entry)) }
       }

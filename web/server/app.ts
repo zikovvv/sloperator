@@ -5,7 +5,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join, isAbsolute } from 'node:path'
 import type { ChildProcess } from 'node:child_process'
 import type { AddressInfo } from 'node:net'
-import type { BackgroundTask, ServerEvent, Session, SessionActivity, TranscriptItem, Project, Worktree, FinishedTool, LayerPR, LayerResult, Stack } from '../shared/types.ts'
+import type { BackgroundTask, LiveMap, ServerEvent, Session, SessionActivity, TranscriptItem, Project, Worktree, FinishedTool, LayerPR, LayerResult, Stack } from '../shared/types.ts'
 import { subagentTranscripts } from './agents.ts'
 import {
   loadState, saveState, loadTranscript, saveTranscript, RUNNING_RECORD, type AppState,
@@ -34,7 +34,7 @@ import { closeAllTerminals, closeTerminal, getTerminal, listTerminals, openTermi
 import { allowedRoots, fetchSiteIsAllowed, hostIsLocal, isInsideAny, originIsAllowed } from './guard.ts'
 import { approveTool, askUserAnswer, handleMCP, PermissionBroker, PROMPT_SERVER, renameTool, type MCPTool } from './permissions.ts'
 import { CONTROL_OPERATIONS, runControl, type ControlContext } from './control.ts'
-import { addNode, addRegion, connect, disconnect, emptyBoard, moveNode, moveRegion, removeNode, removeRegion, resizeRegion, syncBoard, updateNode, updateRegion, type Board } from '../shared/board.ts'
+import { addNode, addRegion, connect, dropTarget, disconnect, emptyBoard, moveNode, moveRegion, removeNode, removeRegion, resizeRegion, syncBoard, updateNode, updateRegion, type Board } from '../shared/board.ts'
 import type { PermissionDecision, PermissionRequest } from '../shared/types.ts'
 import { bridgePrompt, composePrompt, parseComments } from './compose.ts'
 import { isWatching, notify, setAttention, type Notice } from './notify.ts'
@@ -1944,9 +1944,14 @@ export async function startServer(options: ServerOptions) {
     const text = (value: unknown, fallback: string) => (typeof value === 'string' && value.trim() ? value.trim() : fallback)
     let next: Board
     switch (body.op) {
-      case 'move_region': next = moveRegion(board, String(body.id), point); break
+      case 'move_region': case 'move_node': {
+        const item = body.op === 'move_region' ? board.regions.find((region) => region.id === body.id) : board.nodes.find((node) => node.id === body.id)
+        if (item && 'straddles' in dropTarget(board, { ...point, w: item.w, h: item.h }, body.op === 'move_region' ? item.id : null)) {
+          return response.status(400).json({ error: 'That spot is between two folders: put it inside one of them, or outside both.' })
+        }
+        next = body.op === 'move_region' ? moveRegion(board, String(body.id), point) : moveNode(board, String(body.id), point); break
+      }
       case 'resize_region': next = resizeRegion(board, String(body.id), { w: Number(body.w) || 0, h: Number(body.h) || 0 }); break
-      case 'move_node': next = moveNode(board, String(body.id), point); break
       case 'update_region': {
         const patch: Partial<Pick<import('../shared/board.ts').Region, 'title' | 'color' | 'collapsed'>> = {}
         if (typeof body.title === 'string' && body.title.trim()) patch.title = body.title.trim()
@@ -2004,21 +2009,29 @@ export async function startServer(options: ServerOptions) {
   /** What is alive on a project's map right now: per session, its turn, background work, tool and subagents. */
   app.get('/api/project/:id/live', (request, response) => {
     if (!state.projects.some((project) => project.id === request.params.id)) return response.status(404).json({ error: 'No such project' })
-    const sessions: Record<string, { running: boolean; background: BackgroundTask[]; tool: string | null; agents: number }> = {}
+    const sessions: LiveMap['sessions'] = {}
+    const previews: LiveMap['previews'] = {}
     for (const session of state.sessions) {
       const worktree = state.worktrees.find((candidate) => candidate.id === session.worktreeID)
       if (!worktree || worktree.projectID !== request.params.id) continue
+      // The last thing said, for the session's card: read from the end, the transcript can be long.
+      const items = itemsOf(session.id)
+      const said = items.filter((item) => item.role === 'user' || item.role === 'assistant')
+      const last = said.at(-1)
+      if (last) previews[session.id] = { text: last.text.slice(0, 600), role: last.role as 'user' | 'assistant', at: last.timestamp, messages: said.filter((item) => item.role === 'user').length }
       const turn = running.get(session.id)
       const engine = engines.get(session.id)
       if (!turn && !engine?.background.length) continue
+      const tools = turn ? [...turn.inFlight.entries()] : []
       sessions[session.id] = {
         running: !!turn,
         background: engine?.background ?? [],
-        tool: turn ? [...turn.inFlight.values()].at(-1)?.name ?? null : null,
-        agents: turn ? [...turn.inFlight.values()].filter((tool) => tool.name === 'Task' || tool.name === 'Agent').length : 0,
+        tool: tools.at(-1)?.[1].name ?? null,
+        subagents: tools.filter(([, tool]) => tool.name === 'Task' || tool.name === 'Agent')
+          .map(([id, tool]) => ({ id, description: tool.detail, startedAt: tool.startedAt })),
       }
     }
-    response.json({ sessions })
+    response.json({ sessions, previews } satisfies LiveMap)
   })
 
   // ---- the sidebar's moves, for agents ---------------------------------------------------------

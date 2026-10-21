@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   absoluteOf, addNode, addRegion, ancestorsOf, connect, disconnect, emptyBoard, freeSpot, moveNode, moveRegion,
-  regionAt, removeNode, removeRegion, resizeRegion, siblingsIn, syncBoard, updateNode, updateRegion, type Board,
+  dropTarget, NODE_SIZE, portOf, regionAt, removeNode, removeRegion, resizeRegion, siblingsIn, syncBoard, updateNode, updateRegion, type Board,
 } from '../shared/board.ts'
 import type { Session, Worktree } from '../shared/types.ts'
 
@@ -176,5 +176,47 @@ describe('the corners', () => {
     expect(synced).toBe(board)   // nothing to do: the very same board
     expect(updateNode(board, 'a', { title: 'A!' }).nodes[0]).toMatchObject({ title: 'A!', data: {} })
     expect(updateNode(board, 'a', { text: 'words' }).nodes[0]).toMatchObject({ title: 'a', data: { text: 'words' } })
+  })
+})
+
+describe('where a drop lands', () => {
+  it('goes into the deepest folder it touches, is refused between two side by side, and ignores folded and moving ones', () => {
+    let board = folder(emptyBoard(), 'outer', null, { x: 0, y: 0, w: 1000, h: 600 })
+    board = folder(board, 'a', 'outer', { x: 20, y: 40, w: 300, h: 300 })
+    board = folder(board, 'b', 'outer', { x: 400, y: 40, w: 300, h: 300 })
+    board = folder(board, 'away', null, { x: 2000, y: 0, w: 300, h: 300 })
+    const holder = (rect: { x: number; y: number; w: number; h: number }, except: string | null = null) => {
+      const target = dropTarget(board, rect, except)
+      return 'holder' in target ? target.holder?.id ?? null : target.straddles.map((region) => region.id)
+    }
+    expect(holder({ x: 300, y: 100, w: 50, h: 50 })).toBe('a')   // only an edge of it touches a: inside a
+    expect(holder({ x: 330, y: 100, w: 50, h: 50 })).toBe('outer')   // in the gap
+    expect(holder({ x: 300, y: 100, w: 150, h: 50 })).toEqual(['a', 'b'])   // across the gap: no place
+    expect(holder({ x: 1500, y: 100, w: 50, h: 50 })).toBeNull()   // on the board itself
+    expect(holder({ x: 900, y: 100, w: 1200, h: 50 })).toEqual(['outer', 'away'])
+    expect(holder({ x: 300, y: 100, w: 150, h: 50 }, 'a')).toBe('b')   // a is what moves: it is not a place
+    board = updateRegion(board, 'b', { collapsed: true })
+    expect(holder({ x: 300, y: 100, w: 150, h: 50 })).toBe('a')   // a folded folder is not one either
+    // Moves follow it: a node touching a goes in, between two it stays put.
+    board = updateRegion(board, 'b', { collapsed: false })
+    board = note(board, 'n', null, { x: 1500, y: 100 })
+    const into = moveNode(board, 'n', { x: 150, y: 100 })   // 150..350: over a's right edge
+    expect(into.nodes.find((node) => node.id === 'n')).toMatchObject({ region: 'a' })
+    expect(moveNode(board, 'n', { x: 300, y: 100 })).toBe(board)   // its 200 px reach b too
+    expect(moveRegion(board, 'away', { x: 300, y: 100 })).toBe(board)
+    expect(moveRegion(board, 'away', { x: 30, y: 60 }).regions.find((region) => region.id === 'away')!.parent).toBe('a')
+  })
+
+  it('gives session cards today\'s size and makes room, and names the point a link leaves from', () => {
+    let board = addRegion(emptyBoard(), { id: 'worktree:w', kind: 'worktree', ref: 'w', title: 'w', color: '#000', parent: null, collapsed: false })
+    board = addNode(board, { id: 'session:s', kind: 'session', ref: 's', title: 's', region: 'worktree:w', data: { engine: 'claude' }, w: 220, h: 72 })
+    board = note(board, 'n', 'worktree:w', { x: 16, y: 200 })
+    const synced = syncBoard(board, [worktree('w', 'w')], [session('s', 'w', 's')])
+    expect(rectOf(synced, 'session:s')).toMatchObject(NODE_SIZE.session)
+    expect(rectOf(synced, 'n').y).toBeGreaterThanOrEqual(rectOf(synced, 'session:s').y + NODE_SIZE.session.h)   // pushed clear
+    expect(syncBoard(synced, [worktree('w', 'w')], [session('s', 'w', 's')])).toBe(synced)   // once is enough
+    expect(portOf('session', 'subagents')).toBe('subagents')
+    expect(portOf('session', 'about')).toBe('links')
+    expect(portOf('note', null)).toBe('links')
   })
 })

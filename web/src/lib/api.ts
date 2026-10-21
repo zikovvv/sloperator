@@ -56,9 +56,7 @@ export interface UsageReport {
 }
 
 /** Per session with something going: its turn, what runs behind it, the tool it is on, its subagents. */
-export interface LiveMap {
-  sessions: Record<string, { running: boolean; background: import('../../shared/types.ts').BackgroundTask[]; tool: string | null; agents: number }>
-}
+export type LiveMap = import('../../shared/types.ts').LiveMap
 export interface TerminalInfo { id: string; worktreeID: string; title: string; pid: number }
 export type TaskProcess = import('../../shared/types.ts').ActiveProcess
 export interface AgentTask {

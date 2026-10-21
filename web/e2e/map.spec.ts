@@ -105,3 +105,116 @@ test('a project is added from the map itself, and the map moves to it', async ({
   expect((await state(page)).projects.some((project: any) => project.id === id && project.path === folder)).toBe(true)
   await page.evaluate(async (projectID) => { await fetch(`/api/project/${projectID}`, { method: 'DELETE' }) }, id)
 })
+
+test('a folder carries what is inside it as it moves; a drop between two folders is refused; folders fold into cards; hovering shows everything', async ({ page }) => {
+  await open(page)
+  await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mapMode: true }) }) })
+  await page.reload()
+  await expect(page.getByTestId('map')).toBeVisible()
+  const projectID = (await state(page)).projects[0].id
+  const change = (body: Record<string, unknown>) => page.evaluate(async ([id, payload]) => (await fetch(`/api/project/${id}/board`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })).json(), [projectID, body] as const)
+  // Two folders side by side, far from everything, and a note inside the first.
+  const left = (await change({ op: 'add_region', title: 'Left', x: 2000, y: 0 })).id
+  const right = (await change({ op: 'add_region', title: 'Right', x: 2300, y: 0 })).id
+  const note = (await change({ op: 'add_note', title: 'Inside', text: 'a long note that the node itself cuts off, every word of it', region: left, x: 20, y: 50 })).id
+  await page.getByRole('button', { name: 'Fit everything on screen' }).click()
+  const box = async (id: string) => (await page.locator(`[data-id="${id}"]`).boundingBox())!
+  await expect(page.locator(`[data-id="${note}"]`)).toBeVisible()
+  await page.waitForTimeout(400)   // the camera glides to fit: measure once it is still
+
+  // The note dropped across the gap between Left and Right: refused, it goes back.
+  const leftBox = await box(left), rightBox = await box(right), noteBox = await box(note)
+  await page.mouse.move(noteBox.x + 10, noteBox.y + 10)
+  await page.mouse.down()
+  const gap = (leftBox.x + leftBox.width + rightBox.x) / 2
+  await page.mouse.move(gap - noteBox.width / 2 + 10, rightBox.y + 60, { steps: 8 })
+  await expect(page.locator(`[data-id="${note}"]`)).toHaveClass(/map-drop-forbidden/)
+  await page.mouse.up()
+  await expect(page.getByRole('status')).toContainText('Not between two folders')
+  const after = await page.evaluate(async (id) => (await fetch(`/api/project/${id}/board`)).json(), projectID)
+  expect(after.nodes.find((node: any) => node.id === note).region).toBe(left)
+
+  // Dragging Left by its title: the note travels with it while the pointer is still down.
+  await page.getByRole('status').getByRole('button', { name: 'Dismiss' }).click()   // the toast sits over the top of the map
+  await page.mouse.move(5, 5); await page.waitForTimeout(400)   // the refused note has glided back
+  const folderBefore = await box(left), noteBefore = await box(note)
+  const handle = (await page.locator(`[data-id="${left}"] .map-region-title`).boundingBox())!
+  await page.mouse.move(handle.x + 30, handle.y + handle.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(handle.x + 30, handle.y + handle.height / 2 + 120, { steps: 6 })
+  const noteDuring = await box(note), folderDuring = await box(left)
+  expect(Math.round(noteDuring.y - noteBefore.y)).toBe(Math.round(folderDuring.y - folderBefore.y))
+  expect(folderDuring.y - folderBefore.y).toBeGreaterThan(80)
+  const moved = page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith('/board'))
+  await page.mouse.up()
+  await moved
+  const board = await page.evaluate(async (id) => (await fetch(`/api/project/${id}/board`)).json(), projectID)
+  expect(board.nodes.find((node: any) => node.id === note).region).toBe(left)   // still inside
+  await expect.poll(async () => Math.round((await box(note)).y - (await box(left)).y)).toBe(Math.round(noteBefore.y - folderBefore.y))
+
+  // Hovering the note shows all of its text.
+  await page.locator(`[data-id="${note}"]`).hover()
+  await expect(page.getByTestId('hover-card')).toContainText('every word of it')
+  await page.mouse.move(5, 5)
+  await expect(page.getByTestId('hover-card')).toHaveCount(0)
+
+  // The fold button: Left becomes a card with its preview and its name.
+  await page.getByRole('button', { name: 'Collapse Left' }).click()
+  await expect(page.locator(`[data-id="${left}"]`).getByTestId('region-preview')).toBeVisible()
+  await expect(page.locator(`[data-id="${left}"] .map-region-title`)).toContainText('Left')
+  await page.getByRole('button', { name: 'Expand Left' }).click()
+  await expect(page.locator(`[data-id="${note}"]`)).toBeVisible()
+})
+
+test('a session card takes a message, shows its subagent live, links from its named points, and ⌘-drags what it links to', async ({ page }) => {
+  await open(page)
+  const mainID = (await state(page)).worktrees[0].id
+  const sessionID = await page.evaluate(async (id) => (await (await fetch(`/api/worktree/${id}/session`, { method: 'POST' })).json()).id, mainID)
+  await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mapMode: true }) }) })
+  await page.evaluate(async (id) => { await fetch(`/api/session/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ engine: 'claude', steeringMode: 'queue' }) }) }, sessionID)
+  await page.reload()
+  const card = page.locator(`[data-id="session:${sessionID}"]`)
+  await expect(card).toBeVisible()
+  await page.getByRole('button', { name: 'Fit everything on screen' }).click()
+  // Told from the card: the turn runs, the light goes round, and its subagent hangs off it.
+  const box = card.getByRole('textbox')
+  await box.fill('BUSY for a while'); await box.press('Enter')
+  await expect(box).toHaveValue('')
+  await expect(card).toHaveClass(/map-node-working/)
+  await expect(card.getByTestId('session-status')).toContainText('working')
+  await expect(page.getByTestId('live-card').filter({ hasText: 'subagent' })).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('path.map-edge-live')).toHaveCount(1)
+  await expect(page.getByTestId('map-window')).toHaveCount(0)   // it never left the map
+  await page.evaluate(async (id) => { await fetch(`/api/session/${id}/stop`, { method: 'POST' }) }, sessionID)
+  await expect(card.getByTestId('session-preview')).toContainText('BUSY for a while')
+  await expect(page.getByTestId('live-card')).toHaveCount(0, { timeout: 15_000 })
+
+  // A link drawn from the card's "commands" point to a new note, then the card ⌘-dragged: the note comes along.
+  await page.getByRole('button', { name: '+ Note' }).click()
+  const note = page.getByTestId('node').filter({ hasText: 'Note' }).first()
+  await expect(note).toBeVisible()
+  await card.getByRole('button', { name: /^Link from commands/ }).click()
+  const linked = page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith('/board'))
+  await note.click()
+  expect((await (await linked).json()).board.edges.some((edge: any) => edge.label === 'commands' && edge.from === `session:${sessionID}`)).toBe(true)
+  await page.waitForTimeout(400)
+  const noteBefore = (await note.boundingBox())!, cardBefore = (await card.boundingBox())!
+  const before = { note: await note.evaluate((node) => parseFloat((node as HTMLElement).style.top)), card: await card.evaluate((node) => parseFloat((node as HTMLElement).style.top)) }
+  await page.keyboard.down('Meta')
+  await page.mouse.move(cardBefore.x + 30, cardBefore.y + 12)
+  await page.mouse.down()
+  await page.mouse.move(cardBefore.x + 30, cardBefore.y + 12 + 90, { steps: 6 })
+  const top = (element: typeof card) => element.evaluate((node) => parseFloat((node as HTMLElement).style.top))
+  const noteTop = await top(note), cardTop = await top(card)
+  await page.mouse.up()
+  await page.keyboard.up('Meta')
+  void noteBefore
+  const startTops = { note: noteTop, card: cardTop }
+  expect(startTops.card).toBeGreaterThan(0)
+  // Mid-drag the note kept pace exactly; after the drop the server keeps both moved (and apart).
+  expect(Math.round(noteTop - before.note)).toBe(Math.round(cardTop - before.card))
+  expect(cardTop - before.card).toBeGreaterThan(40)
+  await expect.poll(async () => (await top(note)) - before.note).toBeGreaterThan(40)
+  await expect.poll(async () => (await top(card)) - before.card).toBeGreaterThan(40)
+})

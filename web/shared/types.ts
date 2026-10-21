@@ -88,6 +88,11 @@ export interface FinishedTool extends ActiveTool { endedAt: number; output: stri
 export interface ActiveProcess { pid: number; ppid: number; command: string; depth: number; elapsed: number; cpu: number }
 /** Something the agent started and left running behind its turn: a command, or a subagent. */
 export interface BackgroundTask { id: string; kind: 'command' | 'agent'; description: string; startedAt: number }
+/** What a project's map shows live: per session its turn, tool, subagents and background work, and the last thing said. */
+export interface LiveMap {
+  sessions: Record<string, { running: boolean; background: BackgroundTask[]; tool: string | null; subagents: Array<{ id: string; description: string; startedAt: number }> }>
+  previews: Record<string, { text: string; role: 'user' | 'assistant'; at: number; messages: number }>
+}
 /** What a session is doing right now, and what its subagents have done. */
 export interface SessionActivity {
   running: boolean
