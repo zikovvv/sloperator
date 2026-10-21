@@ -542,3 +542,110 @@ describe('App corners', () => {
     expect(calls.filter(([name]) => name === 'attention').length).toBe(before)
   })
 })
+
+describe('the map', () => {
+  const mapStore = () => ({ ...baseStore(), boards: {}, asking: new Set<string>() })
+  const mapOn = async () => ({ ...(await tabDefaults.settings()), mapMode: true })
+  const board = { regions: [{ id: 'worktree:w', kind: 'worktree', ref: 'w', title: 'main', color: '#d98c4a', x: 0, y: 0, w: 400, h: 300, parent: null, collapsed: false }],
+                  nodes: [{ id: 'session:s1', kind: 'session', ref: 's1', title: 'First', x: 20, y: 50, w: 220, h: 72, region: 'worktree:w', data: { engine: 'claude' } },
+                          { id: 'pr:7', kind: 'pr', ref: '7', title: '#7', x: 260, y: 50, w: 220, h: 64, region: 'worktree:w', data: {} },
+                          { id: 'presentation:d', kind: 'presentation', ref: null, title: 'Walkthrough', x: 20, y: 400, w: 220, h: 64, region: null, data: { slides: ['see [the file](a.py)'] } }], edges: [] }
+  const other: Project = { ...project, id: 'q', name: 'other', path: '/other' }
+
+  it('replaces the bars with a canvas when the switch is on, opens sessions and views in a window, and comes back with Esc', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const live = vi.fn(async () => ({ sessions: { s1: { running: false, background: [], tool: null, agents: 0 } } }))
+    const boardCall = vi.fn(async () => board)
+    // The main checkout is archived: the first live one serves for files opened from the map.
+    const { calls } = await mountApp({ ...mapStore(), projects: [project, other], worktrees: [{ ...main, isMain: false }, { ...main, id: 'wm', isArchived: true }] }, { settings: mapOn, board: boardCall, live, skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
+    await waitFor(() => expect(screen.getByTestId('map-shell')).toBeTruthy())
+    expect(screen.queryByTestId('titlebar')).toBeNull(); expect(screen.queryByTestId('sidebar-column')).toBeNull()
+    await waitFor(() => expect(screen.getByTestId('map')).toBeTruthy())
+    expect(boardCall).toHaveBeenCalledWith('p')
+    expect(screen.queryByTestId('map-window')).toBeNull()   // nothing opens by itself on the map
+    await act(async () => { vi.advanceTimersByTime(2100) })
+    expect(live.mock.calls.length).toBeGreaterThanOrEqual(2)
+    // A session from its node: the chat in a window, placed; Esc back to the map.
+    fireEvent.click(screen.getByRole('button', { name: 'First' }))
+    await waitFor(() => expect(screen.getByTestId('map-window').textContent).toContain('acme › acme › First'))
+    await waitFor(() => expect(screen.getByText('history')).toBeTruthy())
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('map-window')).toBeNull())
+    // A pull request node: the Pull Requests view, narrowed to it.
+    fireEvent.click(screen.getByRole('button', { name: '#7' }))
+    await waitFor(() => expect(screen.getByTestId('map-window').textContent).toContain('Pull Requests'))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the map' }))
+    // The logo: projects and views.
+    fireEvent.click(screen.getByRole('button', { name: 'Projects and views' }))
+    expect(screen.getByRole('menuitemradio', { name: 'acme' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tasks' }))
+    await waitFor(() => expect(screen.getByTestId('map-window').textContent).toContain('Tasks'))
+    fireEvent.click(screen.getByRole('button', { name: 'Projects and views' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'acme' }))
+    expect(screen.queryByTestId('map-window')).toBeNull()
+    // Another project: its own board, remembered.
+    fireEvent.click(screen.getByRole('button', { name: 'Projects and views' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'other' }))
+    await waitFor(() => expect(boardCall).toHaveBeenCalledWith('q'))
+    expect(JSON.parse(localStorage.getItem('orchestrator.mapProject')!)).toBe('q')
+    fireEvent.click(screen.getByRole('button', { name: 'Projects and views' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'acme' }))
+    // A file named on a slide opens in the review panel, over the map.
+    fireEvent.click(screen.getByRole('button', { name: 'Walkthrough' }))
+    fireEvent.click(await screen.findByText('the file'))
+    await waitFor(() => expect(screen.getByTestId('open').textContent).toBe('/acme/a.py'))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Projects and views' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Pull Requests' }))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Projects and views' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Jump anywhere ⌘K' }))
+    expect(screen.getByPlaceholderText(/Jump to|Type a command|Search/i) ?? true).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Projects and views' }))
+    fireEvent.click(screen.getByTestId('map-menu-backdrop'))
+    expect(screen.queryByTestId('map-menu')).toBeNull()
+    // Settings from the gear; a session from the tools.
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy())
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: '+ Session' }))
+    await waitFor(() => expect(calls.some(([name]) => name === 'newWorktree')).toBe(true))
+    // The switch flipped from the dialog takes the canvas away at once.
+    act(() => { window.dispatchEvent(new CustomEvent('orchestrator:settings', { detail: { mapMode: false } })) })
+    await waitFor(() => expect(screen.getByTestId('titlebar')).toBeTruthy())
+    vi.useRealTimers()
+  })
+
+  it('says what to do when there is no project, keeps a board the socket sent, and lets late answers go', async () => {
+    await mountApp({ ...mapStore(), connected: false, projects: [], worktrees: [], sessions: [], transcripts: {} }, { settings: mapOn, skills: async () => ({ skills: [] }) })
+    await waitFor(() => expect(screen.getByRole('button', { name: /Add a project in Settings/ })).toBeTruthy())
+    expect(screen.getByRole('button', { name: 'Projects and views' }).querySelector('.bg-bad')).toBeTruthy()   // not connected
+    fireEvent.click(screen.getByRole('button', { name: /Add a project in Settings/ }))
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy())
+    cleanup(); vi.resetModules()
+    const boardCall = vi.fn(async () => board)
+    await mountApp({ ...mapStore(), boards: { p: board } }, { settings: mapOn, board: boardCall, live: async () => ({ sessions: {} }), skills: async () => ({ skills: [] }), newWorktree: async () => ({}) })
+    await waitFor(() => expect(screen.getByTestId('map')).toBeTruthy())
+    expect(boardCall).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '+ Session' }))   // nothing came back: nothing opens
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.queryByTestId('map-window')).toBeNull()
+    cleanup(); vi.resetModules()
+    // A file on a slide with no checkout to show it in: nothing opens.
+    await mountApp({ ...mapStore(), worktrees: [], sessions: [], boards: { p: board } }, { settings: mapOn, live: async () => ({ sessions: {} }), skills: async () => ({ skills: [] }) })
+    await waitFor(() => expect(screen.getByTestId('map')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Walkthrough' }))
+    fireEvent.click(await screen.findByText('the file'))
+    expect(screen.queryByTestId('map-window')).toBeNull()
+    cleanup(); vi.resetModules()
+    let giveBoard: (value: unknown) => void = () => {}
+    let giveLive: (value: unknown) => void = () => {}
+    await mountApp(mapStore(), { settings: mapOn, board: () => new Promise((resolve) => { giveBoard = resolve }), live: () => new Promise((resolve) => { giveLive = resolve }), skills: async () => ({ skills: [] }) })
+    await waitFor(() => expect(screen.getByTestId('map-shell')).toBeTruthy())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    cleanup()
+    giveBoard(board); giveLive({ sessions: {} })   // after the shell is gone: dropped
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+})

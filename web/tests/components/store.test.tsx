@@ -38,6 +38,8 @@ describe('store', () => {
     send({ type: 'notify', notice: { title: 't', body: 'b' } }); expect(notices).toHaveLength(1)
     send({ type: 'error', message: 'oops' })
     send({ type: 'unknown-kind' })
+    send({ type: 'board', projectID: 'p', board: { regions: [], nodes: [], edges: [] } })
+    expect(result.current.boards.p).toEqual({ regions: [], nodes: [], edges: [] })
     act(() => { socket.onclose() })
     expect(result.current.connected).toBe(false)
     act(() => { vi.advanceTimersByTime(1100) })

@@ -44,8 +44,16 @@ export const CLAUDE_MD_PREAMBLE =
  * still there when the next message comes. Settings are on the command line: a change means a
  * new process, resuming the same thread.
  */
-export function claudeArgs(session: Session, resumeID: string | null, newID: string, promptHost?: string) {
+/** What Claude is told when answers are to be looked at rather than read. */
+export const VISUAL_ANSWERS_PROMPT =
+  'Answer visually. The person reads shapes, not prose: at most one sentence per element. Use tables for anything with '
+  + 'two or more attributes per item, mermaid diagrams (```mermaid blocks) for flows, sequences and dependencies, '
+  + 'before/after tables for changes, numbers over adjectives, and short highlighted code snippets instead of walls of '
+  + 'code. A paragraph longer than two lines is a failure: turn it into a table, a diagram or a list.'
+
+export function claudeArgs(session: Session, resumeID: string | null, newID: string, promptHost?: string, visualAnswers = false) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
+  if (visualAnswers) args.push('--append-system-prompt', VISUAL_ANSWERS_PROMPT)
   // The orchestrator's own tools reach every session. Both flags take lists, so an option must follow.
   if (promptHost) {
     args.push('--mcp-config', JSON.stringify({ mcpServers: { [PROMPT_SERVER]: { type: 'http', url: promptHost } } }),

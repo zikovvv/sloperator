@@ -202,6 +202,24 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
   )
 }
 
+/** A mermaid diagram, drawn once the renderer has loaded; the source stands in for it if it cannot be drawn. */
+export function Mermaid({ text }: { text: string }) {
+  const [svg, setSvg] = useState<string | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    void import('mermaid').then(async ({ default: mermaid }) => {
+      mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'strict' })
+      const { svg: drawn } = await mermaid.render(`mermaid-${Math.random().toString(36).slice(2)}`, text)
+      if (live) setSvg(drawn)
+    }).catch((error: Error) => { if (live) setFailure(error.message) })
+    return () => { live = false }
+  }, [text])
+  if (failure) return <div><CodeBlock text={text} language="mermaid" /><div className="mt-1 text-[11px] text-warn">Could not draw this diagram: {failure}</div></div>
+  if (!svg) return <pre className="rounded-md border border-ink-800 bg-ink-950/60 p-2.5 font-mono text-[12px] text-ink-400">{text}</pre>
+  return <div className="mermaid-box overflow-x-auto rounded-md border border-ink-800 bg-ink-950/60 p-3" data-testid="mermaid" dangerouslySetInnerHTML={{ __html: svg }} />
+}
+
 export function CodeBlock({ text, language }: { text: string; language: string | null }) {
   // Monaco colours it once it is loaded; until then (and for languages it lacks) the text stands as is.
   const [html, setHtml] = useState<string | null>(null)
@@ -275,7 +293,9 @@ export function Markdown({ text, onOpenFile, resolveImage }: {
                 <Inline text={block.text} onOpenFile={onOpenFile} resolveImage={resolveImage} />
               </blockquote>)
           case 'code':
-            return <CodeBlock key={index} text={block.text} language={block.language} />
+            return block.language === 'mermaid'
+              ? <Mermaid key={index} text={block.text} />
+              : <CodeBlock key={index} text={block.text} language={block.language} />
           case 'rule':
             return <hr key={index} className="border-ink-800" />
           case 'table':

@@ -254,16 +254,24 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   useEscape(onClose)
   const [settings, setSettings] = useState<any>(null)
   // Every keystroke used to rewrite state.json and broadcast to every client.
-  const pending = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pending = useRef<{ timer: ReturnType<typeof setTimeout>; next: unknown } | null>(null)
+  const flush = () => {
+    if (!pending.current) return
+    clearTimeout(pending.current.timer)
+    void api.saveSettings(pending.current.next as Record<string, unknown>).catch(quiet)
+    pending.current = null
+  }
   useEffect(() => { void api.settings().then(setSettings).catch(quiet) }, [])
-  useEffect(() => () => { if (pending.current) clearTimeout(pending.current) }, [])
+  // Closing the dialog before the debounce fires must not lose the change: flush it.
+  useEffect(() => () => { flush() }, [])
   if (!settings) return null
 
   const save = (patch: Record<string, unknown>) => {
     const next = { ...settings, ...patch }
     setSettings(next)
-    if (pending.current) clearTimeout(pending.current)
-    pending.current = setTimeout(() => void api.saveSettings(next).catch(quiet), 400)
+    window.dispatchEvent(new CustomEvent('orchestrator:settings', { detail: next }))   // the layout follows at once
+    if (pending.current) clearTimeout(pending.current.timer)
+    pending.current = { timer: setTimeout(() => { pending.current = null; void api.saveSettings(next).catch(quiet) }, 400), next }
   }
 
   return (
@@ -272,6 +280,17 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       <div className="max-h-[90vh] w-[640px] overflow-y-auto rounded-xl border border-ink-700 bg-ink-900 p-4 shadow-2xl"
            onClick={(event) => event.stopPropagation()}>
         <h2 className="mb-3 text-[14px] font-semibold">Settings</h2>
+
+        <div className="mb-4 grid grid-cols-2 gap-3">
+          {([['mapMode', 'Map', 'Every project as a map: folders, sessions, pull requests and notes on a canvas, nothing else on screen.'],
+             ['visualAnswers', 'Visual answers', 'Claude answers in tables, diagrams and one-line elements instead of prose.']] as const).map(([key, title, hint]) => (
+            <label key={key} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${settings[key] ? 'border-accent/60 bg-accent/10' : 'border-ink-700 hover:border-ink-500'}`}>
+              <input type="checkbox" className="mt-0.5 h-5 w-9 cursor-pointer appearance-none rounded-full bg-ink-700 transition-colors checked:bg-accent before:block before:h-4 before:w-4 before:translate-x-0.5 before:translate-y-0.5 before:rounded-full before:bg-white before:transition-transform checked:before:translate-x-[18px]"
+                     role="switch" aria-checked={!!settings[key]} aria-label={title} checked={!!settings[key]}
+                     onChange={(event) => save({ [key]: event.target.checked })} />
+              <span><span className="block text-[13px] font-semibold">{title}</span><span className="block text-[11px] text-ink-400">{hint}</span></span>
+            </label>))}
+        </div>
 
         <AppearanceSettings />
 

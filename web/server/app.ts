@@ -34,6 +34,7 @@ import { closeAllTerminals, closeTerminal, getTerminal, listTerminals, openTermi
 import { allowedRoots, fetchSiteIsAllowed, hostIsLocal, isInsideAny, originIsAllowed } from './guard.ts'
 import { approveTool, askUserAnswer, handleMCP, PermissionBroker, PROMPT_SERVER, renameTool, type MCPTool } from './permissions.ts'
 import { CONTROL_OPERATIONS, runControl, type ControlContext } from './control.ts'
+import { addNode, addRegion, connect, disconnect, emptyBoard, moveNode, moveRegion, removeNode, removeRegion, resizeRegion, syncBoard, updateNode, updateRegion, type Board } from '../shared/board.ts'
 import type { PermissionDecision, PermissionRequest } from '../shared/types.ts'
 import { bridgePrompt, composePrompt, parseComments } from './compose.ts'
 import { isWatching, notify, setAttention, type Notice } from './notify.ts'
@@ -245,6 +246,32 @@ export async function startServer(options: ServerOptions) {
     return pr ? { number: pr.number, url: pr.url, state: pr.state } : null
   }
 
+  /** A project's map, brought in step with its worktrees and sessions and its pull requests' state. */
+  function boardOf(projectID: string): Board {
+    const stored = state.boards[projectID] ?? emptyBoard()
+    let board = syncBoard(stored,
+      state.worktrees.filter((worktree) => worktree.projectID === projectID),
+      state.sessions.filter((session) => state.worktrees.some((worktree) => worktree.id === session.worktreeID && worktree.projectID === projectID)))
+    // A PR node named before the list knew the pull request takes its title and state once it does.
+    for (const node of board.nodes) {
+      if (node.kind !== 'pr') continue
+      const pr = prCache.peek(projectID).find((entry) => String(entry.number) === node.ref)
+      if (pr && (node.title !== pr.title || node.data.state !== pr.state)) {
+        board = { ...board, nodes: board.nodes.map((entry) => (entry.id === node.id
+          ? { ...entry, title: pr.title, data: { ...entry.data, state: pr.state, url: pr.url, branch: pr.headRefName } } : entry)) }
+      }
+    }
+    if (board !== stored) { state.boards[projectID] = board; saveState(state); broadcast({ type: 'board', projectID, board }) }
+    return board
+  }
+
+  function setBoard(projectID: string, board: Board): Board {
+    state.boards[projectID] = board
+    saveState(state)
+    broadcast({ type: 'board', projectID, board })
+    return board
+  }
+
   function stateEvent(): Extract<ServerEvent, { type: 'state' }> {
     const stacks = state.stacks.map((stack) => ({
       ...stack, prs: stack.layers.map((id) => layerPR(state.worktrees.find((worktree) => worktree.id === id))),
@@ -253,6 +280,7 @@ export async function startServer(options: ServerOptions) {
   }
 
   function pushState() {
+    for (const project of state.projects) boardOf(project.id)
     broadcast(stateEvent())
     void refreshBranches().then((changed) => {
       if (!changed) return
@@ -524,7 +552,7 @@ export async function startServer(options: ServerOptions) {
     armIdle(sessionID)
   }
 
-  const settingsOf = (session: Session, worktreePath: string) => JSON.stringify([session.accessMode, session.model, session.effort, worktreePath])
+  const settingsOf = (session: Session, worktreePath: string) => JSON.stringify([session.accessMode, session.model, session.effort, worktreePath, state.settings.visualAnswers])
 
   /** The session's Claude process, started if there is none fit for its thread and settings. */
   function claudeEngineFor(session: Session, worktree: Worktree): ClaudeEngine | null {
@@ -540,7 +568,7 @@ export async function startServer(options: ServerOptions) {
     }
     const token = crypto.randomUUID()
     const newID = crypto.randomUUID()
-    const child = spawnAgent(executable, claudeArgs(session, session.claudeSessionID ?? null, newID, `http://127.0.0.1:${PORT}/mcp/${token}`), worktree.path, 'open')
+    const child = spawnAgent(executable, claudeArgs(session, session.claudeSessionID ?? null, newID, `http://127.0.0.1:${PORT}/mcp/${token}`, state.settings.visualAnswers), worktree.path, 'open')
     child.on('error', (error) => {
       append(session.id, { role: 'error', text: `Could not start claude: ${error.message}`, canRetry: true })
     })
@@ -746,6 +774,7 @@ export async function startServer(options: ServerOptions) {
     append(sessionID, { role: 'user', text: prompt, engine: session.engine })
     const asked = itemsOf(sessionID).filter((item) => item.role === 'user').length
     if (!session.titleIsManual && asked <= AUTO_TITLE_MESSAGES) nameSession(session, false).catch(reportFailure)
+    if (asked === 1) placePullRequest(session, text)
     state.queuedMessages[sessionID] = [...queuedFor(sessionID), prompt]
     saveState(state)
 
@@ -880,6 +909,22 @@ export async function startServer(options: ServerOptions) {
   /** Claude keys a conversation by the folder it ran in: after a move the next turn starts fresh and is handed the conversation so far. */
   function forgetClaudeThread(session: Session) {
     session.claudeSessionID = null
+  }
+
+  /** A pull request the first message names (#123, or its URL) joins the map beside the session. */
+  function placePullRequest(session: Session, text: string) {
+    const match = /(?:^|[\s(])#(\d+)\b|\/pull\/(\d+)\b/.exec(text)
+    if (!match) return
+    const number = match[1] ?? match[2]
+    const worktree = worktreeFor(session)
+    let board = boardOf(worktree.projectID)
+    const id = `pr:${number}`
+    if (!board.nodes.some((node) => node.id === id)) {
+      const url = /https?:\/\/\S+\/pull\/\d+/.exec(text)?.[0] ?? null
+      board = addNode(board, { id, kind: 'pr', ref: number, title: `#${number}`, region: `worktree:${worktree.id}`, data: { url } })
+    }
+    board = connect(board, crypto.randomUUID(), `session:${session.id}`, id, 'about')
+    setBoard(worktree.projectID, board)
   }
 
   /** Names the session from its whole conversation now, whatever it was called: the person asked. */
@@ -1884,6 +1929,99 @@ export async function startServer(options: ServerOptions) {
     response.json(lspStatus(String(request.query.path ?? '')))
   })
 
+  // ---- the map -------------------------------------------------------------------------------
+
+  app.get('/api/project/:id/board', (request, response) => {
+    if (!state.projects.some((project) => project.id === request.params.id)) return response.status(404).json({ error: 'No such project' })
+    response.json(boardOf(request.params.id))
+  })
+
+  /** One change to a project's map; the whole map comes back, and goes to every client. */
+  app.post('/api/project/:id/board', (request, response) => {
+    if (!state.projects.some((project) => project.id === request.params.id)) return response.status(404).json({ error: 'No such project' })
+    const board = boardOf(request.params.id)
+    const body = request.body
+    const point = { x: Number(body.x) || 0, y: Number(body.y) || 0 }
+    const text = (value: unknown, fallback: string) => (typeof value === 'string' && value.trim() ? value.trim() : fallback)
+    let next: Board
+    switch (body.op) {
+      case 'move_region': next = moveRegion(board, String(body.id), point); break
+      case 'resize_region': next = resizeRegion(board, String(body.id), { w: Number(body.w) || 0, h: Number(body.h) || 0 }); break
+      case 'move_node': next = moveNode(board, String(body.id), point); break
+      case 'update_region': {
+        const patch: Partial<Pick<import('../shared/board.ts').Region, 'title' | 'color' | 'collapsed'>> = {}
+        if (typeof body.title === 'string' && body.title.trim()) patch.title = body.title.trim()
+        if (typeof body.color === 'string') patch.color = body.color
+        if (typeof body.collapsed === 'boolean') patch.collapsed = body.collapsed
+        next = updateRegion(board, String(body.id), patch); break
+      }
+      case 'update_node': {
+        const node = board.nodes.find((entry) => entry.id === body.id)
+        if (!node || node.kind === 'session') return response.status(400).json({ error: 'Only notes, presentations and pull-request nodes can be edited' })
+        const patch: { title?: string; text?: string } = {}
+        if (typeof body.title === 'string' && body.title.trim()) patch.title = body.title.trim()
+        if (node.kind === 'note' && typeof body.text === 'string') patch.text = body.text
+        next = updateNode(board, node.id, patch); break
+      }
+      case 'add_region': {
+        const parent = typeof body.parent === 'string' && board.regions.some((region) => region.id === body.parent) ? body.parent : null
+        const id = `folder:${crypto.randomUUID()}`
+        next = addRegion(board, { id, kind: 'folder', ref: null, title: text(body.title, 'Folder'), color: text(body.color, '#8a8f98'), parent, collapsed: false,
+                                  ...(body.x !== undefined && body.y !== undefined ? point : {}) })
+        return response.json({ board: setBoard(request.params.id, next), id })
+      }
+      case 'remove_region': next = removeRegion(board, String(body.id), body.residents === 'remove' ? 'remove' : 'keep'); break
+      case 'add_note': {
+        const region = typeof body.region === 'string' && board.regions.some((entry) => entry.id === body.region) ? body.region : null
+        const id = `note:${crypto.randomUUID()}`
+        next = addNode(board, { id, kind: 'note', ref: null, title: text(body.title, 'Note'), region, data: { text: text(body.text, '') },
+                                ...(body.x !== undefined && body.y !== undefined ? point : {}) })
+        return response.json({ board: setBoard(request.params.id, next), id })
+      }
+      case 'add_presentation': {
+        const slides = Array.isArray(body.slides) ? body.slides.filter((slide: unknown) => typeof slide === 'string') : []
+        if (!slides.length) return response.status(400).json({ error: 'A presentation needs slides: a list of markdown texts' })
+        const region = typeof body.region === 'string' && board.regions.some((entry) => entry.id === body.region) ? body.region : null
+        const id = `presentation:${crypto.randomUUID()}`
+        next = addNode(board, { id, kind: 'presentation', ref: null, title: text(body.title, 'Presentation'), region, data: { slides } })
+        return response.json({ board: setBoard(request.params.id, next), id })
+      }
+      case 'remove_node': {
+        const node = board.nodes.find((entry) => entry.id === body.id)
+        if (node?.kind === 'session') return response.status(400).json({ error: 'A session is removed from its own menu, not from the map' })
+        next = removeNode(board, String(body.id)); break
+      }
+      case 'connect': {
+        const known = (id: unknown) => board.nodes.some((node) => node.id === id) || board.regions.some((region) => region.id === id)
+        if (!known(body.from) || !known(body.to)) return response.status(400).json({ error: 'Both ends of a link must be on the map' })
+        next = connect(board, crypto.randomUUID(), String(body.from), String(body.to), typeof body.label === 'string' ? body.label : null); break
+      }
+      case 'disconnect': next = disconnect(board, String(body.from), String(body.to)); break
+      default: return response.status(400).json({ error: `Unknown board operation: ${body.op}` })
+    }
+    response.json({ board: setBoard(request.params.id, next) })
+  })
+
+  /** What is alive on a project's map right now: per session, its turn, background work, tool and subagents. */
+  app.get('/api/project/:id/live', (request, response) => {
+    if (!state.projects.some((project) => project.id === request.params.id)) return response.status(404).json({ error: 'No such project' })
+    const sessions: Record<string, { running: boolean; background: BackgroundTask[]; tool: string | null; agents: number }> = {}
+    for (const session of state.sessions) {
+      const worktree = state.worktrees.find((candidate) => candidate.id === session.worktreeID)
+      if (!worktree || worktree.projectID !== request.params.id) continue
+      const turn = running.get(session.id)
+      const engine = engines.get(session.id)
+      if (!turn && !engine?.background.length) continue
+      sessions[session.id] = {
+        running: !!turn,
+        background: engine?.background ?? [],
+        tool: turn ? [...turn.inFlight.values()].at(-1)?.name ?? null : null,
+        agents: turn ? [...turn.inFlight.values()].filter((tool) => tool.name === 'Task' || tool.name === 'Agent').length : 0,
+      }
+    }
+    response.json({ sessions })
+  })
+
   // ---- the sidebar's moves, for agents ---------------------------------------------------------
 
   /** An operation does what the same click does because it goes through the same route. */
@@ -1895,7 +2033,7 @@ export async function startServer(options: ServerOptions) {
     }),
     call: async (method, path, body) => {
       const reply = await fetch(`http://127.0.0.1:${PORT}${path}`, {
-        method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}),
+        method, headers: { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
       })
       const answer = await reply.json()
       if (!reply.ok) throw new Error(answer.error)

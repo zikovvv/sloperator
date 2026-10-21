@@ -270,6 +270,82 @@ export const CONTROL_OPERATIONS: ControlOperation[] = [
   },
 ]
 
+const FOLDER = text('A folder on the map: its id, or its exact title.')
+const ITEM = text('Anything on the map: a folder or node id (list_board shows them), or the exact title of one.')
+
+/** A thing on the map by id or title; `kinds` narrows to folders or nodes. */
+function onBoard(board: any, reference: unknown, what: string, kinds: 'folders' | 'nodes' | 'any' = 'any'): { id: string } {
+  const items = [...(kinds === 'nodes' ? [] : board.regions), ...(kinds === 'folders' ? [] : board.nodes)] as Array<{ id: string; title: string }>
+  return pick(what, reference, items, (item) => [item.title])
+}
+
+CONTROL_OPERATIONS.push(
+  {
+    name: 'list_board',
+    readOnly: true,
+    description: 'The project\'s map: folders (regions, nested through parent), the nodes in them (sessions, pull requests, notes, presentations) with ids, titles and positions, and the links between them. Worktree folders and session nodes mirror the project and cannot be removed here. Call it before changing the map.',
+    inputSchema: { type: 'object', properties: { project: PROJECT } },
+    run: async (args, context) => context.call('GET', `/api/project/${scope(context).project(args.project).id}/board`),
+  },
+  {
+    name: 'update_board',
+    description: 'Changes the project\'s map. action: add_folder (title; folder = the folder to put it in; color), rename_folder (folder, title), '
+      + 'color_folder (folder, color), collapse_folder / expand_folder (folder), remove_folder (folder; residents "keep" lifts what is inside out, "remove" drops notes and presentations), '
+      + 'move (item, x, y on the board), resize (folder, w, h), add_note (title, text, folder), update_note (item; title and/or text), remove_node (item: a note, presentation or PR node), '
+      + 'connect (from, to, label), disconnect (from, to).',
+    inputSchema: { type: 'object', required: ['action'], properties: {
+      action: { type: 'string', enum: ['add_folder', 'rename_folder', 'color_folder', 'collapse_folder', 'expand_folder', 'remove_folder', 'move', 'resize', 'add_note', 'update_note', 'remove_node', 'connect', 'disconnect'] },
+      project: PROJECT, folder: FOLDER, item: ITEM, from: ITEM, to: ITEM,
+      title: text('A title.'), text: text('A note\'s text.'), color: text('A CSS colour, for example #5b9ad8.'), label: text('What a link means.'),
+      residents: { type: 'string', enum: ['keep', 'remove'] },
+      x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' },
+    } },
+    run: async (args, context) => {
+      const project = scope(context).project(args.project)
+      const board = await context.call('GET', `/api/project/${project.id}/board`)
+      const change = (op: string, body: Record<string, unknown>) => context.call('POST', `/api/project/${project.id}/board`, { op, ...body })
+      const folder = (reference: unknown) => onBoard(board, reference, 'folder', 'folders').id
+      switch (args.action) {
+        case 'add_folder': return change('add_region', { title: given(args.title), color: given(args.color), parent: given(args.folder) ? folder(args.folder) : null })
+        case 'rename_folder': return change('update_region', { id: folder(args.folder), title: given(args.title) })
+        case 'color_folder': return change('update_region', { id: folder(args.folder), color: given(args.color) })
+        case 'collapse_folder': return change('update_region', { id: folder(args.folder), collapsed: true })
+        case 'expand_folder': return change('update_region', { id: folder(args.folder), collapsed: false })
+        case 'remove_folder': return change('remove_region', { id: folder(args.folder), residents: args.residents })
+        case 'move': {
+          const target = onBoard(board, args.item, 'item')
+          const op = board.regions.some((region: any) => region.id === target.id) ? 'move_region' : 'move_node'
+          return change(op, { id: target.id, x: args.x, y: args.y })
+        }
+        case 'resize': return change('resize_region', { id: folder(args.folder), w: args.w, h: args.h })
+        case 'add_note': return change('add_note', { title: given(args.title), text: given(args.text), region: given(args.folder) ? folder(args.folder) : null })
+        case 'update_note': return change('update_node', { id: onBoard(board, args.item, 'node', 'nodes').id, title: given(args.title), text: given(args.text) })
+        case 'remove_node': return change('remove_node', { id: onBoard(board, args.item, 'node', 'nodes').id })
+        case 'connect': return change('connect', { from: onBoard(board, args.from, 'item').id, to: onBoard(board, args.to, 'item').id, label: given(args.label) })
+        case 'disconnect': return change('disconnect', { from: onBoard(board, args.from, 'item').id, to: onBoard(board, args.to, 'item').id })
+        default: throw new Error('action is one of: add_folder, rename_folder, color_folder, collapse_folder, expand_folder, remove_folder, move, resize, add_note, update_note, remove_node, connect, disconnect.')
+      }
+    },
+  },
+  {
+    name: 'add_presentation',
+    description: 'Puts a presentation on the map: a title and slides, each slide a markdown text (tables, mermaid diagrams, short code, file references like src/app.py:12). '
+      + 'Use it for anything the person should look at rather than read: a plan, a review, a walkthrough of a change.',
+    inputSchema: { type: 'object', required: ['title', 'slides'], properties: {
+      project: PROJECT, title: text('The presentation\'s title.'), slides: { type: 'array', items: { type: 'string' }, description: 'One markdown text per slide.' },
+      folder: text('The folder to put it in; the worktree you are in when omitted.'),
+    } },
+    run: async (args, context) => {
+      const within = scope(context)
+      const project = within.project(args.project)
+      const board = await context.call('GET', `/api/project/${project.id}/board`)
+      const session = within.workspace.sessions.find((candidate) => candidate.id === context.sessionID)
+      const region = given(args.folder) ? onBoard(board, args.folder, 'folder', 'folders').id : session ? `worktree:${session.worktreeID}` : null
+      return context.call('POST', `/api/project/${project.id}/board`, { op: 'add_presentation', title: given(args.title), slides: args.slides, region })
+    },
+  },
+)
+
 export const CONTROL_TOOLS = CONTROL_OPERATIONS.map((operation) => operation.name)
 
 /** Runs one operation by name; rejects with words meant for whoever asked. */

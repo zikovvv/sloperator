@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from '
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Project, Session, Stack, TranscriptItem, Worktree } from '../shared/types.ts'
+import type { Board } from '../shared/board.ts'
 
 /** The same directory the native app used, so existing projects and sessions carry over. */
 function defaultRoot(): string {
@@ -43,6 +44,10 @@ export interface AppSettings {
   codexPricing: { input: number; cached: number; output: number }
   /// USD per million tokens by Claude model family, used for the API-equivalent figures.
   claudePricing: ClaudePricing
+  /** The map instead of the sidebar layout. */
+  mapMode: boolean
+  /** Claude is told to answer in tables, diagrams and one-line elements. */
+  visualAnswers: boolean
 }
 
 export interface AppState {
@@ -59,6 +64,8 @@ export interface AppState {
   seenComments: Record<string, string[]>
   /// What the last finished turn in each worktree changed: the working tree before and after it.
   lastTurn: Record<string, LastTurn>
+  /// Each project's map: what the person and the agents laid out.
+  boards: Record<string, Board>
   settings: AppSettings
 }
 
@@ -75,6 +82,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   linearWorkspace: null,
   codexPricing: { input: 1.25, cached: 0.125, output: 10 },
   claudePricing: DEFAULT_CLAUDE_PRICING,
+  mapMode: false,
+  visualAnswers: false,
 }
 
 /** Missing keys fall back to defaults — never throw away someone's whole state file. */
@@ -105,7 +114,7 @@ export function loadState(): AppState {
   mkdirSync(TRANSCRIPTS, { recursive: true })
   if (!existsSync(STATE)) {
     return { projects: [], worktrees: [], sessions: [], stacks: [], queuedMessages: {}, drafts: {},
-             lastSeen: {}, seenComments: {}, lastTurn: {}, settings: { ...DEFAULT_SETTINGS, sessionDefaults: normalizeDefaults(undefined) } }
+             lastSeen: {}, seenComments: {}, lastTurn: {}, boards: {}, settings: { ...DEFAULT_SETTINGS, sessionDefaults: normalizeDefaults(undefined) } }
   }
   try {
     const raw = JSON.parse(readFileSync(STATE, 'utf8'))
@@ -146,6 +155,8 @@ export function loadState(): AppState {
       lastSeen: raw.lastSeen ?? {},
       seenComments: raw.seenComments ?? {},
       lastTurn: raw.lastTurn ?? {},
+      boards: Object.fromEntries(Object.entries(raw.boards ?? {}).filter(([, board]: [string, any]) =>
+        Array.isArray(board?.regions) && Array.isArray(board?.nodes) && Array.isArray(board?.edges))) as Record<string, Board>,
       settings: {
         ...DEFAULT_SETTINGS,
         ...(raw.settings ?? {}),
@@ -161,7 +172,7 @@ export function loadState(): AppState {
     renameSync(STATE, backup)
     console.error(`state.json could not be read; set aside at ${backup}`, error)
     return { projects: [], worktrees: [], sessions: [], stacks: [], queuedMessages: {}, drafts: {},
-             lastSeen: {}, seenComments: {}, lastTurn: {}, settings: { ...DEFAULT_SETTINGS, sessionDefaults: normalizeDefaults(undefined) } }
+             lastSeen: {}, seenComments: {}, lastTurn: {}, boards: {}, settings: { ...DEFAULT_SETTINGS, sessionDefaults: normalizeDefaults(undefined) } }
   }
 }
 

@@ -93,6 +93,20 @@ Project  (git repo; git init happens automatically when you add a non-git folder
   goes when the turn ends, and a worktree's directory is filed, renamed or repointed only when idle.
 - **Pull Requests tab**: `gh pr list` per project, CI status, one-click "review in new worktree".
 - **Slash-skill autocomplete** in the composer + quick-start skill/agent buttons on empty chats.
+- **The map** (Settings → Map): every project as one full-screen canvas instead of bars and
+  panels. Worktrees are regions, sessions, pull requests, notes and presentations are nodes;
+  folders are resizable, movable, colourable regions that nest, never overlap and carry what is
+  inside when dragged. A collapsed folder shows a live preview and opens full screen on a
+  double-click (Esc goes back up). The logo chip switches projects and views, the gear opens
+  Settings, nothing else is on screen. Running sessions show their tool and their background
+  commands and subagents as satellites. Right-click anything for Rename / Open / Collapse /
+  Link to… / Ask the agent…, which sends the question to the nearest session.
+  Agents get the same map through tools (`list_board`, `update_board`, `add_presentation`): a
+  session whose first message names a pull request puts that PR beside itself, and an agent asked
+  for a review or a plan can answer with a presentation, slides of markdown with tables and
+  mermaid diagrams, opened from its node.
+- **Visual answers** (Settings → Visual answers): Claude is asked to answer in tables, diagrams
+  and one-line elements instead of prose.
 
 ## Tests
 

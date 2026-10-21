@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { showNotice } from './lib/notice.ts'
 import type { Project, ServerEvent, Session, StackView, TranscriptItem, Worktree } from '../shared/types.ts'
+import type { Board } from '../shared/board.ts'
 
 export interface Store {
   projects: Project[]
@@ -11,13 +12,15 @@ export interface Store {
   /** Sessions with a permission request or a question waiting for the person. */
   asking: Set<string>
   transcripts: Record<string, TranscriptItem[]>
+  /** Each project's map, as the server last sent it. */
+  boards: Record<string, Board>
   connected: boolean
 }
 
 /** One socket for the whole app; the server is the source of truth. */
 export function useStore() {
   const [store, setStore] = useState<Store>({
-    projects: [], worktrees: [], sessions: [], stacks: [], running: new Set(), asking: new Set(), transcripts: {}, connected: false,
+    projects: [], worktrees: [], sessions: [], stacks: [], running: new Set(), asking: new Set(), transcripts: {}, boards: {}, connected: false,
   })
   const socketRef = useRef<WebSocket | null>(null)
 
@@ -59,6 +62,8 @@ export function useStore() {
               }
             case 'transcript':
               return { ...prev, transcripts: { ...prev.transcripts, [event.sessionID]: event.items } }
+            case 'board':
+              return { ...prev, boards: { ...prev.boards, [event.projectID]: event.board } }
             case 'notify': {
               showNotice(event.notice)
               return prev

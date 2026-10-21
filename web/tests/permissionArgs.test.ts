@@ -16,7 +16,7 @@ describe('where Claude Code brings its prompts', () => {
       expect(JSON.parse(args[args.indexOf('--mcp-config') + 1])).toEqual({ mcpServers: { orchestrator: { type: 'http', url: host } } })
       const allowed = args.indexOf('--allowedTools')
       expect(args[allowed + 1].split(',')).toEqual(['rename_session', 'list_workspace', 'update_session', 'update_worktree',
-        'create_session', 'create_worktree', 'manage_folder', 'manage_stack'].map((tool) => `mcp__orchestrator__${tool}`))
+        'create_session', 'create_worktree', 'manage_folder', 'manage_stack', 'list_board', 'update_board', 'add_presentation'].map((tool) => `mcp__orchestrator__${tool}`))
       // Both flags take lists: an option must follow, or whatever came next would be read as one more entry.
       expect(args[allowed + 2]).toMatch(/^--/)
     }

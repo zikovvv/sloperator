@@ -82,3 +82,65 @@
 
 /* The review editor's gutter ends in a hairline, so line numbers and +/- signs never read as code. */
 .review-code .monaco-editor .margin { box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.12); }
+
+/* ---- The map: glass over an endless canvas; nothing is a bar, everything is a chip. ---- */
+.map-viewport {
+  background:
+    radial-gradient(circle at 1px 1px, rgb(var(--ink-700) / 0.55) 1px, transparent 0) 0 0 / 28px 28px,
+    linear-gradient(180deg, rgb(var(--ink-950)), rgb(var(--ink-900)));
+  cursor: grab;
+}
+.map-glass {
+  background: rgb(var(--ink-900) / 0.55);
+  border: 1px solid rgb(var(--ink-100) / 0.08);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 10px 40px rgb(0 0 0 / 0.35);
+}
+.map-region {
+  border: 1.5px solid;
+  transition: box-shadow 160ms ease, border-color 160ms ease;
+}
+.map-region:hover { box-shadow: 0 0 0 1px rgb(var(--ink-100) / 0.08), 0 20px 60px rgb(0 0 0 / 0.25); }
+.map-region-focus { border-style: dashed; background: transparent !important; }
+.map-region-collapsed { box-shadow: 0 14px 40px rgb(0 0 0 / 0.35); }
+.map-region-title { height: 34px; border-radius: 1rem 1rem 0 0; }
+.map-rename { @apply rounded bg-ink-950/70 px-1.5 py-0.5 text-[13px] font-semibold text-ink-100 outline-none; min-width: 120px; }
+.map-resize { background: linear-gradient(135deg, transparent 50%, rgb(var(--ink-100) / 0.25) 50%); border-bottom-right-radius: 1rem; }
+.map-node {
+  background: rgb(var(--ink-850) / 0.85);
+  border: 1px solid rgb(var(--ink-100) / 0.1);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+  cursor: grab;
+  transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease;
+}
+.map-node:hover { transform: translateY(-1px); border-color: rgb(var(--accent) / 0.6); box-shadow: 0 12px 32px rgb(0 0 0 / 0.4); }
+.map-node-session { border-left: 3px solid rgb(var(--accent)); }
+.map-node-pr { border-left: 3px solid #5b9ad8; }
+.map-node-note { border-left: 3px solid #e5c07b; background: rgb(229 192 123 / 0.08); }
+.map-node-presentation { border-left: 3px solid #c678dd; }
+.map-node-linking { outline: 2px dashed rgb(var(--accent)); outline-offset: 3px; }
+.map-satellite { @apply flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] text-ink-300; background: rgb(var(--ink-900) / 0.9); border: 1px solid rgb(var(--ink-100) / 0.1); white-space: nowrap; }
+.map-edge { fill: none; stroke: rgb(var(--ink-300) / 0.55); stroke-width: 1.5; stroke-dasharray: 6 4; animation: map-flow 1.2s linear infinite; }
+.map-edge-label { fill: rgb(var(--ink-300)); font-size: 10px; }
+@keyframes map-flow { to { stroke-dashoffset: -10; } }
+.map-tool { @apply rounded-full px-2.5 py-1 text-[12px] text-ink-200 transition-colors hover:bg-white/10; }
+.map-crumb { @apply rounded-full px-2 py-0.5 text-ink-200 transition-colors hover:bg-white/10; }
+.map-logo { @apply absolute left-3 top-2 z-30 flex items-center gap-2 rounded-full px-3 py-1.5 text-[13px] font-semibold; }
+.map-window {
+  @apply absolute flex flex-col overflow-hidden rounded-2xl;
+  inset: 48px 3vw 3vh 3vw;
+  background: rgb(var(--ink-950) / 0.92);
+  border: 1px solid rgb(var(--ink-100) / 0.1);
+  box-shadow: 0 30px 90px rgb(0 0 0 / 0.55);
+  animation: map-window-in 180ms ease-out;
+}
+@keyframes map-window-in { from { opacity: 0; transform: translateY(12px) scale(0.985); } to { opacity: 1; transform: none; } }
+.map-slide { animation: map-window-in 200ms ease-out; }
+.map-slide h1 { @apply mb-4 text-[26px] font-semibold; }
+.map-slide h2 { @apply mb-3 text-[20px] font-semibold; }
+
+/* Mermaid names its node labels .label too: the app's small-caps section label must not reach them,
+   neither where they are shown nor in the body-level box mermaid measures them in (id d<render id>). */
+.mermaid-box svg { margin: 0 auto; max-width: 100%; }
+.mermaid-box .label, [id^="dmermaid-"] .label { font-size: inherit; font-weight: inherit; text-transform: none; letter-spacing: normal; color: inherit; }

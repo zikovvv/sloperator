@@ -20,9 +20,12 @@ import { loadDensity, saveDensity, type LogDensity } from './lib/density.ts'
 import { loadTranscript, useStore } from './store.ts'
 import { api } from './lib/api.ts'
 import { reportError } from './lib/toast.ts'
-import type { PRRow, Session, TranscriptItem } from '../shared/types.ts'
+import type { PRRow, Session, TranscriptItem, Worktree } from '../shared/types.ts'
 import { mergeTranscript } from './lib/transcript.ts'
 import { quiet } from './lib/quiet.ts'
+import { MapView } from './components/map/MapView.tsx'
+import type { Board } from '../shared/board.ts'
+import type { LiveMap } from './lib/api.ts'
 
 type Tab = 'sessions' | 'infra' | 'usage' | 'prs' | 'github' | 'tasks'
 
@@ -44,7 +47,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>(remembered.tab)
   const [sessionID, setSessionID] = useState<string | null>(remembered.sessionID)
   const [worktreeID, setWorktreeID] = useState<string | null>(remembered.worktreeID)
-  const [openRequest, setOpenRequest] = useState<{ path: string; line?: number; nonce: number } | null>(null)
+  const [openRequest, setOpenRequest] = useState<{ path: string; line?: number; nonce: number; worktreeID: string } | null>(null)
   const [history, setHistory] = useState<Record<string, TranscriptItem[]>>({})
   const [attention, setAttention] = useState<Set<string>>(new Set())
   const [comments, setComments] = useState<ReviewComment[]>([])
@@ -62,6 +65,21 @@ export default function App() {
   const [chatCollapsed, setChatCollapsed] = useStoredFlag('orchestrator.chatCollapsed', false)
   const [density, setDensity] = useState<LogDensity>(loadDensity)
   const chooseDensity = (value: LogDensity) => { setDensity(value); saveDensity(value) }
+
+  // The map switch lives in Settings; the dialog says when it is flipped, so the layout changes at once.
+  // Remembered so the first paint is already the right layout; null until the server has said.
+  const [mapMode, setMapMode] = useStoredValue<boolean | null>('orchestrator.mapMode', null)
+  useEffect(() => {
+    const apply = (next: { mapMode?: boolean }) => setMapMode(!!next.mapMode)
+    void api.settings().then(apply).catch(quiet)
+    const onSettings = (event: Event) => apply((event as CustomEvent<{ mapMode?: boolean }>).detail)
+    window.addEventListener('orchestrator:settings', onSettings)
+    return () => window.removeEventListener('orchestrator:settings', onSettings)
+  }, [setMapMode])
+  const [mapProjectID, setMapProjectID] = useStoredValue<string | null>('orchestrator.mapProject', null)
+  const [mapMenu, setMapMenu] = useState(false)
+  const [fetchedBoards, setFetchedBoards] = useState<Record<string, Board>>({})
+  const [live, setLive] = useState<LiveMap>({ sessions: {} })
 
   const session = store.sessions.find((candidate) => candidate.id === sessionID) ?? null
   const worktree = store.worktrees.find(
@@ -95,12 +113,32 @@ export default function App() {
     if (sessionID && !store.sessions.some((entry) => entry.id === sessionID)) { setSessionID(null); return }
     if (worktreeID && !store.worktrees.some((entry) => entry.id === worktreeID)) { setWorktreeID(null); return }
     if (worktree?.isArchived) { setSessionID(null); setWorktreeID(null); return }
-    if (sessionID || worktreeID) return
+    if (sessionID || worktreeID || mapMode !== false) return   // the map is a place of its own: nothing opens by itself
     const shown = new Set(store.worktrees.filter((entry) => !entry.isArchived).map((entry) => entry.id))
     const session = store.sessions.find((entry) => !entry.isArchived && shown.has(entry.worktreeID))
     if (session) { setSessionID(session.id); return }
     if (shown.size) setWorktreeID([...shown][0])
-  }, [store.sessions, store.worktrees, sessionID, worktreeID, worktree])
+  }, [store.sessions, store.worktrees, sessionID, worktreeID, worktree, mapMode])
+
+  // The map shows one project; its board comes once from the server, then by the socket as it changes.
+  const mapProject = store.projects.find((candidate) => candidate.id === mapProjectID) ?? store.projects[0] ?? null
+  const mapBoard = mapProject ? store.boards?.[mapProject.id] ?? fetchedBoards[mapProject.id] ?? null : null
+  useEffect(() => {
+    if (!mapMode || !mapProject || mapBoard) return
+    let active = true
+    void api.board(mapProject.id).then((board) => { if (active) setFetchedBoards((all) => ({ ...all, [mapProject.id]: board })) }).catch(quiet)
+    return () => { active = false }
+  }, [mapMode, mapProject, mapBoard])
+  useEffect(() => {
+    if (!mapMode || !mapProject) return
+    let active = true
+    const load = () => void api.live(mapProject.id).then((next) => { if (active) setLive(next) }).catch(quiet)
+    load()
+    const timer = setInterval(load, 2000)
+    return () => { active = false; clearInterval(timer) }
+  }, [mapMode, mapProject])
+  const mapWindow = mapMode && (tab !== 'sessions' || (!!session && !!worktree))
+  const closeWindow = useCallback(() => { setSessionID(null); setWorktreeID(null); setTab('sessions') }, [])
 
   useEffect(() => {
     if (!sessionID || history[sessionID]) return
@@ -139,7 +177,9 @@ export default function App() {
 
   // Everything below is per session: without this the draft, the comment chips and the open
   // source file follow you into the next session and are sent or resolved against the wrong one.
-  useEffect(() => { setComments([]); setOpenRequest(null) }, [sessionID])
+  // A new session starts with no comments; a file asked for in another checkout is not re-opened here.
+  const shownWorktreeID = worktree?.id ?? null
+  useEffect(() => { setComments([]); setOpenRequest((current) => (current?.worktreeID === shownWorktreeID ? current : null)) }, [sessionID, shownWorktreeID])
 
   // The server needs to know what is on screen: a turn you watched finish should not also ping.
   useEffect(() => {
@@ -161,6 +201,12 @@ export default function App() {
   const [prQuery, setPRQuery] = useState<string | null>(null)
   const [projectPRs, setProjectPRs] = useState<PRRow[]>([])
   const [reviewWidth, setReviewWidth] = useStoredNumber('orchestrator.reviewWidth', 560, 320, 1100)
+  /** "a.py:12" is a.py at line 12; a path written against another checkout of this project is read in the given one. */
+  const fileRequest = (reference: string, home: Worktree) => {
+    const { path, line } = parseFileRef(reference)
+    const checkouts = store.worktrees.filter((entry) => entry.projectID === home.projectID).map((entry) => entry.path)
+    return { path: inWorktree(path, home.path, checkouts), line, nonce: Date.now(), worktreeID: home.id }
+  }
   const openSession = useCallback((id: string) => {
     setSessionID(id); setWorktreeID(null); setTab('sessions')
     setAttention((current) => { const next = new Set(current); next.delete(id); return next })
@@ -262,6 +308,7 @@ export default function App() {
     const onKey = (event: KeyboardEvent) => {
       const meta = event.metaKey || event.ctrlKey
       if (meta && event.key.toLowerCase() === 'k') { event.preventDefault(); setPaletteOpen(true); return }
+      if (event.key === 'Escape' && mapWindow && !document.querySelector('[role="dialog"]')) { closeWindow(); return }
       if (meta && event.key === '.') {
         event.preventDefault()
         if (session && isRunning) void api.stop(session.id)
@@ -293,71 +340,13 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [session, isRunning, store.sessions, attention, openSession])
+  }, [session, isRunning, store.sessions, attention, openSession, mapWindow, closeWindow])
 
   const worktreeSessions = worktree
     ? store.sessions.filter((candidate) => candidate.worktreeID === worktree.id && !candidate.isArchived)
     : []
 
-  return (
-    <div className="flex h-full flex-col">
-      <header className="titlebar flex items-center gap-2 border-b border-ink-800 bg-ink-900 px-3 py-1.5"
-              style={{ paddingLeft: 84 }} data-testid="titlebar">
-        <span className="text-[12px] font-semibold">Sloperator</span>
-        <span className={`h-1.5 w-1.5 rounded-full ${store.connected ? 'bg-ok' : 'bg-bad'}`}
-              title={store.connected ? 'Connected' : 'Reconnecting…'} />
-        <div className="ml-2 flex items-center gap-0.5" role="tablist">
-          {([['sessions', 'Sessions'], ['infra', 'Claude Infra'], ['usage', 'Usage'],
-             ['prs', 'Pull Requests'], ['github', 'GitHub'], ['tasks', 'Tasks']] as const).map(([id, label]) => (
-            <button
-              key={id}
-              role="tab"
-              aria-selected={tab === id}
-              className={`rounded-md px-2.5 py-1 text-[12px] transition-colors ${
-                tab === id ? 'bg-ink-700 text-white' : 'text-ink-400 hover:bg-white/5'}`}
-              onClick={() => { if (id === 'prs') setPRQuery(null); setTab(id as Tab) }}
-            >{label}</button>))}
-        </div>
-        <button className="chip-button ml-auto" onClick={() => setPaletteOpen(true)}>⌘K</button>
-        <button className="icon-button" aria-label="Settings" title="Settings"
-                onClick={() => setSettingsOpen(true)}>⚙</button>
-      </header>
-
-      <div className="flex min-h-0 flex-1">
-        {tab === 'sessions' && sidebarCollapsed && (
-          <CollapsedStrip side="left" onClick={() => setSidebarCollapsed(false)}
-                          label="Show sidebar" title="Show the sidebar" />)}
-        {tab === 'sessions' && !sidebarCollapsed && (
-          <div className="relative flex shrink-0" style={{ width: sidebarWidth }} data-testid="sidebar-column">
-            <div className="absolute left-1.5 top-1.5 z-10">
-              <PanelToggle collapsed={false} onClick={() => setSidebarCollapsed(true)}
-                           label="Hide sidebar" title="Hide the sidebar" />
-            </div>
-          <Sidebar
-            projects={store.projects}
-            worktrees={store.worktrees}
-            sessions={store.sessions}
-            stacks={store.stacks}
-            running={store.running}
-            attention={attention}
-            asking={store.asking}
-            selectedSession={sessionID}
-            selectedWorktree={worktreeID}
-            onSelectSession={openSession}
-            onSelectWorktree={openWorktree}
-            onNewWorktree={setWorktreeDialog}
-            onQuickWorktree={(project) => void api.newWorktree(project.id)
-              .then((created: any) => { refresh(); if (created?.session?.id) openSession(created.session.id) })
-              .catch(reportError)}
-            onChanged={refresh}
-          />
-          </div>)}
-        {tab === 'sessions' && !sidebarCollapsed && (
-          <div className="w-1.5 shrink-0 cursor-col-resize border-x border-ink-800 bg-ink-900 hover:bg-accent/40"
-               role="separator" aria-label="Resize sidebar" aria-orientation="vertical"
-               onMouseDown={(event) => startDrag(event, sidebarWidth, 1, setSidebarWidth)}
-               onDoubleClick={() => setSidebarWidth(240)} />)}
-
+  const mainPane = (
         <main className="flex min-w-0 flex-1 flex-col">
           {tab === 'infra' && <InfraTab />}
           {tab === 'usage' && <UsageTab />}
@@ -420,9 +409,7 @@ export default function App() {
                   onOpenFile={(reference) => {
                     setShowReview(true)
                     // "a.py:12" is a.py at line 12; a path written against another checkout of this project is read here.
-                    const { path, line } = parseFileRef(reference)
-                    const checkouts = store.worktrees.filter((entry) => entry.projectID === worktree.projectID).map((entry) => entry.path)
-                    setOpenRequest({ path: inWorktree(path, worktree.path, checkouts), line, nonce: Date.now() })
+                    setOpenRequest(fileRequest(reference, worktree))
                   }}
                   resolveImage={(src) => api.rawFileURL(src.startsWith('/') ? src : `${worktree.path}/${src}`)}
                 />
@@ -537,9 +524,10 @@ export default function App() {
                 <p className="mt-1">Press <span className="chip">⌘K</span> to jump anywhere.</p>
               </div>
             </div>)}
-        </main>
-      </div>
+        </main>)
 
+  const overlays = (
+    <>
       {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
       {worktreeDialog && (
         <NewWorktreeDialog
@@ -553,6 +541,125 @@ export default function App() {
         />)}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       <Toasts />
+    </>)
+
+  if (mapMode) {
+    const TABS: Array<[Tab, string]> = [['infra', 'Claude Infra'], ['usage', 'Usage'], ['prs', 'Pull Requests'], ['github', 'GitHub'], ['tasks', 'Tasks']]
+    const place = [mapProject?.name, worktree?.name, session?.title].filter(Boolean).join(' › ')
+    return (
+      <div className="relative h-full w-full overflow-hidden" data-testid="map-shell">
+        <div className="titlebar absolute inset-x-0 top-0 z-20 h-9" />
+        {mapProject && mapBoard && (
+          <MapView project={mapProject} board={mapBoard} sessions={store.sessions} worktrees={store.worktrees}
+                   running={store.running} asking={store.asking} live={live} active={!mapWindow}
+                   onOpenSession={openSession} onOpenPR={(number) => { setPRQuery(`#${number}`); setTab('prs') }}
+                   onNewSession={() => void api.newWorktree(mapProject.id)
+                     .then((created: any) => { refresh(); if (created?.session?.id) openSession(created.session.id) }).catch(reportError)}
+                   onOpenFile={(reference) => {
+                     // The review panel lives in a session's window: the project's main checkout opens with the file.
+                     const home = store.worktrees.find((entry) => entry.projectID === mapProject.id && entry.isMain && !entry.isArchived)
+                       ?? store.worktrees.find((entry) => entry.projectID === mapProject.id && !entry.isArchived)
+                     if (!home) return
+                     openWorktree(home.id); setShowReview(true); setOpenRequest(fileRequest(reference, home))
+                   }} />)}
+        {!mapProject && (
+          <div className="grid h-full place-items-center text-ink-500">
+            <button className="btn-primary" onClick={() => setSettingsOpen(true)}>Add a project in Settings, or switch the map off</button>
+          </div>)}
+        <button className="map-glass map-logo" aria-label="Projects and views" aria-expanded={mapMenu} onClick={() => setMapMenu((open) => !open)}>
+          <span className={`h-1.5 w-1.5 rounded-full ${store.connected ? 'bg-ok' : 'bg-bad'}`} />Sloperator<span className="text-ink-500">▾</span>
+        </button>
+        {mapMenu && (
+          <div className="map-glass absolute left-3 top-12 z-30 min-w-[220px] rounded-xl p-1 text-[12px]" role="menu" data-testid="map-menu">
+            <div className="label px-2 pt-1">Projects</div>
+            {store.projects.map((candidate) => (
+              <button key={candidate.id} role="menuitemradio" aria-checked={candidate.id === mapProject?.id}
+                      className={`block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10 ${candidate.id === mapProject?.id ? 'text-accent' : ''}`}
+                      onClick={() => { setMapProjectID(candidate.id); closeWindow(); setMapMenu(false) }}>{candidate.name}</button>))}
+            <div className="label px-2 pt-2">Views</div>
+            {TABS.map(([id, label]) => (
+              <button key={id} role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10"
+                      onClick={() => { if (id === 'prs') setPRQuery(null); setTab(id); setMapMenu(false) }}>{label}</button>))}
+            <button role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10" onClick={() => { setPaletteOpen(true); setMapMenu(false) }}>Jump anywhere ⌘K</button>
+          </div>)}
+        {mapMenu && <div className="fixed inset-0 z-20" data-testid="map-menu-backdrop" onClick={() => setMapMenu(false)} />}
+        <button className="map-glass absolute right-3 top-2 z-30 rounded-full px-2.5 py-1.5 text-[14px]" aria-label="Settings" title="Settings"
+                onClick={() => setSettingsOpen(true)}>⚙</button>
+        {mapWindow && (
+          <div className="map-window z-10" data-testid="map-window">
+            <div className="flex items-center gap-2 border-b border-ink-800/80 px-3 py-1.5 text-[12px] text-ink-300">
+              <span className="truncate">{tab === 'sessions' ? place : TABS.find(([id]) => id === tab)?.[1]}</span>
+              <button className="icon-button ml-auto" aria-label="Back to the map" title="Back to the map (Esc)" onClick={closeWindow}>✕</button>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col">{mainPane}</div>
+          </div>)}
+        {overlays}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex h-full flex-col">
+      <header className="titlebar flex items-center gap-2 border-b border-ink-800 bg-ink-900 px-3 py-1.5"
+              style={{ paddingLeft: 84 }} data-testid="titlebar">
+        <span className="text-[12px] font-semibold">Sloperator</span>
+        <span className={`h-1.5 w-1.5 rounded-full ${store.connected ? 'bg-ok' : 'bg-bad'}`}
+              title={store.connected ? 'Connected' : 'Reconnecting…'} />
+        <div className="ml-2 flex items-center gap-0.5" role="tablist">
+          {([['sessions', 'Sessions'], ['infra', 'Claude Infra'], ['usage', 'Usage'],
+             ['prs', 'Pull Requests'], ['github', 'GitHub'], ['tasks', 'Tasks']] as const).map(([id, label]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={tab === id}
+              className={`rounded-md px-2.5 py-1 text-[12px] transition-colors ${
+                tab === id ? 'bg-ink-700 text-white' : 'text-ink-400 hover:bg-white/5'}`}
+              onClick={() => { if (id === 'prs') setPRQuery(null); setTab(id as Tab) }}
+            >{label}</button>))}
+        </div>
+        <button className="chip-button ml-auto" onClick={() => setPaletteOpen(true)}>⌘K</button>
+        <button className="icon-button" aria-label="Settings" title="Settings"
+                onClick={() => setSettingsOpen(true)}>⚙</button>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        {tab === 'sessions' && sidebarCollapsed && (
+          <CollapsedStrip side="left" onClick={() => setSidebarCollapsed(false)}
+                          label="Show sidebar" title="Show the sidebar" />)}
+        {tab === 'sessions' && !sidebarCollapsed && (
+          <div className="relative flex shrink-0" style={{ width: sidebarWidth }} data-testid="sidebar-column">
+            <div className="absolute left-1.5 top-1.5 z-10">
+              <PanelToggle collapsed={false} onClick={() => setSidebarCollapsed(true)}
+                           label="Hide sidebar" title="Hide the sidebar" />
+            </div>
+          <Sidebar
+            projects={store.projects}
+            worktrees={store.worktrees}
+            sessions={store.sessions}
+            stacks={store.stacks}
+            running={store.running}
+            attention={attention}
+            asking={store.asking}
+            selectedSession={sessionID}
+            selectedWorktree={worktreeID}
+            onSelectSession={openSession}
+            onSelectWorktree={openWorktree}
+            onNewWorktree={setWorktreeDialog}
+            onQuickWorktree={(project) => void api.newWorktree(project.id)
+              .then((created: any) => { refresh(); if (created?.session?.id) openSession(created.session.id) })
+              .catch(reportError)}
+            onChanged={refresh}
+          />
+          </div>)}
+        {tab === 'sessions' && !sidebarCollapsed && (
+          <div className="w-1.5 shrink-0 cursor-col-resize border-x border-ink-800 bg-ink-900 hover:bg-accent/40"
+               role="separator" aria-label="Resize sidebar" aria-orientation="vertical"
+               onMouseDown={(event) => startDrag(event, sidebarWidth, 1, setSidebarWidth)}
+               onDoubleClick={() => setSidebarWidth(240)} />)}
+
+        {mainPane}
+      </div>
+      {overlays}
     </div>
   )
 }

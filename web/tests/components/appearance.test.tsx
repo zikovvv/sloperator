@@ -81,3 +81,41 @@ describe('the rest of the settings', () => {
     await waitFor(() => expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ linearWorkspace: 'acme-co' })), { timeout: 3000 })
   })
 })
+
+describe('the big switches', () => {
+  it('turn the map and visual answers on and off, telling the app at once and the server soon after', async () => {
+    const saveSettings = vi.fn(async () => ({ ok: true }))
+    vi.doMock('../../src/lib/api.ts', () => ({ api: {
+      settings: async () => ({ worktreeRoot: null, linearWorkspace: null, codexPricing: { input: 1, cached: 0.1, output: 2 }, mapMode: false, visualAnswers: true }),
+      saveSettings,
+    } }))
+    const heard: any[] = []
+    window.addEventListener('orchestrator:settings', (event) => heard.push((event as CustomEvent).detail))
+    const { SettingsDialog } = await import('../../src/components/NewWorktreeDialog.tsx')
+    render(<SettingsDialog onClose={() => {}} />)
+    const map = await screen.findByRole('switch', { name: 'Map' })
+    expect(map.getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByRole('switch', { name: 'Visual answers' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(map)
+    expect(map.getAttribute('aria-checked')).toBe('true')
+    expect(heard.at(-1)).toMatchObject({ mapMode: true, visualAnswers: true })
+    fireEvent.click(screen.getByRole('switch', { name: 'Visual answers' }))
+    expect(heard.at(-1)).toMatchObject({ mapMode: true, visualAnswers: false })
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ mapMode: true, visualAnswers: false })), { timeout: 3000 })
+    expect(saveSettings).toHaveBeenCalledTimes(1)   // two flips inside the debounce: one write
+  })
+
+  it('does not lose a flip when the dialog closes before the debounce fires', async () => {
+    const saveSettings = vi.fn(async () => ({ ok: true }))
+    vi.doMock('../../src/lib/api.ts', () => ({ api: {
+      settings: async () => ({ worktreeRoot: null, linearWorkspace: null, codexPricing: { input: 1, cached: 0.1, output: 2 } }),
+      saveSettings,
+    } }))
+    const { SettingsDialog } = await import('../../src/components/NewWorktreeDialog.tsx')
+    const view = render(<SettingsDialog onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('switch', { name: 'Map' }))
+    view.unmount()   // Done, straight away
+    expect(saveSettings).toHaveBeenCalledTimes(1)
+    expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ mapMode: true }))
+  })
+})

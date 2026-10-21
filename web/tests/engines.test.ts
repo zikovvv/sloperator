@@ -34,7 +34,7 @@ describe('codexArgs', () => {
     const enabled = args.find((arg) => arg.startsWith('mcp_servers.orchestrator.enabled_tools='))!
     expect(args[args.indexOf(enabled) - 1]).toBe('-c')
     expect(JSON.parse(enabled.split('=')[1])).toEqual(['rename_session', 'list_workspace', 'update_session', 'update_worktree',
-      'create_session', 'create_worktree', 'manage_folder', 'manage_stack'])
+      'create_session', 'create_worktree', 'manage_folder', 'manage_stack', 'list_board', 'update_board', 'add_presentation'])
     expect(args[args.indexOf('mcp_servers.orchestrator.default_tools_approval_mode="approve"') - 1]).toBe('-c')   // nobody to ask in exec
     expect(args).toContain('mcp_servers.orchestrator.tool_timeout_sec=960')   // a change the person is asked about waits for them
     expect(url).toBeLessThan(args.indexOf('resume'))

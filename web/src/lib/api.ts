@@ -55,6 +55,10 @@ export interface UsageReport {
   sessions: Session[]
 }
 
+/** Per session with something going: its turn, what runs behind it, the tool it is on, its subagents. */
+export interface LiveMap {
+  sessions: Record<string, { running: boolean; background: import('../../shared/types.ts').BackgroundTask[]; tool: string | null; agents: number }>
+}
 export interface TerminalInfo { id: string; worktreeID: string; title: string; pid: number }
 export type TaskProcess = import('../../shared/types.ts').ActiveProcess
 export interface AgentTask {
@@ -77,6 +81,11 @@ export const api = {
   send: (sessionID: string, text: string, comments?: unknown[]) =>
     post(`/api/session/${sessionID}/send`, { text, comments }),
   stop: (sessionID: string) => post(`/api/session/${sessionID}/stop`),
+  board: (projectID: string) => json<import('../../shared/board.ts').Board>(`/api/project/${projectID}/board`),
+  changeBoard: (projectID: string, change: Record<string, unknown>) =>
+    json<{ board: import('../../shared/board.ts').Board; id?: string }>(`/api/project/${projectID}/board`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change) }),
+  live: (projectID: string) => json<LiveMap>(`/api/project/${projectID}/live`),
   /** Ends the agent process and whatever it still runs in the background; the next message resumes the thread. */
   retire: (sessionID: string) => post(`/api/session/${sessionID}/retire`),
   nameSession: (sessionID: string) =>

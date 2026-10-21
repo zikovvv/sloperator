@@ -140,6 +140,7 @@ export type ServerEvent =
   | { type: 'session'; session: Session }
   | { type: 'error'; message: string }
   | { type: 'notify'; notice: Notice }
+  | { type: 'board'; projectID: string; board: import('./board.ts').Board }
 
 export type DiffLineKind = 'context' | 'addition' | 'deletion' | 'hunkHeader'
 
