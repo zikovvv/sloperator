@@ -15,6 +15,13 @@ export const PROMPT_SERVER = 'orchestrator'
 export const PROMPT_TOOL_NAME = `mcp__${PROMPT_SERVER}__${PROMPT_TOOL}`
 /** The agent's way to rename its own session when the person asks; allowed without a prompt. */
 export const RENAME_TOOL = 'rename_session'
+/** Told to every session at the handshake: what it runs inside, and what it can do about it. */
+export const SERVER_INSTRUCTIONS =
+  'You are running inside Sloperator, the app that runs Claude Code and Codex sessions across git worktrees and lays each '
+  + 'project out on a map. These tools drive it: list_workspace shows projects, worktrees and sessions; create_worktree, '
+  + 'create_session, update_session and update_worktree change them; list_board, update_board and add_presentation work on '
+  + 'the map. When the person asks to organise sessions or worktrees, or to show something, use these tools rather than '
+  + 'describing what they could do. Worktrees and branches are never deleted by an agent.'
 const PROTOCOL_VERSION = '2025-06-18'
 export const ANSWER_TIMEOUT_MS = 15 * 60 * 1000
 
@@ -154,6 +161,7 @@ export async function handleMCP(message: unknown, tools: MCPTool[], version: str
           protocolVersion: typeof rpc.params?.protocolVersion === 'string' ? rpc.params.protocolVersion : PROTOCOL_VERSION,
           capabilities: { tools: {} },
           serverInfo: { name: PROMPT_SERVER, version },
+          instructions: SERVER_INSTRUCTIONS,
         }),
         headers: { 'Mcp-Session-Id': crypto.randomUUID() },
       }

@@ -61,6 +61,7 @@ describe('handleMCP — the wire the CLI speaks', () => {
     const out = await call({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } })
     expect(out.status).toBe(200)
     expect(out.body).toMatchObject({ id: 1, result: { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'orchestrator', version: '9.9.9' } } })
+    expect((out.body as any).result.instructions).toMatch(/^You are running inside Sloperator/)   // every session knows where it is
     expect(out.headers?.['Mcp-Session-Id']).toMatch(/[0-9a-f-]{36}/)
     const bare = await call({ jsonrpc: '2.0', id: 2, method: 'initialize' })
     expect((bare.body as any).result.protocolVersion).toBe('2025-06-18')

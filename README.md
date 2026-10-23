@@ -108,6 +108,22 @@ Project  (git repo; git init happens automatically when you add a non-git folder
 - **Visual answers** (Settings → Visual answers): Claude is asked to answer in tables, diagrams
   and one-line elements instead of prose.
 
+## Teach Claude Code about Sloperator
+
+Sessions started by Sloperator are told what they run inside and get its tools. To let **any**
+Claude Code session on this Mac know the app and drive it (create worktrees and sessions, move and
+rename them, work on the map, make presentations), install the Sloperator skill:
+
+```bash
+scripts/install-skill.sh            # links skills/sloperator into ~/.claude/skills
+scripts/install-skill.sh --copy     # copies it instead, for a checkout you will move or delete
+scripts/install-skill.sh --uninstall
+```
+
+It uses `$CLAUDE_CONFIG_DIR` when that is set, `~/.claude` otherwise, and never overwrites a skill
+of the same name that it did not put there. Outside Sloperator the skill reaches the running app
+through its local control API (`GET /api/control` lists every tool).
+
 ## Tests
 
 ```bash
