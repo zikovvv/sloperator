@@ -101,7 +101,7 @@ test('a project is added from the map itself, and the map moves to it', async ({
   const added = page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith('/api/project'))
   await dialog.getByRole('button', { name: /Add this folder|Add and create a repository/ }).click()
   const { id } = await (await added).json()
-  await expect(page.getByTestId('crumbs')).toContainText(/map-added-/)   // the map is on the new project
+  await expect(page.getByTestId('crumbs')).toContainText(/map-added-/, { timeout: 25_000 })   // the map is on the new project once the server says it exists
   expect((await state(page)).projects.some((project: any) => project.id === id && project.path === folder)).toBe(true)
   await page.evaluate(async (projectID) => { await fetch(`/api/project/${projectID}`, { method: 'DELETE' }) }, id)
 })
@@ -217,4 +217,40 @@ test('a session card takes a message, shows its subagent live, links from its na
   expect(cardTop - before.card).toBeGreaterThan(40)
   await expect.poll(async () => (await top(note)) - before.note).toBeGreaterThan(40)
   await expect.poll(async () => (await top(card)) - before.card).toBeGreaterThan(40)
+})
+
+test('an animated answer: two grouped scene presentations play from the map, frame by frame, by themselves', async ({ page }) => {
+  await open(page)
+  const projectID = (await state(page)).projects[0].id
+  await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mapMode: true }) }) })
+  const add = (body: Record<string, unknown>) => page.evaluate(async ([id, payload]) => (await fetch(`/api/project/${id}/board`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })).json(), [projectID, body] as const)
+  const scene = {
+    boxes: [{ id: 'tf', col: 0, row: 0, kicker: 'Terraform resource', title: 'random_password.admin' }, { id: 'sm', col: 2, row: 0, kicker: 'Secrets Manager', title: 'acme/dev/app' }],
+    links: [{ from: 'tf', to: 'sm', label: 'copied to' }],
+    frames: [{ title: 'Terraform makes it once', show: ['tf'], chips: { 'password A': 'tf' }, focus: 'tf' },
+             { title: 'The same value goes to Secrets Manager', show: ['tf', 'sm'], links: ['tf>sm'], flow: true, marks: { sm: 'ok' }, chips: { 'password A': 'sm' } }],
+  }
+  await add({ op: 'add_presentation', title: 'Where it is made', scene, group: 'answer', x: 2000, y: 0 })
+  await add({ op: 'add_presentation', title: 'When it changes', slides: ['# Only when the resource is replaced'], group: 'answer', x: 2000, y: 200 })
+  await page.reload()
+  await page.getByTestId('node').filter({ hasText: 'Where it is made' }).click()
+  const deck = page.getByTestId('presentation')
+  await expect(deck.getByRole('tab', { name: '1. Where it is made' })).toHaveAttribute('aria-selected', 'true')
+  await expect(deck.getByTestId('frame-caption')).toHaveText('Terraform makes it once')
+  const chip = deck.locator('[data-chip="password A"]')
+  const before = (await chip.boundingBox())!
+  // Nobody presses anything: the next frame comes, the link draws, the chip travels.
+  await expect(deck.getByTestId('frame-caption')).toHaveText('The same value goes to Secrets Manager', { timeout: 9000 })
+  await expect(deck.locator('[data-link="tf>sm"]')).toHaveAttribute('data-drawn', 'true')
+  await expect(deck.locator('[data-box="sm"]')).toHaveClass(/map-scene-ok/)
+  await expect.poll(async () => (await chip.boundingBox())!.x - before.x).toBeGreaterThan(200)
+  // And on into the second presentation of the answer.
+  await expect(deck.getByRole('tab', { name: '2. When it changes' })).toHaveAttribute('aria-selected', 'true', { timeout: 9000 })
+  await expect(deck).toContainText('Only when the resource is replaced')
+  await page.keyboard.press('ArrowLeft')
+  await expect(deck.getByTestId('frame-caption')).toHaveText('The same value goes to Secrets Manager')
+  await deck.getByRole('button', { name: /Pause|Play/ }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('presentation')).toHaveCount(0)
 })

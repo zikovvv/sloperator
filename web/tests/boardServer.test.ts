@@ -113,6 +113,12 @@ describe('every operation on the map', () => {
     expect((await board()).nodes.find((node: any) => node.id === deck)).toMatchObject({ kind: 'presentation', data: { slides: ['# One', '# Two'] } })
     expect((await change({ op: 'add_presentation', title: 'Empty', slides: [] })).status).toBe(400)
     expect((await change({ op: 'add_presentation', title: 'Nothing' })).status).toBe(400)
+    const scene = { boxes: [{ id: 'a', col: 0, row: 0, title: 'A' }], frames: [{ title: 'Only A', show: ['a'] }] }
+    const animated = await change({ op: 'add_presentation', title: 'Animated', scene, group: ' answer-1 ', from: 'nope' })
+    expect(animated.board.nodes.find((node: any) => node.id === animated.id).data).toMatchObject({ group: 'answer-1', scene: { boxes: [{ id: 'a', span: 1 }], frames: [{ title: 'Only A', flow: false }] } })
+    expect(animated.board.edges.some((edge: any) => edge.to === animated.id)).toBe(false)   // from nothing on the map: no wire
+    expect(await change({ op: 'add_presentation', title: 'Broken', scene: { boxes: [] } })).toMatchObject({ status: 400, error: 'A scene needs boxes' })
+    await change({ op: 'remove_node', id: animated.id })
     const retitled = (await change({ op: 'update_node', id: deck, title: 'Plan B', text: 'ignored' })).board
     expect(retitled.nodes.find((node: any) => node.id === deck)).toMatchObject({ title: 'Plan B', data: { slides: ['# One', '# Two'] } })
     expect((await change({ op: 'update_node', id: 'nope', title: 'x' })).status).toBe(400)
@@ -181,6 +187,17 @@ describe('what an agent can do to the map', () => {
     await until(board, (map) => map.nodes.some((node: any) => node.kind === 'presentation' && node.title === 'Walkthrough'), 'the presentation')
     expect((await board()).nodes.find((node: any) => node.title === 'Walkthrough')).toMatchObject({ region: `worktree:${mainID}`, data: { slides: ['# Before\n|a|b|\n|-|-|\n|1|2|', '# After'] } })
     await idle(id)
+    // A scene from inside a session: animated, grouped, and wired to the session that made it.
+    const scene = JSON.stringify({ title: 'Where it is made', group: 'g1', scene: { boxes: [{ id: 'tf', col: 0, row: 0, title: 'Terraform' }, { id: 'sm', col: 2, row: 0, title: 'Secrets' }],
+      links: [{ from: 'tf', to: 'sm' }], frames: [{ title: 'Made once', show: ['tf'], chips: { 'password A': 'tf' } }, { title: 'Copied', show: ['tf', 'sm'], links: ['tf>sm'], chips: { 'password A': 'sm' } }] } })
+    await h.post(`/api/session/${id}/send`, { text: `SIDEBAR add_presentation ${scene}` })
+    const made = await until(board, (map) => map.nodes.some((node: any) => node.title === 'Where it is made'), 'the animated presentation')
+    const deck = made.nodes.find((node: any) => node.title === 'Where it is made')
+    expect(deck.data).toMatchObject({ group: 'g1', scene: { frames: [{ title: 'Made once' }, { title: 'Copied', links: ['tf>sm'] }] } })
+    expect(made.edges).toContainEqual(expect.objectContaining({ from: `session:${id}`, to: deck.id, label: 'answer' }))
+    await idle(id)
+    await expect(run('add_presentation', { title: 'Bad', scene: { boxes: [{ id: 'x', col: 9, row: 0, title: 'X' }], frames: [{ title: 'F', show: [] }] } }))
+      .rejects.toThrow('Box "x": col is 0 to 3')
     const outside = await run('add_presentation', { title: 'From the shell', slides: ['# Hi'] })
     expect(outside.board.nodes.find((node: any) => node.title === 'From the shell').region).toBeNull()
   })

@@ -49,7 +49,10 @@ export const VISUAL_ANSWERS_PROMPT =
   'Answer visually. The person reads shapes, not prose: at most one sentence per element. Use tables for anything with '
   + 'two or more attributes per item, mermaid diagrams (```mermaid blocks) for flows, sequences and dependencies, '
   + 'before/after tables for changes, numbers over adjectives, and short highlighted code snippets instead of walls of '
-  + 'code. A paragraph longer than two lines is a failure: turn it into a table, a diagram or a list.'
+  + 'code. A paragraph longer than two lines is a failure: turn it into a table, a diagram or a list. When the answer '
+  + 'explains something that happens in steps (a flow, a lifecycle, where a value goes, what changes when), also put it '
+  + 'on the map with the add_presentation tool as a scene, split into 2 to 4 presentations by idea with one group, and '
+  + 'keep your chat reply to a two-line summary that says the presentations are on the map.'
 
 export function claudeArgs(session: Session, resumeID: string | null, newID: string, promptHost?: string, visualAnswers = false) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']

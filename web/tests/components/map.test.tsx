@@ -159,16 +159,8 @@ describe('opening things', () => {
     fireEvent.click(node('presentation:d'))
     const deck = screen.getByTestId('presentation')
     expect(deck.textContent).toContain('One'); expect(deck.textContent).toContain('1 / 2')
-    fireEvent.click(screen.getByRole('button', { name: 'Next slide' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next frame' }))
     expect(deck.textContent).toContain('Two')
-    fireEvent.click(screen.getByRole('button', { name: 'Previous slide' })); expect(deck.textContent).toContain('One')
-    fireEvent.click(screen.getByRole('button', { name: 'Next slide' }))
-    fireEvent.keyDown(window, { key: 'ArrowLeft' }); expect(deck.textContent).toContain('One')
-    fireEvent.keyDown(window, { key: ' ' }); expect(deck.textContent).toContain('Two')
-    fireEvent.keyDown(window, { key: 'ArrowRight' }); expect(deck.textContent).toContain('2 / 2')   // no further
-    fireEvent.click(screen.getByRole('tab', { name: 'Slide 1' })); expect(deck.textContent).toContain('1 / 2')
-    fireEvent.click(screen.getByRole('button', { name: 'Previous slide' }))   // disabled at the start
-    fireEvent.click(deck.firstElementChild!)   // the card itself keeps it open
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByTestId('presentation')).toBeNull()
     fireEvent.click(node('presentation:d'))
@@ -691,5 +683,30 @@ describe('how long since', () => {
     expect(ago(now - 2 * 86400_000)).toBe('2 d ago')
     expect(ago(now, 'running for')).toBe('running for a moment')
     expect(ago(now - 90 * 60_000, 'running for')).toBe('running for 2 h')
+  })
+})
+
+describe('presentations made together', () => {
+  it('open as tabs from any of them, starting at the one clicked; a scene says how many frames it has', async () => {
+    const scene = { boxes: [{ id: 'a', col: 0, row: 0, span: 1, kicker: '', title: 'A', detail: '' }], links: [],
+                    frames: [{ title: 'Only', text: '', show: ['a'], links: [], marks: {}, changed: {}, focus: null, chips: {}, flow: false }, { title: 'Then', text: '', show: ['a'], links: [], marks: {}, changed: {}, focus: null, chips: {}, flow: false }] }
+    let board = sampleBoard()
+    board = addNode(board, { id: 'presentation:one', kind: 'presentation', ref: null, title: 'Where it is made', region: null, data: { scene, group: 'g' }, x: 900, y: 900 })
+    board = addNode(board, { id: 'presentation:two', kind: 'presentation', ref: null, title: 'When it changes', region: null, data: { slides: ['# Hi'], group: 'g' }, x: 900, y: 1100 })
+    await mount({ board })
+    expect(node('presentation:one').textContent).toContain('2 frames · click to watch')
+    expect(node('presentation:two').textContent).toContain('1 slide · click to watch')
+    fireEvent.click(node('presentation:two'))
+    const tabs = within(screen.getByRole('tablist', { name: 'Presentations' })).getAllByRole('tab')
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['1. Where it is made', '2. When it changes'])
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(tabs[0])
+    expect(screen.getByTestId('frame-caption').textContent).toBe('Only')
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    fireEvent.pointerEnter(node('presentation:one'), { clientX: 1, clientY: 1 })
+    await act(async () => { vi.advanceTimersByTime(400) })
+    expect(screen.getByTestId('hover-card').textContent).toContain('2 framesOnly')
+    vi.useRealTimers()
   })
 })

@@ -329,10 +329,31 @@ CONTROL_OPERATIONS.push(
   },
   {
     name: 'add_presentation',
-    description: 'Puts a presentation on the map: a title and slides, each slide a markdown text (tables, mermaid diagrams, short code, file references like src/app.py:12). '
-      + 'Use it for anything the person should look at rather than read: a plan, a review, a walkthrough of a change.',
-    inputSchema: { type: 'object', required: ['title', 'slides'], properties: {
-      project: PROJECT, title: text('The presentation\'s title.'), slides: { type: 'array', items: { type: 'string' }, description: 'One markdown text per slide.' },
+    description: 'Puts a presentation on the map, wired to your session; it plays by itself, frame after frame. Give either slides (markdown each: tables, mermaid, '
+      + 'short code, file references like src/app.py:12) or, for anything that happens in steps (a flow, a lifecycle, where a value goes, what changes when), a scene: '
+      + 'boxes on a 4-column grid, links between them, and frames. Each frame has a title of at most 12 words, an optional one-sentence text, the boxes shown, '
+      + 'the links drawn ("from>to"), marks (ok, bad, warn), changed details, a focus box, and chips: named tags such as "password A" that travel to the box '
+      + 'named. Build up: each frame shows what the last showed plus one thing. Split a long answer into 2 to 4 presentations by idea, all with the same group.',
+    inputSchema: { type: 'object', required: ['title'], properties: {
+      project: PROJECT, title: text('The presentation\'s title, a few words.'),
+      slides: { type: 'array', items: { type: 'string' }, description: 'One markdown text per slide. Leave out when giving a scene.' },
+      scene: { type: 'object', description: 'An animated scene.', required: ['boxes', 'frames'], properties: {
+        boxes: { type: 'array', items: { type: 'object', required: ['id', 'col', 'row', 'title'], properties: {
+          id: text('A short id.'), col: { type: 'integer', description: '0 to 3.' }, row: { type: 'integer', description: '0 to 5.' },
+          span: { type: 'integer', description: 'Columns wide, 1 by default.' }, kicker: text('A small label above the title: what kind of thing it is.'),
+          title: text('A few words.'), detail: text('One short line.') } } },
+        links: { type: 'array', items: { type: 'object', required: ['from', 'to'], properties: { from: text('Box id.'), to: text('Box id.'), label: text('A word or two.') } } },
+        frames: { type: 'array', items: { type: 'object', required: ['title', 'show'], properties: {
+          title: text('At most 12 words; `code` is fine.'), text: text('One sentence.'),
+          show: { type: 'array', items: { type: 'string' }, description: 'Box ids on screen.' },
+          links: { type: 'array', items: { type: 'string' }, description: 'Links drawn, as "from>to".' },
+          marks: { type: 'object', additionalProperties: { type: 'string', enum: ['ok', 'bad', 'warn'] } },
+          changed: { type: 'object', additionalProperties: { type: 'string' }, description: 'Box id to its new detail line.' },
+          focus: text('The box this frame is about.'),
+          chips: { type: 'object', additionalProperties: { type: 'string' }, description: 'Chip name to the box it sits on now.' },
+          flow: { type: 'boolean', description: 'Drawn links carry a moving dash: something flows.' } } } },
+      } },
+      group: text('Presentations with the same group play together as tabs.'),
       folder: text('The folder to put it in; the worktree you are in when omitted.'),
     } },
     run: async (args, context) => {
@@ -341,7 +362,10 @@ CONTROL_OPERATIONS.push(
       const board = await context.call('GET', `/api/project/${project.id}/board`)
       const session = within.workspace.sessions.find((candidate) => candidate.id === context.sessionID)
       const region = given(args.folder) ? onBoard(board, args.folder, 'folder', 'folders').id : session ? `worktree:${session.worktreeID}` : null
-      return context.call('POST', `/api/project/${project.id}/board`, { op: 'add_presentation', title: given(args.title), slides: args.slides, region })
+      return context.call('POST', `/api/project/${project.id}/board`, {
+        op: 'add_presentation', title: given(args.title), slides: args.slides, scene: args.scene, group: given(args.group), region,
+        from: session ? `session:${session.id}` : undefined,
+      })
     },
   },
 )

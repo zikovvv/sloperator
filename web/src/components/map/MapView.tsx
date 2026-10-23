@@ -5,7 +5,7 @@ import { api, type LiveMap } from '../../lib/api.ts'
 import { readStored, writeStored } from '../../lib/resizable.ts'
 import { reportError } from '../../lib/toast.ts'
 import { ConfirmDialog } from '../ConfirmDialog.tsx'
-import { Presentation } from './Presentation.tsx'
+import { Presentation, type Deck } from './Presentation.tsx'
 import { Markdown } from '../Markdown.tsx'
 
 interface Camera { x: number; y: number; scale: number }
@@ -306,8 +306,8 @@ export function MapView({ project, projects, board, sessions, worktrees, running
     }
     if (node.kind === 'pr') return { title: `#${node.ref} ${node.title === `#${node.ref}` ? '' : node.title}`.trim(), lines: [String(node.data.state ?? 'pull request'), String(node.data.branch ?? ''), String(node.data.url ?? '')].filter(Boolean) }
     if (node.kind === 'note') return { title: node.title, lines: [], body: String(node.data.text ?? '') || 'Nothing written yet' }
-    const slides = node.data.slides as string[]
-    return { title: node.title, lines: [`${slides.length} slide${slides.length === 1 ? '' : 's'}`], markdown: slides[0] }
+    const scene = node.data.scene as Deck['scene']
+    return { title: node.title, lines: [framesIn(node)], markdown: scene ? scene.frames[0].title : (node.data.slides as string[])[0] }
   }
 
   const crumbs = focused ? [...ancestorsOf(board, focused.parent).reverse(), focused] : []
@@ -415,7 +415,7 @@ export function MapView({ project, projects, board, sessions, worktrees, running
                   <div className="mt-1 truncate pr-12 text-[10px] text-ink-400">
                     {node.kind === 'pr' && String(node.data.branch ?? node.data.url ?? 'pull request')}
                     {node.kind === 'note' && String(node.data.text ?? '')}
-                    {node.kind === 'presentation' && `${(node.data.slides as string[]).length} slides · click to watch`}
+                    {node.kind === 'presentation' && `${framesIn(node)} · click to watch`}
                   </div>
                 </>)}
               {/* The named points links leave from; a press on one starts a link from it. */}
@@ -541,7 +541,13 @@ export function MapView({ project, projects, board, sessions, worktrees, running
         <ConfirmDialog title="Remove this folder and the notes in it?" body="Sessions and worktrees inside are kept and move up a level. Notes and presentations in it are gone."
                        confirmLabel="Remove" danger onCancel={() => setConfirm(null)}
                        onConfirm={() => { void change({ op: 'remove_region', id: confirm, residents: 'remove' }); setConfirm(null) }} />)}
-      {deck && <Presentation title={deck.title} slides={deck.data.slides as string[]} onClose={() => setDeck(null)} onOpenFile={onOpenFile} />}
+      {deck && (() => {
+        // Presentations made together play together, as tabs, in the order they were made.
+        const group = deck.data.group as string | undefined
+        const together = group ? board.nodes.filter((entry) => entry.kind === 'presentation' && entry.data.group === group) : [deck]
+        const decks: Deck[] = together.map((entry) => ({ id: entry.id, title: entry.title, slides: entry.data.slides as string[] | undefined, scene: entry.data.scene as Deck['scene'] }))
+        return <Presentation decks={decks} start={together.indexOf(deck)} onClose={() => setDeck(null)} onOpenFile={onOpenFile} />
+      })()}
     </div>
   )
 }
@@ -553,6 +559,14 @@ function MenuItem({ children, onClick, danger }: { children: React.ReactNode; on
 }
 
 /** What a collapsed region holds, drawn small: enough to tell it apart, not to read. */
+/** "3 slides", "5 frames": how long a presentation is. */
+function framesIn(node: BoardNode) {
+  const scene = node.data.scene as Deck['scene']
+  const count = scene ? scene.frames.length : (node.data.slides as string[]).length
+  const noun = scene ? 'frame' : 'slide'
+  return `${count} ${noun}${count === 1 ? '' : 's'}`
+}
+
 /** "5 min ago", "2 h ago": how long since. */
 export function ago(at: number, lead = '') {
   const minutes = Math.round((Date.now() - at) / 60_000)

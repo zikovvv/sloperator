@@ -34,6 +34,7 @@ import { closeAllTerminals, closeTerminal, getTerminal, listTerminals, openTermi
 import { allowedRoots, fetchSiteIsAllowed, hostIsLocal, isInsideAny, originIsAllowed } from './guard.ts'
 import { approveTool, askUserAnswer, handleMCP, PermissionBroker, PROMPT_SERVER, renameTool, type MCPTool } from './permissions.ts'
 import { CONTROL_OPERATIONS, runControl, type ControlContext } from './control.ts'
+import { parseScene, type Scene } from '../shared/scene.ts'
 import { addNode, addRegion, connect, dropTarget, disconnect, emptyBoard, moveNode, moveRegion, removeNode, removeRegion, resizeRegion, syncBoard, updateNode, updateRegion, type Board } from '../shared/board.ts'
 import type { PermissionDecision, PermissionRequest } from '../shared/types.ts'
 import { bridgePrompt, composePrompt, parseComments } from './compose.ts'
@@ -1983,11 +1984,21 @@ export async function startServer(options: ServerOptions) {
         return response.json({ board: setBoard(request.params.id, next), id })
       }
       case 'add_presentation': {
-        const slides = Array.isArray(body.slides) ? body.slides.filter((slide: unknown) => typeof slide === 'string') : []
-        if (!slides.length) return response.status(400).json({ error: 'A presentation needs slides: a list of markdown texts' })
+        // Markdown slides, or a scene whose frames move things; a bad scene is refused with what to fix.
+        let content: { slides: string[] } | { scene: Scene }
+        if (body.scene !== undefined) {
+          try { content = { scene: parseScene(body.scene) } } catch (error) { return response.status(400).json({ error: (error as Error).message }) }
+        } else {
+          const slides = Array.isArray(body.slides) ? body.slides.filter((slide: unknown) => typeof slide === 'string') : []
+          if (!slides.length) return response.status(400).json({ error: 'A presentation needs slides (markdown texts) or a scene' })
+          content = { slides }
+        }
         const region = typeof body.region === 'string' && board.regions.some((entry) => entry.id === body.region) ? body.region : null
         const id = `presentation:${crypto.randomUUID()}`
-        next = addNode(board, { id, kind: 'presentation', ref: null, title: text(body.title, 'Presentation'), region, data: { slides } })
+        const group = text(body.group, '')
+        next = addNode(board, { id, kind: 'presentation', ref: null, title: text(body.title, 'Presentation'), region, data: { ...content, ...(group ? { group } : {}) } })
+        // Made by a session: wired to it, so the answer hangs off whoever gave it.
+        if (typeof body.from === 'string' && next.nodes.some((entry) => entry.id === body.from)) next = connect(next, crypto.randomUUID(), body.from, id, 'answer')
         return response.json({ board: setBoard(request.params.id, next), id })
       }
       case 'remove_node': {
