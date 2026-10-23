@@ -465,7 +465,7 @@ export function ReviewPanel({
                 autoFocus rows={2} className="field resize-none text-[12px]" placeholder="What about this line?"
                 value={commentBody} onChange={(event) => setCommentBody(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Escape') setCommentLine(null)
+                  if (event.key === 'Escape') { event.preventDefault(); setCommentLine(null) }   // cancels the comment, not the window
                   if (event.key === 'Enter' && (event.metaKey || !event.shiftKey)) { event.preventDefault(); attach() }
                 }}
               />

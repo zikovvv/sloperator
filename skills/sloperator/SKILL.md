@@ -36,6 +36,13 @@ or reinstall the app yourself.
 | `manage_folder`, `manage_stack` | Sidebar folders; stacks of worktrees for stacked PRs |
 | `list_board`, `update_board` | Read and change the project map: folders, notes, links, moves |
 | `add_presentation` | Put an animated presentation on the map (below) |
+| `read_session`, `session_activity` | Another session's conversation, or what it is doing right now |
+| `send_message`, `stop_session`, `retire_session` | Tell another session something, stop its turn, or end its process |
+| `list_running` | Every turn running across the app |
+| `worktree_changes` | A worktree's changed files, or one file's diff (uncommitted, staged, branch, last turn) |
+| `list_pull_requests`, `open_pull_request` | The project's PRs; check one out, or start a review or autofix session on it |
+| `add_project` | Add a folder as a project |
+| `get_settings`, `update_settings` | Read the settings; turn the map or visual answers on or off |
 | `rename_session` | Name the session you are in (inside a session only) |
 
 Read a tool's schema (from `GET /api/control`, or your tool list) before the first call.
@@ -48,13 +55,21 @@ answer with `add_presentation` and a `scene` rather than prose:
 - `boxes` on a 4-column grid: `{id, col 0-3, row 0-5, span?, kicker?, title, detail?}`
 - `links`: `{from, to, label?}`
 - `frames`, each building on the last: `{title (≤ 12 words), text?, show: [box ids], links: ["from>to"],
-  marks: {id: "ok"|"bad"|"warn"}, changed: {id: "new detail"}, focus?, chips: {"password A": boxId}, flow?}`
+  marks: {id: "ok"|"bad"|"warn"}, changed: {id: "new detail"}, focus?, chips: {"password A": boxId}}`
+
+**Strict rule: every frame shows motion, on a loop.** No one-time animation except boxes appearing.
+A paused frame must still show what moves where, because each frame replays forever: drawn links
+carry running dashes and a travelling dot, the boxes in `show` light up one after another in that
+order, and a chip that changed box since the last frame replays that trip. So list `show` in the
+order things happen, draw the links the movement takes, and move a chip whenever a value goes
+somewhere. A frame with no drawn link and no moving chip is a still picture: do not make one.
 
 Split a long answer into 2 to 4 presentations by idea, all with the same `group`; they play as tabs.
 Keep the chat reply to two lines saying the presentations are on the map.
 
 ## Rules
 
-- Worktrees and branches are never deleted by an agent; removing one is the person's call in the app.
+- Worktrees, branches, sessions and projects are never deleted by an agent; that is the person's call in the app.
+- You cannot message, stop or retire the session you are in; those tools are for other sessions.
 - Do not touch the app's state files under `~/Library/Application Support/ClaudeOrchestrator`; use the tools.
 - A refused call says what to fix in its error: fix that and call again, once.

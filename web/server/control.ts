@@ -1,10 +1,10 @@
-import type { Project, Session, Stack, Worktree } from '../shared/types.ts'
+import type { DiffFile, Project, Session, Stack, Worktree } from '../shared/types.ts'
 
 /**
  * What an agent may do to the app itself: the things the sidebar does, by name instead of by
  * click. Every operation resolves what was named and then calls the route the sidebar calls, so
- * nothing here can do what a click could not. No worktree, session, branch or file is deleted, and
- * no pull request is opened or landed.
+ * nothing here can do what a click could not. No worktree, session, branch, project or file is deleted,
+ * and no pull request is created or landed.
  */
 export interface Workspace {
   projects: Project[]
@@ -28,6 +28,8 @@ export interface ControlOperation {
   name: string
   /** Only looks: free in every access mode. Everything else is asked about first unless the session has full access. */
   readOnly?: true
+  /** Changes only the project map, never code or sessions: free in every access mode too. */
+  mapOnly?: true
   description: string
   inputSchema: { type: 'object'; properties: Record<string, object>; required?: string[] }
   run: (args: Arguments, context: ControlContext) => Promise<unknown>
@@ -289,6 +291,7 @@ CONTROL_OPERATIONS.push(
   },
   {
     name: 'update_board',
+    mapOnly: true,
     description: 'Changes the project\'s map. action: add_folder (title; folder = the folder to put it in; color), rename_folder (folder, title), '
       + 'color_folder (folder, color), collapse_folder / expand_folder (folder), remove_folder (folder; residents "keep" lifts what is inside out, "remove" drops notes and presentations), '
       + 'move (item, x, y on the board), resize (folder, w, h), add_note (title, text, folder), update_note (item; title and/or text), remove_node (item: a note, presentation or PR node), '
@@ -329,11 +332,15 @@ CONTROL_OPERATIONS.push(
   },
   {
     name: 'add_presentation',
+    mapOnly: true,
     description: 'Puts a presentation on the map, wired to your session; it plays by itself, frame after frame. Give either slides (markdown each: tables, mermaid, '
       + 'short code, file references like src/app.py:12) or, for anything that happens in steps (a flow, a lifecycle, where a value goes, what changes when), a scene: '
       + 'boxes on a 4-column grid, links between them, and frames. Each frame has a title of at most 12 words, an optional one-sentence text, the boxes shown, '
       + 'the links drawn ("from>to"), marks (ok, bad, warn), changed details, a focus box, and chips: named tags such as "password A" that travel to the box '
-      + 'named. Build up: each frame shows what the last showed plus one thing. Split a long answer into 2 to 4 presentations by idea, all with the same group.',
+      + 'named. Build up: each frame shows what the last showed plus one thing. Split a long answer into 2 to 4 presentations by idea, all with the same group. '
+      + 'Every frame loops forever, so a paused frame still shows what moves where: drawn links carry running dashes and a travelling dot, the boxes in '
+      + 'show light up one after another in that order, and a chip that changed box replays its trip. So list show in the order things happen, draw the links '
+      + 'the movement takes, and move a chip whenever a value goes somewhere. A frame where nothing is drawn and no chip moves is a still picture: avoid it.',
     inputSchema: { type: 'object', required: ['title'], properties: {
       project: PROJECT, title: text('The presentation\'s title, a few words.'),
       slides: { type: 'array', items: { type: 'string' }, description: 'One markdown text per slide. Leave out when giving a scene.' },
@@ -350,8 +357,7 @@ CONTROL_OPERATIONS.push(
           marks: { type: 'object', additionalProperties: { type: 'string', enum: ['ok', 'bad', 'warn'] } },
           changed: { type: 'object', additionalProperties: { type: 'string' }, description: 'Box id to its new detail line.' },
           focus: text('The box this frame is about.'),
-          chips: { type: 'object', additionalProperties: { type: 'string' }, description: 'Chip name to the box it sits on now.' },
-          flow: { type: 'boolean', description: 'Drawn links carry a moving dash: something flows.' } } } },
+          chips: { type: 'object', additionalProperties: { type: 'string' }, description: 'Chip name to the box it sits on now.' } } } },
       } },
       group: text('Presentations with the same group play together as tabs.'),
       folder: text('The folder to put it in; the worktree you are in when omitted.'),
@@ -366,6 +372,153 @@ CONTROL_OPERATIONS.push(
         op: 'add_presentation', title: given(args.title), slides: args.slides, scene: args.scene, group: given(args.group), region,
         from: session ? `session:${session.id}` : undefined,
       })
+    },
+  },
+)
+
+/** Another session than the caller's: telling yourself something, or stopping yourself, is never what was meant. */
+function other(context: ControlContext, reference: unknown, verb: string) {
+  if (!given(reference)) throw new Error(`Say which session to ${verb}: it cannot be the one you are in.`)
+  const session = scope(context).session(reference)
+  if (session.id === context.sessionID) throw new Error(`That is the session you are in; you cannot ${verb} it from here.`)
+  return session
+}
+const SIGNS: Record<string, string> = { addition: '+', deletion: '-' }
+const NUMBER = (description: string) => ({ type: 'integer', description })
+
+CONTROL_OPERATIONS.push(
+  {
+    name: 'read_session',
+    readOnly: true,
+    description: 'Reads another session\'s conversation: its last messages and tool calls, newest last, each cut to 2000 characters.',
+    inputSchema: { type: 'object', properties: { session: SESSION, last: NUMBER('How many items, 30 by default, at most 200.') } },
+    run: async (args, context) => {
+      const session = scope(context).session(args.session)
+      const items = await context.call('GET', `/api/transcript/${session.id}`) as Array<{ role: string; text: string; toolName?: string; toolOutput?: string; timestamp: number }>
+      const last = Math.min(200, Math.max(1, Number(args.last) || 30))
+      return { session: session.id, title: session.title, total: items.length, items: items.slice(-last).map((item) => ({
+        role: item.role, ...(item.toolName ? { tool: item.toolName } : {}), text: item.text.slice(0, 2000),
+        ...(item.toolOutput ? { output: item.toolOutput.slice(0, 2000) } : {}), at: new Date(item.timestamp).toISOString(),
+      })) }
+    },
+  },
+  {
+    name: 'session_activity',
+    readOnly: true,
+    description: 'What a session is doing right now: whether a turn runs, the tools in flight, its background commands and subagents.',
+    inputSchema: { type: 'object', properties: { session: SESSION } },
+    run: async (args, context) => context.call('GET', `/api/session/${scope(context).session(args.session).id}/activity`),
+  },
+  {
+    name: 'list_running',
+    readOnly: true,
+    description: 'Every turn running across the app, with its session, worktree, tools in flight, background work and processes.',
+    inputSchema: { type: 'object', properties: {} },
+    run: async (_args, context) => context.call('GET', '/api/tasks'),
+  },
+  {
+    name: 'send_message',
+    description: 'Sends a message to another session, as the person would type it. It starts a turn there, or waits in its queue, or steers a running turn, as that session is set to.',
+    inputSchema: { type: 'object', required: ['session', 'text'], properties: { session: SESSION, text: text('The message.') } },
+    run: async (args, context) => {
+      const session = other(context, args.session, 'message')
+      const message = given(args.text)
+      if (!message) throw new Error('Give the message as text.')
+      await context.call('POST', `/api/session/${session.id}/send`, { text: message })
+      return { sent: true, session: session.id, title: session.title }
+    },
+  },
+  {
+    name: 'stop_session',
+    description: 'Stops the turn another session is running, as its Stop button does. Its background work goes on.',
+    inputSchema: { type: 'object', required: ['session'], properties: { session: SESSION } },
+    run: async (args, context) => {
+      const session = other(context, args.session, 'stop')
+      await context.call('POST', `/api/session/${session.id}/stop`, {})
+      return { stopped: session.id }
+    },
+  },
+  {
+    name: 'retire_session',
+    description: 'Ends another session\'s agent process and everything it still runs in the background; its next message starts it again and resumes the thread.',
+    inputSchema: { type: 'object', required: ['session'], properties: { session: SESSION } },
+    run: async (args, context) => {
+      const session = other(context, args.session, 'retire')
+      await context.call('POST', `/api/session/${session.id}/retire`, {})
+      return { retired: session.id }
+    },
+  },
+  {
+    name: 'worktree_changes',
+    readOnly: true,
+    description: 'What changed in a worktree, as the review panel shows it: the files with lines added and removed, or one file\'s diff when file is given. '
+      + 'scope: uncommitted (default), staged, branch (against its base), turn (the last agent turn).',
+    inputSchema: { type: 'object', properties: {
+      worktree: WORKTREE, scope: { type: 'string', enum: ['uncommitted', 'staged', 'branch', 'turn'] }, file: text('One file, as a path inside the worktree.'),
+    } },
+    run: async (args, context) => {
+      const worktree = scope(context).worktree(args.worktree)
+      const kind = given(args.scope) ?? 'uncommitted'
+      const diff = await context.call('GET', `/api/diff?path=${encodeURIComponent(worktree.path)}&scope=${encodeURIComponent(kind)}`) as { files: DiffFile[]; base: string | null }
+      const file = given(args.file)
+      if (file) {
+        const found = diff.files.find((entry) => entry.path === file)
+        if (!found) throw new Error(`${file} has no changes in scope ${kind}.`)
+        return { path: found.path, status: found.status, diff: found.hunks.map((hunk) => [hunk.header, ...hunk.lines.map((line) => (SIGNS[line.kind] ?? ' ') + line.text)].join('\n')).join('\n') }
+      }
+      return { worktree: worktree.id, scope: kind, base: diff.base, files: diff.files.map((entry) => ({ path: entry.path, status: entry.status, added: entry.added, removed: entry.removed })) }
+    },
+  },
+  {
+    name: 'list_pull_requests',
+    readOnly: true,
+    description: 'The project\'s open pull requests, as the Pull Requests tab lists them, with the worktree each is checked out in.',
+    inputSchema: { type: 'object', properties: { project: PROJECT } },
+    run: async (args, context) => context.call('GET', `/api/prs?project=${scope(context).project(args.project).id}`),
+  },
+  {
+    name: 'open_pull_request',
+    description: 'Opens a pull request in the app: checks it out in its own worktree with a session in it. '
+      + 'mode: checkout (default) just opens it, review starts a reviewer session on it, autofix starts a session that fixes its review comments and CI.',
+    inputSchema: { type: 'object', required: ['number'], properties: {
+      project: PROJECT, number: NUMBER('The pull request number.'), mode: { type: 'string', enum: ['checkout', 'review', 'autofix'] },
+    } },
+    run: async (args, context) => {
+      const project = scope(context).project(args.project)
+      const number = Number(args.number)
+      if (!Number.isInteger(number) || number < 1) throw new Error('number is the pull request number, like 42.')
+      const route = { checkout: '/api/pr/worktree', review: '/api/pr/review', autofix: '/api/pr/autofix' }[given(args.mode) ?? 'checkout']
+      if (!route) throw new Error('mode is checkout, review or autofix.')
+      return context.call('POST', route, { projectID: project.id, prNumber: number })
+    },
+  },
+  {
+    name: 'add_project',
+    description: 'Adds a folder on this Mac as a project, with its main checkout; a folder that is not a git repository becomes one. Removing a project is left to the person.',
+    inputSchema: { type: 'object', required: ['path'], properties: { path: text('The folder\'s absolute path.') } },
+    run: async (args, context) => {
+      const path = given(args.path)
+      if (!path || !path.startsWith('/')) throw new Error('path is the folder\'s absolute path.')
+      return context.call('POST', '/api/project', { path })
+    },
+  },
+  {
+    name: 'get_settings',
+    readOnly: true,
+    description: 'The app\'s settings: the map and visual answers switches, the defaults new sessions take, and where worktrees go.',
+    inputSchema: { type: 'object', properties: {} },
+    run: async (_args, context) => context.call('GET', '/api/settings'),
+  },
+  {
+    name: 'update_settings',
+    description: 'Turns the map (mapMode) or visual answers (visualAnswers) on or off for the whole app. Changing visual answers restarts each Claude session\'s process at its next message.',
+    inputSchema: { type: 'object', properties: { mapMode: flag('The map in place of the sidebar.'), visualAnswers: flag('Tables, diagrams and presentations instead of prose.') } },
+    run: async (args, context) => {
+      const patch: Arguments = {}
+      for (const key of ['mapMode', 'visualAnswers']) if (typeof args[key] === 'boolean') patch[key] = args[key]
+      if (!Object.keys(patch).length) throw new Error('Give mapMode or visualAnswers as true or false.')
+      const settings = await context.call('PUT', '/api/settings', patch)
+      return { mapMode: !!settings.mapMode, visualAnswers: !!settings.visualAnswers }
     },
   },
 )

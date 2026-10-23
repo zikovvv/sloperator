@@ -630,6 +630,28 @@ describe('the map', () => {
     vi.useRealTimers()
   })
 
+  it('keeps the window open on an Esc a field used, and shows each project with its own saved view', async () => {
+    localStorage.setItem('orchestrator.map.q', JSON.stringify({ x: 5, y: 6, scale: 1 }))
+    await mountApp({ ...mapStore(), projects: [project, other] }, { settings: mapOn, board: async () => board, live: async () => ({ sessions: {}, previews: {} }), skills: async () => ({ skills: [{ name: 'review', description: 'Review it', source: 'user' }] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
+    fireEvent.click(await screen.findByRole('button', { name: 'First' }))
+    const box = await screen.findByPlaceholderText(/Message the agent/)
+    fireEvent.change(box, { target: { value: '/' } })   // the slash menu is open
+    fireEvent.keyDown(box, { key: 'Escape' })   // Esc closes it, and only it
+    expect(screen.getByTestId('map-window')).toBeTruthy()
+    const used = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }); used.preventDefault()
+    act(() => { window.dispatchEvent(used) })   // one a handler already took
+    expect(screen.getByTestId('map-window')).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('map-window')).toBeNull())
+    const layer = () => (screen.getByTestId('map').querySelector('[data-layer]') as HTMLElement).style.transform
+    const acmeView = layer()
+    fireEvent.click(within(screen.getByTestId('crumbs')).getByRole('button', { name: 'acme ▾' }))
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Projects' })).getByRole('menuitemradio', { name: 'other' }))
+    await waitFor(() => expect(layer()).toContain('translate(5px, 6px)'))   // its own camera, not acme's
+    expect(JSON.parse(localStorage.getItem('orchestrator.map.q')!)).toMatchObject({ x: 5, y: 6 })   // and acme's did not overwrite it
+    expect(acmeView).not.toContain('translate(5px, 6px)')
+  })
+
   it('says what to do when there is no project, keeps a board the socket sent, and lets late answers go', async () => {
     const listing = { path: '/home', parent: null, isGit: false, more: 0, folders: [{ name: 'thing', path: '/home/thing', isGit: true }] }
     const addProject = vi.fn(async () => ({ ok: true, id: 'new' }))

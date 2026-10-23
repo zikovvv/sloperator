@@ -1,6 +1,7 @@
 /**
  * An animated explanation an agent puts on the map: boxes on a grid, links between them, and frames
- * that reveal, draw, mark and move things. One scene stays on stage while its frames change it.
+ * that reveal, draw, mark and move things. One scene stays on stage while its frames change it, and
+ * every frame keeps moving on a loop: what flows where can be read at any moment, not only once.
  */
 export type Mark = 'ok' | 'bad' | 'warn'
 export interface SceneBox { id: string; col: number; row: number; span: number; kicker: string; title: string; detail: string }
@@ -14,10 +15,8 @@ export interface SceneFrame {
   /** A box's detail line, changed in this frame. */
   changed: Record<string, string>
   focus: string | null
-  /** Named chips and the box each sits on: a chip that changes box travels there. */
+  /** Named chips and the box each sits on: a chip that changes box travels there, again and again. */
   chips: Record<string, string>
-  /** Drawn links carry a moving dash. */
-  flow: boolean
 }
 export interface Scene { boxes: SceneBox[]; links: SceneLink[]; frames: SceneFrame[] }
 
@@ -85,7 +84,6 @@ export function parseScene(raw: unknown): Scene {
       changed: Object.fromEntries(Object.entries(record(frame.changed)).map(([id, value]) => [known(id, where), text(value)])),
       focus: frame.focus === undefined || frame.focus === null ? null : known(String(frame.focus), where),
       chips: Object.fromEntries(Object.entries(record(frame.chips)).map(([chip, id]) => [chip, known(String(id), where)])),
-      flow: frame.flow === true,
     }
   })
   if (!frames.length) throw new Error('A scene needs frames')

@@ -421,7 +421,8 @@ export function Chat({
       if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
         event.preventDefault(); applySkill(matches[hintIndex].name); return
       }
-      if (event.key === 'Escape') { setDraft((current) => current.replace(/\/[\w-]*$/, '')); return }
+      // This Esc closes the menu, and only that: the window around it stays.
+      if (event.key === 'Escape') { event.preventDefault(); setDraft((current) => current.replace(/\/[\w-]*$/, '')); return }
     }
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submit() }
   }

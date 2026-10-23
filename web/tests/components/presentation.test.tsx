@@ -14,7 +14,7 @@ const scene = parseScene({
           { from: 'sm', to: 'tf' }, { from: 'tf', to: 'left' }, { from: 'left', to: 'tf' }],   // right, left, down and up
   frames: [
     { title: 'Made **once**', show: ['tf'], chips: { 'password A': 'tf' }, focus: 'tf' },
-    { title: 'Copied', text: 'into `acme/dev`', show: ['tf', 'sm'], links: ['tf>sm'], flow: true, marks: { sm: 'ok' }, changed: { sm: 'holds A' }, chips: { 'password A': 'sm', 'password B': 'tf' } },
+    { title: 'Copied', text: 'into `acme/dev`', show: ['tf', 'sm'], links: ['tf>sm'], marks: { sm: 'ok' }, changed: { sm: 'holds A' }, chips: { 'password A': 'sm', 'password B': 'tf' } },
     { title: 'All of it', show: ['tf', 'sm', 'low', 'left'], links: ['tf>sm', 'tf>low', 'low>tf', 'low>left'], marks: { low: 'bad', left: 'warn' } },
   ],
 })
@@ -34,22 +34,33 @@ describe('a scene', () => {
     expect(box('tf').className).toContain('map-scene-box-on'); expect(box('tf').className).toContain('map-scene-focus')
     expect(box('sm').className).not.toContain('map-scene-box-on')
     expect(box('tf').textContent).toBe('ResourceTerraformmakes it'); expect(box('low').textContent).toBe('Below')
-    expect(chip('password A').className).toContain('map-scene-chip-on'); expect(chip('password A').style.transform).toBe('translate(94px, 8px)')
+    expect(chip('password A').className).toContain('map-scene-chip-on'); expect(chip('password A').style.transform).toBe('translate(74px, 8px)')
     expect(chip('password B').className).not.toContain('map-scene-chip-on')
+    expect(chip('password A').className).toContain('map-scene-chip-rest')   // the first frame: nowhere to come from
     expect(link('tf>sm').dataset.drawn).toBe('false')
     expect(screen.getByRole('heading', { name: 'Where it is made' })).toBeTruthy()   // one deck: its title, no tabs
     await tick(FRAME_MS + 200)
     expect(screen.getByTestId('frame-caption').textContent).toBe('Copiedinto acme/dev')
-    expect(link('tf>sm').dataset.drawn).toBe('true'); expect(link('tf>sm').querySelectorAll('path')).toHaveLength(2)   // the line and its flow
+    expect(link('tf>sm').dataset.drawn).toBe('true')
+    // Nothing is a one-off: the drawn link keeps running dashes and a dot that travels it forever.
+    expect(link('tf>sm').querySelectorAll('path')).toHaveLength(2)
+    expect(link('tf>sm').querySelector('animateMotion')!.getAttribute('repeatCount')).toBe('indefinite')
+    expect(link('tf>low').querySelector('circle')).toBeNull()   // an undrawn link stays quiet
+    // The boxes on screen fire in the order shown, and the chip that moved replays its trip.
+    expect(box('sm').style.getPropertyValue('--fire-i')).toBe('1'); expect(box('sm').style.getPropertyValue('--fire-n')).toBe('2')
+    expect(chip('password A').className).toContain('map-scene-chip-travel'); expect(chip('password A').dataset.travels).toBe('true')
+    expect(chip('password A').style.getPropertyValue('--chip-from')).toBe('translate(74px, 8px)')
+    expect(chip('password A').style.getPropertyValue('--chip-to')).toBe('translate(562px, 8px)')
+    expect(chip('password B').className).toContain('map-scene-chip-rest')   // new here: it sits and breathes
     expect(document.querySelector('[data-label="tf>sm"]')!.textContent).toBe('copied to')   // drawn over the boxes
     expect(document.querySelector('[data-label="tf>low"]')).toBeNull()   // no label, no text
     expect(box('sm').className).toContain('map-scene-ok'); expect(box('sm').className).toContain('map-scene-changed')
     expect(box('sm').textContent).toBe('Secretsholds A✓')
-    expect(chip('password A').style.transform).toBe('translate(582px, 8px)')   // travelled to Secrets
+    expect(chip('password A').style.transform).toBe('translate(562px, 8px)')   // travelled to Secrets
     expect(chip('password B').className).toContain('map-scene-chip-on')
     await tick(FRAME_MS + 200)
     expect(screen.getByText('3 / 3')).toBeTruthy()
-    expect(link('low>left').dataset.drawn).toBe('true'); expect(link('low>left').querySelectorAll('path')).toHaveLength(1)   // no flow this frame
+    expect(link('low>left').dataset.drawn).toBe('true'); expect(link('low>left').querySelectorAll('path')).toHaveLength(2)   // every drawn link flows
     const path = (id: string) => link(id).querySelector('path')!.getAttribute('d')
     expect(path('tf>sm')).toBe('M 244 88 C 378 88, 378 88, 512 88')   // out of the right edge, into the left
     expect(path('sm>tf')).toBe('M 512 88 C 378 88, 378 88, 244 88')   // and the other way

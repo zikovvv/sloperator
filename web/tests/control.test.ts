@@ -76,7 +76,7 @@ describe('the operations, over HTTP', () => {
   it('lists what there is to call, and refuses a name it does not have', async () => {
     const listing = await json(await h.get('/api/control'))
     expect(listing.operations.map((operation: any) => operation.name)).toEqual(
-      ['list_workspace', 'update_session', 'update_worktree', 'create_session', 'create_worktree', 'manage_folder', 'manage_stack', 'list_board', 'update_board', 'add_presentation'])
+      ['list_workspace', 'update_session', 'update_worktree', 'create_session', 'create_worktree', 'manage_folder', 'manage_stack', 'list_board', 'update_board', 'add_presentation', 'read_session', 'session_activity', 'list_running', 'send_message', 'stop_session', 'retire_session', 'worktree_changes', 'list_pull_requests', 'open_pull_request', 'add_project', 'get_settings', 'update_settings'])
     expect(listing.operations[1].inputSchema.properties.worktree.type).toBe('string')
     expect(listing.usage).toMatch(/POST \/api\/control/)
     await expect(run('delete_everything')).rejects.toThrow(/No such operation: delete_everything\. There is: list_workspace, /)

@@ -29,7 +29,7 @@ def start(text):
     stubborn = "STUBBORN" in text or "DEAFEND" in text
     if "STUBBORN" in text: signal.signal(signal.SIGTERM, signal.SIG_IGN)   # the whole process shrugs off the polite signal
     turn = subprocess.Popen(["/bin/bash", script, *args, text], env=env, stdin=subprocess.DEVNULL, start_new_session=True)
-    if "BG" in text: background_due = time.time() + 2
+    if "BG" in text: background_due = time.time() + float(os.environ.get("FAKE_BG_SECONDS", "2"))   # a test can make it last
 
 while True:
     # An interrupted turn that ignores the polite signal is killed, unless it is meant to shrug it off.

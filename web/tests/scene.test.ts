@@ -6,7 +6,7 @@ const good = {
   links: [{ from: 'tf', to: 'sm', label: 'copied to' }, { from: 'sm', to: 'tf' }],
   frames: [
     { title: 'Made once', show: ['tf'], chips: { 'password A': 'tf' }, focus: 'tf' },
-    { title: 'Copied', text: ' then stored ', show: ['tf', 'sm'], links: ['tf>sm'], marks: { sm: 'ok' }, changed: { sm: 'holds A' }, flow: true, focus: null },
+    { title: 'Copied', text: ' then stored ', show: ['tf', 'sm'], links: ['tf>sm'], marks: { sm: 'ok' }, changed: { sm: 'holds A' }, focus: null },
   ],
 }
 
@@ -16,8 +16,8 @@ describe('a scene as an agent writes it', () => {
     expect(scene.boxes[0]).toEqual({ id: 'tf', col: 0, row: 0, span: 1, kicker: 'Resource', title: 'Terraform', detail: 'makes it' })
     expect(scene.boxes[1]).toMatchObject({ span: 2, kicker: '', detail: '' })
     expect(scene.links).toEqual([{ from: 'tf', to: 'sm', label: 'copied to' }, { from: 'sm', to: 'tf', label: '' }])
-    expect(scene.frames[0]).toEqual({ title: 'Made once', text: '', show: ['tf'], links: [], marks: {}, changed: {}, focus: 'tf', chips: { 'password A': 'tf' }, flow: false })
-    expect(scene.frames[1]).toMatchObject({ text: 'then stored', links: ['tf>sm'], marks: { sm: 'ok' }, changed: { sm: 'holds A' }, flow: true, focus: null })
+    expect(scene.frames[0]).toEqual({ title: 'Made once', text: '', show: ['tf'], links: [], marks: {}, changed: {}, focus: 'tf', chips: { 'password A': 'tf' } })
+    expect(scene.frames[1]).toMatchObject({ text: 'then stored', links: ['tf>sm'], marks: { sm: 'ok' }, changed: { sm: 'holds A' }, focus: null })
     expect(parseScene({ ...good, links: undefined, frames: [good.frames[0]] }).links).toEqual([])
   })
 

@@ -26,7 +26,7 @@ function sampleBoard(): Board {
   board = addRegion(board, { id: 'folder:f', kind: 'folder', ref: null, title: 'Pile', color: '#6fbf73', parent: 'worktree:w2', collapsed: false, x: 20, y: 200, w: 300, h: 200 })
   board = addNode(board, { id: 'session:s1', kind: 'session', ref: 's1', title: 'First', region: 'worktree:w1', data: { engine: 'claude' }, x: 20, y: 50, w: 240, h: 120 })
   board = addNode(board, { id: 'session:s2', kind: 'session', ref: 's2', title: 'Second', region: 'worktree:w2', data: { engine: 'codex' }, x: 20, y: 50, w: 240, h: 120 })
-  board = addNode(board, { id: 'pr:7', kind: 'pr', ref: '7', title: 'Add widgets', region: 'worktree:w1', data: { state: 'OPEN', branch: 'feat/widgets' }, x: 300, y: 50 })
+  board = addNode(board, { id: 'pr:7', kind: 'pr', ref: '7', title: 'Add widgets', region: 'worktree:w1', data: { state: 'open', branch: 'feat/widgets' }, x: 300, y: 50 })
   board = addNode(board, { id: 'note:n', kind: 'note', ref: null, title: 'Memo', region: 'folder:f', data: { text: 'remember the base' }, x: 20, y: 40 })
   board = addNode(board, { id: 'presentation:d', kind: 'presentation', ref: null, title: 'Plan', region: null, data: { slides: ['# One', '# Two'] }, x: 100, y: 700 })
   board = connect(board, 'e1', 'session:s1', 'pr:7', 'about')
@@ -86,9 +86,15 @@ describe('what the map shows', () => {
     fireEvent.pointerDown(map, { button: 2, clientX: 10, clientY: 10, pointerId: 1 })   // not the left button: nothing
     fireEvent.pointerMove(map, { clientX: 999, clientY: 999, pointerId: 1 })
     expect(layer.style.transform).toContain('translate(90px, 60px)')
-    fireEvent.wheel(map, { deltaY: -500, clientX: 0, clientY: 0 })
-    expect(screen.getByTestId('map-tools').textContent).toMatch(/2\d\d%/)
-    fireEvent.wheel(map, { deltaY: 5000, clientX: 0, clientY: 0 })
+    // Two fingers pan; a pinch (Ctrl with the wheel) or ⌘ with the wheel zooms, in steps no bigger than a pinch's.
+    fireEvent.wheel(map, { deltaX: 20, deltaY: 10, clientX: 0, clientY: 0 })
+    expect(layer.style.transform).toContain('translate(70px, 50px)')
+    expect(fireEvent.wheel(map, { deltaY: 1 })).toBe(false)   // the page never scrolls or zooms under the map
+    fireEvent.wheel(map, { deltaY: -500, ctrlKey: true, clientX: 0, clientY: 0 })   // a big wheel turn counts as one pinch step
+    expect(screen.getByTestId('map-tools').textContent).toContain('182%')
+    for (let i = 0; i < 6; i++) fireEvent.wheel(map, { deltaY: -500, metaKey: true, clientX: 0, clientY: 0 })
+    expect(screen.getByTestId('map-tools').textContent).toContain('300%')   // no bigger than that
+    for (let i = 0; i < 12; i++) fireEvent.wheel(map, { deltaY: 5000, ctrlKey: true, clientX: 0, clientY: 0 })
     expect(screen.getByTestId('map-tools').textContent).toBe('+ Session+ Folder+ NoteFit15%')   // no smaller than that
     fireEvent.click(screen.getByRole('button', { name: 'Fit everything on screen' }))
     expect(screen.getByTestId('map-tools').textContent).toContain('%')
@@ -360,8 +366,8 @@ describe('the corners of the map', () => {
     let board = sampleBoard()
     board = { ...board, nodes: board.nodes.map((entry) => (entry.id === 'session:s1' ? { ...entry, data: {} } : entry)) }   // engine from the session
     board = addNode(board, { id: 'session:s3', kind: 'session', ref: 's3', title: 'Gone', region: null, data: {}, x: 900, y: 900 })   // no session behind it
-    board = addNode(board, { id: 'pr:8', kind: 'pr', ref: '8', title: '#8', region: null, data: { state: 'MERGED' }, x: 900, y: 1000 })
-    board = addNode(board, { id: 'pr:9', kind: 'pr', ref: '9', title: '#9', region: null, data: { state: 'CLOSED', url: 'https://example.com/pr/9' }, x: 900, y: 1100 })
+    board = addNode(board, { id: 'pr:8', kind: 'pr', ref: '8', title: '#8', region: null, data: { state: 'merged' }, x: 900, y: 1000 })
+    board = addNode(board, { id: 'pr:9', kind: 'pr', ref: '9', title: '#9', region: null, data: { state: 'closed', url: 'https://example.com/pr/9' }, x: 900, y: 1100 })
     board = addNode(board, { id: 'note:blank', kind: 'note', ref: null, title: 'Blank', region: null, data: {}, x: 900, y: 1200 })
     board = connect(board, 'e3', 'note:n', 'worktree:w1', null)
     await mount({
@@ -599,7 +605,7 @@ describe('what came out of the live testing', () => {
     expect(await hover(node('session:ghost'))).toBe('Ghost')   // no session behind it, no engine on the node
     expect(node('session:s2').querySelector('[data-testid="session-preview"]')!.textContent).toBe('you: can you look')
     expect(node('session:s9').querySelector('[data-testid="session-status"]')!.textContent).toBe('working')
-    expect(await hover(node('pr:7'))).toBe('#7 Add widgetsOPENfeat/widgets')
+    expect(await hover(node('pr:7'))).toBe('#7 Add widgetsopenfeat/widgets')
     expect(await hover(node('pr:5'))).toBe('#5pull request')
     expect(await hover(node('presentation:d'))).toContain('Plan2 slidesOne')
     expect(await hover(node('presentation:solo'))).toContain('1 slide')
@@ -708,5 +714,56 @@ describe('presentations made together', () => {
     await act(async () => { vi.advanceTimersByTime(400) })
     expect(screen.getByTestId('hover-card').textContent).toContain('2 framesOnly')
     vi.useRealTimers()
+  })
+})
+
+describe('what the review found on the map', () => {
+  it('survives the hovered or right-clicked thing leaving the map, and lets the menu go', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { view, MapView, props } = await mount()
+    fireEvent.contextMenu(node('note:n'))
+    expect(screen.getByRole('menu')).toBeTruthy()
+    const without = { ...sampleBoard(), nodes: sampleBoard().nodes.filter((entry) => entry.id !== 'note:n') }
+    view.rerender(<MapView {...props} board={without} />)   // an agent removed it meanwhile
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.pointerDown(screen.getByTestId('menu-backdrop'))
+    view.rerender(<MapView {...props} board={sampleBoard()} />)
+    fireEvent.pointerEnter(node('note:n'), { clientX: 1, clientY: 1 })
+    await act(async () => { vi.advanceTimersByTime(400) })
+    expect(screen.getByTestId('hover-card')).toBeTruthy()
+    view.rerender(<MapView {...props} board={without} />)
+    expect(screen.queryByTestId('hover-card')).toBeNull()
+    vi.useRealTimers()
+  })
+
+  it('renames a worktree by its region, leaves a folded-away link behind on ⌘-drag, and adds into an open folder where it shows', async () => {
+    const patchWorktree = vi.fn(async () => ({ ok: true }))
+    let board = sampleBoard()
+    board = connect(board, 'e7', 'session:s1', 'session:s2', null)   // s2 sits in Login fix, folded below
+    board = { ...board, regions: board.regions.map((entry) => (entry.id === 'worktree:w2' ? { ...entry, collapsed: true } : entry)) }
+    const { calls } = await mount({ board }, { patchWorktree })
+    fireEvent.doubleClick(region('worktree:w1').querySelector('.map-region-title')!)
+    fireEvent.change(screen.getByLabelText('Region title'), { target: { value: 'Trunk' } })
+    fireEvent.keyDown(screen.getByLabelText('Region title'), { key: 'Enter' })
+    await waitFor(() => expect(patchWorktree).toHaveBeenCalledWith('w1', { name: 'Trunk' }))
+    expect(calls.some(([, args]) => args[1]?.op === 'update_region' && args[1]?.title)).toBe(false)   // the worktree's name, not a map title
+    const map = screen.getByTestId('map')
+    fireEvent.pointerDown(node('session:s1'), { button: 0, clientX: 0, clientY: 0, pointerId: 1, metaKey: true })
+    fireEvent.pointerMove(map, { clientX: 0, clientY: 40, pointerId: 1 })
+    fireEvent.pointerUp(map, { pointerId: 1 })
+    await waitFor(() => expect(calls.filter(([, args]) => args[1]?.op === 'move_node').map(([, args]) => args[1].id)).toEqual(['session:s1', 'pr:7']))
+    // Pile is open: a new folder and note land in Pile's own coordinates, at the middle of the screen.
+    cleanup(); vi.resetModules(); localStorage.setItem('orchestrator.map.p.focus', JSON.stringify('folder:f')); localStorage.setItem('orchestrator.map.p', JSON.stringify({ x: 0, y: 0, scale: 1 }))
+    const again = await mount()
+    vi.spyOn(screen.getByTestId('map'), 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 2000, height: 1000, right: 2000, bottom: 1000, x: 0, y: 0, toJSON: () => ({}) })
+    fireEvent.click(screen.getByRole('button', { name: 'Fit everything on screen' }))
+    const transform = (screen.getByTestId('map').querySelector('[data-layer]') as HTMLElement).style.transform
+    const [, tx, ty, scale] = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([\d.]+)\)/.exec(transform)!.map(Number)
+    fireEvent.click(screen.getByRole('button', { name: '+ Folder' }))
+    const added = again.calls.find(([, args]) => args[1]?.op === 'add_region')![1][1]
+    const centre = { x: (1000 - tx) / scale, y: (500 - ty) / scale }   // board point under the screen's middle
+    expect(added.x).toBeCloseTo(centre.x - 720 - 130)   // Pile sits at 720,200 on the board
+    expect(added.y).toBeCloseTo(centre.y - 200 - 70)
+    expect(added.parent).toBe('folder:f')
   })
 })

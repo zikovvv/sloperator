@@ -115,7 +115,7 @@ describe('every operation on the map', () => {
     expect((await change({ op: 'add_presentation', title: 'Nothing' })).status).toBe(400)
     const scene = { boxes: [{ id: 'a', col: 0, row: 0, title: 'A' }], frames: [{ title: 'Only A', show: ['a'] }] }
     const animated = await change({ op: 'add_presentation', title: 'Animated', scene, group: ' answer-1 ', from: 'nope' })
-    expect(animated.board.nodes.find((node: any) => node.id === animated.id).data).toMatchObject({ group: 'answer-1', scene: { boxes: [{ id: 'a', span: 1 }], frames: [{ title: 'Only A', flow: false }] } })
+    expect(animated.board.nodes.find((node: any) => node.id === animated.id).data).toMatchObject({ group: 'answer-1', scene: { boxes: [{ id: 'a', span: 1 }], frames: [{ title: 'Only A' }] } })
     expect(animated.board.edges.some((edge: any) => edge.to === animated.id)).toBe(false)   // from nothing on the map: no wire
     expect(await change({ op: 'add_presentation', title: 'Broken', scene: { boxes: [] } })).toMatchObject({ status: 400, error: 'A scene needs boxes' })
     await change({ op: 'remove_node', id: animated.id })
@@ -211,26 +211,31 @@ describe('a pull request named in the first message', () => {
     expect(map.nodes.find((node: any) => node.id === 'pr:7')).toMatchObject({ kind: 'pr', ref: '7', region: `worktree:${mainID}`, data: { url: 'https://github.com/acme/widgets/pull/7' } })
     expect(map.edges).toContainEqual(expect.objectContaining({ from: `session:${id}`, to: 'pr:7', label: 'about' }))
     await idle(id)
-    // Named by number only, later: the same node, one more link.
+    // Named by number only, later: the same node, one more link. A bare number counts once the project's list has it.
+    await h.get(`/api/prs?project=${projectID}`)
     const other = await newSession(mainID)
     await h.post(`/api/session/${other}/send`, { text: 'also look at #7 and (#8)' })
     await idle(other)
     const again = await board()
     expect(again.nodes.filter((node: any) => node.kind === 'pr').map((node: any) => node.id)).toEqual(['pr:7'])
     expect(again.edges.filter((edge: any) => edge.to === 'pr:7')).toHaveLength(2)
-    // Once the pull request list has been read, the node carries the title and state.
-    await h.get(`/api/prs?project=${projectID}`)
+    // The list has been read, so the node carries the title and state.
     const named = await until(board, (value) => value.nodes.find((node: any) => node.id === 'pr:7')?.title !== '#7', 'the title to arrive')
     expect(named.nodes.find((node: any) => node.id === 'pr:7')).toMatchObject({ title: expect.any(String), data: { state: expect.any(String), branch: expect.any(String) } })
     // A second message does not add anything.
     await h.post(`/api/session/${id}/send`, { text: 'and #8' })
     await idle(id)
     expect((await board()).nodes.some((node: any) => node.id === 'pr:8')).toBe(false)
-    // A number alone, first thing: a node with no link to follow yet.
+    // A colour is not a pull request, nor is a number the project has no PR for.
+    const colour = await newSession(mainID)
+    await h.post(`/api/session/${colour}/send`, { text: 'make the header #333333 and close #123' })
+    await idle(colour)
+    expect((await board()).nodes.some((node: any) => node.id === 'pr:333333' || node.id === 'pr:123')).toBe(false)
+    // A number the project does have, first thing: a node with no link to follow yet.
     const bare = await newSession(mainID)
-    await h.post(`/api/session/${bare}/send`, { text: 'fix #123 now' })
-    const bareNode = await until(board, (value) => value.nodes.some((node: any) => node.id === 'pr:123'), 'the bare PR node')
-    expect(bareNode.nodes.find((node: any) => node.id === 'pr:123')).toMatchObject({ title: '#123', data: { url: null } })
+    await h.post(`/api/session/${bare}/send`, { text: 'fix #9 now' })
+    const bareNode = await until(board, (value) => value.nodes.some((node: any) => node.id === 'pr:9'), 'the bare PR node')
+    expect(bareNode.nodes.find((node: any) => node.id === 'pr:9')).toMatchObject({ kind: 'pr', ref: '9' })
     await idle(bare)
   })
 })

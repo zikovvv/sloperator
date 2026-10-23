@@ -92,6 +92,8 @@ export async function startServer(options: ServerOptions) {
     toolItems: Map<string, string>; inFlight: Map<string, InFlightTool>; finished: FinishedTool[]; startedAt: number
     /** The engine already said what went wrong: its exit status adds nothing. */
     reported: boolean
+    /** Started by the CLI itself to report background work, not by a message. */
+    bySelf: boolean
     /** The working tree as the turn found it; against the tree it leaves, that is what the turn did. */
     before: ReturnType<typeof snapshotTree>
   }
@@ -159,7 +161,8 @@ export async function startServer(options: ServerOptions) {
     const engine = engines.get(sessionID)
     if (engine && engine.child === turn.child) engine.child.stdin!.write(interruptRequest())
     else killTree(turn.pid, 'SIGINT')
-    const still = () => running.get(sessionID)?.child === turn.child
+    // This turn, not this process: the next message runs on the same Claude process and must not be killed for this one.
+    const still = () => running.get(sessionID) === turn
     setTimeout(() => { if (still()) killTree(turn.pid, 'SIGTERM') }, KILL_GRACE_MS).unref()
     setTimeout(() => { if (still()) killTree(turn.pid, 'SIGKILL') }, KILL_GRACE_MS * 3).unref()
   }
@@ -180,7 +183,10 @@ export async function startServer(options: ServerOptions) {
     const engine = engines.get(sessionID)
     if (!engine) return
     if (engine.idleTimer) clearTimeout(engine.idleTimer)
-    if (running.has(sessionID) || engine.background.length) return
+    if (running.has(sessionID)) return
+    // Switched to another engine: the old Claude process and its background work would talk into the new conversation.
+    if (state.sessions.find((session) => session.id === sessionID)?.engine !== 'claude') { retireEngine(sessionID); return }
+    if (engine.background.length) return
     // A turn or new background work in the meantime clears this before it fires.
     engine.idleTimer = setTimeout(() => retireEngine(sessionID), ENGINE_IDLE_MS)
     engine.idleTimer.unref()
@@ -509,12 +515,12 @@ export async function startServer(options: ServerOptions) {
   }
 
   /** A turn is on: the engine was handed a message, or spoke up on its own. */
-  function beginTurn(session: Session, child: ChildProcess, pid: number, toolItems: Map<string, string>) {
+  function beginTurn(session: Session, child: ChildProcess, pid: number, toolItems: Map<string, string>, bySelf = false) {
     const worktree = worktreeFor(session)
     const idle = engines.get(session.id)?.idleTimer
     if (idle) clearTimeout(idle)
     // Started before the agent and read in parallel with it: a turn takes far longer than this snapshot.
-    running.set(session.id, { session, child, pid, engine: session.engine, worktree, toolItems, inFlight: new Map(), finished: [], startedAt: Date.now(), reported: false, before: snapshotTree(worktree.path) })
+    running.set(session.id, { session, child, pid, engine: session.engine, worktree, toolItems, inFlight: new Map(), finished: [], startedAt: Date.now(), reported: false, bySelf, before: snapshotTree(worktree.path) })
     recordRunning()
     pushRunning()
   }
@@ -546,7 +552,8 @@ export async function startServer(options: ServerOptions) {
       })
     }
     const [start, end] = await Promise.all([turn.before, snapshotTree(worktree.path)])
-    if (start && end) state.lastTurn[worktree.id] = { before: start, after: end, sessionID, endedAt: Date.now() }
+    // A report on background work started after that work changed files: its snapshot would show nothing, so it keeps the last real turn.
+    if (start && end && !turn.bySelf) state.lastTurn[worktree.id] = { before: start, after: end, sessionID, endedAt: Date.now() }
     saveState(state)
     pushRunning()
     launchQueued(sessionID)
@@ -560,7 +567,8 @@ export async function startServer(options: ServerOptions) {
     const settings = settingsOf(session, worktree.path)
     const current = engines.get(session.id)
     const gone = current && (current.child.exitCode !== null || current.child.signalCode !== null)
-    if (current && !gone && current.settings === settings) return current
+    // New settings take a new process, but not while it still runs work in the background: that would kill it.
+    if (current && !gone && (current.settings === settings || current.background.length)) return current
     if (current) retireEngine(session.id)
     const executable = findExecutable('claude')
     if (!executable) {
@@ -600,7 +608,7 @@ export async function startServer(options: ServerOptions) {
         }
         // A task it left in the background finished: the CLI speaks up by itself, which is a turn like any other.
         if (!running.has(session.id) && ['assistant', 'thinking', 'toolStart', 'failed'].includes(event.type)) {
-          beginTurn(session, child, child.pid!, engine.toolItems)
+          beginTurn(session, child, child.pid!, engine.toolItems, true)
         }
         applyEvent(session, event, engine.toolItems)
         if (event.type === 'done' || event.type === 'failed') void finishTurn(session.id, child, null, engine.stderr)
@@ -874,6 +882,7 @@ export async function startServer(options: ServerOptions) {
         moveSession(session, target)
       }
     }
+    if (before.engine === 'claude' && session.engine !== 'claude') armIdle(session.id)
     // Switching engines lands on that engine's remembered model, never on one it cannot run.
     if ('engine' in body && !('model' in body)) {
       const remembered = state.settings.sessionDefaults.models[session.engine]
@@ -918,6 +927,7 @@ export async function startServer(options: ServerOptions) {
     if (!match) return
     const number = match[1] ?? match[2]
     const worktree = worktreeFor(session)
+    if (match[1] && !prCache.peek(worktree.projectID).some((pr) => String(pr.number) === number)) return
     let board = boardOf(worktree.projectID)
     const id = `pr:${number}`
     if (!board.nodes.some((node) => node.id === id)) {
@@ -1975,7 +1985,12 @@ export async function startServer(options: ServerOptions) {
                                   ...(body.x !== undefined && body.y !== undefined ? point : {}) })
         return response.json({ board: setBoard(request.params.id, next), id })
       }
-      case 'remove_region': next = removeRegion(board, String(body.id), body.residents === 'remove' ? 'remove' : 'keep'); break
+      case 'remove_region': {
+        if (board.regions.find((region) => region.id === body.id)?.kind === 'worktree') {
+          return response.status(400).json({ error: 'A worktree\'s region is the worktree: it stays on the map while the worktree does' })
+        }
+        next = removeRegion(board, String(body.id), body.residents === 'remove' ? 'remove' : 'keep'); break
+      }
       case 'add_note': {
         const region = typeof body.region === 'string' && board.regions.some((entry) => entry.id === body.region) ? body.region : null
         const id = `note:${crypto.randomUUID()}`
@@ -2083,7 +2098,7 @@ export async function startServer(options: ServerOptions) {
     name: operation.name, description: operation.description, inputSchema: operation.inputSchema,
     call: async (args) => {
       const session = state.sessions.find((candidate) => candidate.id === sessionID)!
-      if (!operation.readOnly && session.accessMode !== 'full') {
+      if (!operation.readOnly && !operation.mapOnly && session.accessMode !== 'full') {
         const decision = await askPerson(sessionID, `mcp__${PROMPT_SERVER}__${operation.name}`, args, crypto.randomUUID())
         if (decision.behavior === 'deny') throw new Error(decision.message)
       }

@@ -249,17 +249,34 @@ export function addNode(board: Board, node: Omit<BoardNode, 'x' | 'y' | 'w' | 'h
 export function removeRegion(board: Board, id: string, residents: 'keep' | 'remove' = 'keep'): Board {
   const region = regionOf(board, id)
   if (!region) return board
-  const lift = <T extends { x: number; y: number }>(item: T): T => ({ ...item, x: item.x + region.x, y: item.y + region.y })
-  const keepNode = (node: BoardNode) => residents === 'keep' || node.kind === 'session'
-  const keepRegion = (child: Region) => residents === 'keep' || child.kind === 'worktree'
-  const nodes = board.nodes.flatMap((node) => (node.region !== id ? [node] : keepNode(node) ? [{ ...lift(node), region: region.parent }] : []))
-  const regions = board.regions.flatMap((child) => {
-    if (child.id === id) return []
-    if (child.parent !== id) return [child]
-    return keepRegion(child) ? [{ ...lift(child), parent: region.parent }] : []
+  // Removing with its residents takes every folder inside, at any depth, but a worktree and what it holds stay.
+  const gone = new Set<string>([id])
+  if (residents === 'remove') {
+    for (let grew = true; grew;) {
+      grew = false
+      for (const child of board.regions) {
+        if (child.parent && gone.has(child.parent) && !gone.has(child.id) && child.kind !== 'worktree') { gone.add(child.id); grew = true }
+      }
+    }
+  }
+  // What stays moves up to the removed region's holder, to the spot it had on screen.
+  const holder = region.parent ? regionOf(board, region.parent)! : null
+  const origin = holder ? absoluteOf(board, holder, holder.parent) : { x: 0, y: 0 }
+  const lift = <T extends { x: number; y: number }>(item: T, from: string | null): T => {
+    const at = absoluteOf(board, item, from)
+    return { ...item, x: at.x - origin.x, y: at.y - origin.y }
+  }
+  const nodes = board.nodes.flatMap((node) => {
+    if (!node.region || !gone.has(node.region)) return [node]
+    return residents === 'keep' || node.kind === 'session' ? [{ ...lift(node, node.region), region: region.parent }] : []
   })
-  const gone = (itemID: string) => !nodes.some((node) => node.id === itemID) && !regions.some((entry) => entry.id === itemID)
-  return { regions, nodes, edges: board.edges.filter((edge) => !gone(edge.from) && !gone(edge.to)) }
+  const regions = board.regions.flatMap((child) => {
+    if (gone.has(child.id)) return []
+    if (!child.parent || !gone.has(child.parent)) return [child]
+    return [{ ...lift(child, child.parent), parent: region.parent }]
+  })
+  const kept = (itemID: string) => nodes.some((node) => node.id === itemID) || regions.some((entry) => entry.id === itemID)
+  return { regions, nodes, edges: board.edges.filter((edge) => kept(edge.from) && kept(edge.to)) }
 }
 
 export function removeNode(board: Board, id: string): Board {
@@ -322,7 +339,8 @@ export function syncBoard(board: Board, worktrees: Worktree[], sessions: Session
       }
     }
   }
-  const liveSessions = new Set(sessions.filter((session) => !session.isArchived).map((session) => `session:${session.id}`))
+  // A session's card goes with it, or with its worktree: an archived worktree's sessions cannot be opened from here.
+  const liveSessions = new Set(sessions.filter((session) => !session.isArchived && liveIDs.has(session.worktreeID)).map((session) => `session:${session.id}`))
   for (const node of next.nodes) {
     if (node.kind === 'session' && !liveSessions.has(node.id)) next = removeNode(next, node.id)
   }

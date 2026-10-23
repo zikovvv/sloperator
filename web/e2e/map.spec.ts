@@ -229,7 +229,7 @@ test('an animated answer: two grouped scene presentations play from the map, fra
     boxes: [{ id: 'tf', col: 0, row: 0, kicker: 'Terraform resource', title: 'random_password.admin' }, { id: 'sm', col: 2, row: 0, kicker: 'Secrets Manager', title: 'acme/dev/app' }],
     links: [{ from: 'tf', to: 'sm', label: 'copied to' }],
     frames: [{ title: 'Terraform makes it once', show: ['tf'], chips: { 'password A': 'tf' }, focus: 'tf' },
-             { title: 'The same value goes to Secrets Manager', show: ['tf', 'sm'], links: ['tf>sm'], flow: true, marks: { sm: 'ok' }, chips: { 'password A': 'sm' } }],
+             { title: 'The same value goes to Secrets Manager', show: ['tf', 'sm'], links: ['tf>sm'], marks: { sm: 'ok' }, chips: { 'password A': 'sm' } }],
   }
   await add({ op: 'add_presentation', title: 'Where it is made', scene, group: 'answer', x: 2000, y: 0 })
   await add({ op: 'add_presentation', title: 'When it changes', slides: ['# Only when the resource is replaced'], group: 'answer', x: 2000, y: 200 })
@@ -245,6 +245,13 @@ test('an animated answer: two grouped scene presentations play from the map, fra
   await expect(deck.locator('[data-link="tf>sm"]')).toHaveAttribute('data-drawn', 'true')
   await expect(deck.locator('[data-box="sm"]')).toHaveClass(/map-scene-ok/)
   await expect.poll(async () => (await chip.boundingBox())!.x - before.x).toBeGreaterThan(200)
+  // Paused, the frame still moves: the chip keeps replaying its trip and the dot keeps running.
+  await deck.getByRole('button', { name: '❚❚ Pause' }).click()
+  const seen = new Set<number>()
+  for (let i = 0; i < 12; i++) { seen.add(Math.round((await chip.boundingBox())!.x / 40)); await page.waitForTimeout(200) }
+  expect(seen.size).toBeGreaterThan(2)
+  await expect(deck.locator('[data-link="tf>sm"] animateMotion')).toHaveAttribute('repeatCount', 'indefinite')
+  await deck.getByRole('button', { name: '▶ Play' }).click()
   // And on into the second presentation of the answer.
   await expect(deck.getByRole('tab', { name: '2. When it changes' })).toHaveAttribute('aria-selected', 'true', { timeout: 9000 })
   await expect(deck).toContainText('Only when the resource is replaced')

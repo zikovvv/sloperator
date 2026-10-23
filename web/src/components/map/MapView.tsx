@@ -163,14 +163,22 @@ export function MapView({ project, projects, board, sessions, worktrees, running
     return { x: (client.x - box.left - camera.x) / camera.scale, y: (client.y - box.top - camera.y) / camera.scale }
   }
 
-  const onWheel = (event: React.WheelEvent) => {
-    const box = viewport.current!.getBoundingClientRect()
-    const factor = Math.exp(-event.deltaY * 0.0015)
-    const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, camera.scale * factor))
-    const px = event.clientX - box.left, py = event.clientY - box.top
-    // The point under the pointer stays under it.
-    setCamera({ scale, x: px - (px - camera.x) * (scale / camera.scale), y: py - (py - camera.y) * (scale / camera.scale) })
-  }
+  // Two fingers (or the wheel) pan; a pinch, or ⌘/Ctrl with the wheel, zooms around the pointer. The page itself never zooms.
+  useEffect(() => {
+    const element = viewport.current!
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      const box = element.getBoundingClientRect()
+      setCamera((current) => {
+        if (!event.ctrlKey && !event.metaKey) return { ...current, x: current.x - event.deltaX, y: current.y - event.deltaY }
+        const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, current.scale * Math.exp(-Math.max(-60, Math.min(60, event.deltaY)) * 0.01)))
+        const px = event.clientX - box.left, py = event.clientY - box.top
+        return { scale, x: px - (px - current.x) * (scale / current.scale), y: py - (py - current.y) * (scale / current.scale) }
+      })
+    }
+    element.addEventListener('wheel', onWheel, { passive: false })
+    return () => element.removeEventListener('wheel', onWheel)
+  }, [])
 
   /** Every node a node's links lead to, and theirs in turn. */
   const followersOf = (id: string) => {
@@ -178,7 +186,8 @@ export function MapView({ project, projects, board, sessions, worktrees, running
     for (let grew = true; grew;) {
       grew = false
       for (const edge of board.edges) {
-        if (found.has(edge.from) && !found.has(edge.to) && board.nodes.some((node) => node.id === edge.to)) { found.add(edge.to); grew = true }
+        // Only what is on screen comes along: a node folded away or outside the open folder stays where it is.
+        if (found.has(edge.from) && !found.has(edge.to) && placedNodes.some((entry) => entry.item.id === edge.to)) { found.add(edge.to); grew = true }
       }
     }
     found.delete(id)
@@ -242,12 +251,18 @@ export function MapView({ project, projects, board, sessions, worktrees, running
   const openRegion = (id: string) => { setFocus(id); setMenu(null) }
   const rename = (current: { id: string; text: string }) => {
     const text = current.text.trim()
-    if (text) void change({ op: 'update_region', id: current.id, title: text })
+    const region = board.regions.find((entry) => entry.id === current.id)
+    // A worktree's region carries the worktree's name: renaming it renames the worktree.
+    if (text && region?.kind === 'worktree') void api.patchWorktree(region.ref!, { name: text }).catch(reportError)
+    else if (text) void change({ op: 'update_region', id: current.id, title: text })
     setEditing(null)
   }
+  /** The middle of the screen, where something new goes: in the open folder's own coordinates when one is open. */
   const visibleCenter = () => {
     const box = viewport.current!.getBoundingClientRect()
-    return toBoard({ x: box.left + box.width / 2, y: box.top + box.height / 2 })
+    const at = toBoard({ x: box.left + box.width / 2, y: box.top + box.height / 2 })
+    const origin = focused ? absoluteOf(board, focused, focused.parent) : { x: 0, y: 0 }
+    return { x: at.x - origin.x, y: at.y - origin.y }
   }
   const addFolder = () => { const at = visibleCenter(); void change({ op: 'add_region', title: 'Folder', parent: focus, x: at.x - 130, y: at.y - 70 }) }
   const addNote = () => { const at = visibleCenter(); void change({ op: 'add_note', title: 'Note', text: '', region: focus, x: at.x - 100, y: at.y - 45 }) }
@@ -316,7 +331,7 @@ export function MapView({ project, projects, board, sessions, worktrees, running
 
   return (
     <div ref={viewport} className={`map-viewport relative h-full w-full select-none overflow-hidden ${drag ? 'cursor-grabbing' : ''} ${linking ? 'cursor-crosshair' : ''}`}
-         data-testid="map" onWheel={onWheel}
+         data-testid="map"
          onPointerDown={(event) => { if (event.target === event.currentTarget || (event.target as HTMLElement).dataset.layer) startDrag(event, 'map', 'pan', { x: camera.x, y: camera.y }) }}
          onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
          onContextMenu={(event) => event.preventDefault()}>
@@ -409,7 +424,7 @@ export function MapView({ project, projects, board, sessions, worktrees, running
                                onSend={(text) => void api.send(node.ref!, text, []).then(() => { setDrafts((all) => ({ ...all, [node.id]: '' })); setSent(node.id) }).catch(reportError)} />
                 : (<>
                   <div className="flex items-center gap-2 pr-12">
-                    {node.kind === 'pr' && <span className={`h-2 w-2 shrink-0 rounded-full ${node.data.state === 'MERGED' ? 'bg-purple-400' : node.data.state === 'CLOSED' ? 'bg-bad' : 'bg-ok'}`} />}
+                    {node.kind === 'pr' && <span className={`h-2 w-2 shrink-0 rounded-full ${node.data.state === 'merged' ? 'bg-purple-400' : node.data.state === 'closed' ? 'bg-bad' : 'bg-ok'}`} />}
                     <span className="truncate text-[12px] font-medium">{node.kind === 'pr' ? `#${node.ref} ${node.title === `#${node.ref}` ? '' : node.title}` : node.title}</span>
                   </div>
                   <div className="mt-1 truncate pr-12 text-[10px] text-ink-400">
@@ -475,7 +490,7 @@ export function MapView({ project, projects, board, sessions, worktrees, running
       </div>
       {linking && <div className="map-glass absolute bottom-4 left-4 rounded-full px-3 py-1 text-[12px]">Click what to link it to · <button className="underline" onClick={() => { setLinking(null); setLinkPort(null) }}>cancel</button></div>}
 
-      {menu && (
+      {menu && (menu.kind === 'region' ? board.regions : board.nodes).some((entry) => entry.id === menu.id) && (
         <div className="map-glass fixed z-50 min-w-[180px] rounded-xl p-1 text-[12px]" role="menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(event) => event.stopPropagation()}>
           {menu.kind === 'region' ? (() => {
             const region = board.regions.find((entry) => entry.id === menu.id)!
@@ -509,7 +524,8 @@ export function MapView({ project, projects, board, sessions, worktrees, running
           })()}
         </div>)}
       {menu && <div className="fixed inset-0 z-40" data-testid="menu-backdrop" onPointerDown={() => setMenu(null)} />}
-      {hovered && !drag && !menu && <HoverCard at={hovered} {...describe(hovered.id)} />}
+      {/* Whatever was hovered or right-clicked can leave the map meanwhile (an agent, an archive): then there is nothing to show. */}
+      {hovered && !drag && !menu && [...board.regions, ...board.nodes].some((entry) => entry.id === hovered.id) && <HoverCard at={hovered} {...describe(hovered.id)} />}
 
       {asking_ && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/40" onClick={() => setAsking(null)} role="dialog" aria-modal="true" aria-label={`Ask about ${asking_.title}`}>

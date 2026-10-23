@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { boxRect, stageHeight, STAGE_WIDTH, type Scene } from '../../../shared/scene.ts'
 import { Markdown } from '../Markdown.tsx'
 import { useEscape } from '../../lib/useEscape.ts'
@@ -136,18 +136,22 @@ export function SceneStage({ scene, frame }: { scene: Scene; frame: number }) {
             return (
               <g key={id} data-link={id} data-drawn={drawn}>
                 <path d={d} pathLength={1} className="map-scene-line" style={{ strokeDashoffset: drawn ? 0 : 1 }} />
-                {now.flow && drawn && <path d={d} className="map-scene-flow" />}
+                {/* A drawn link never goes still: dashes run along it and a dot travels it, over and over. */}
+                {drawn && <path d={d} className="map-scene-flow" />}
+                {drawn && <circle r={5} className="map-scene-pulse"><animateMotion dur="1.8s" repeatCount="indefinite" path={d} /></circle>}
               </g>)
           })}
         </svg>
         {scene.boxes.map((box) => {
           const rect = boxRect(box)
+          // The boxes on screen fire one after another in the order shown, then again: the sequence stays visible.
+          const order = now.show.indexOf(box.id)
           const mark = now.marks[box.id]
           const detail = now.changed[box.id] ?? box.detail
           return (
             <div key={box.id} data-box={box.id}
                  className={`map-scene-box ${now.show.includes(box.id) ? 'map-scene-box-on' : ''} ${now.focus === box.id ? 'map-scene-focus' : ''} ${mark ? `map-scene-${mark}` : ''} ${now.changed[box.id] ? 'map-scene-changed' : ''}`}
-                 style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}>
+                 style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h, '--fire-i': order, '--fire-n': now.show.length } as CSSProperties}>
               {box.kicker && <div className="map-scene-kicker">{box.kicker}</div>}
               <div className="map-scene-title">{box.title}</div>
               {detail && <div className="map-scene-detail">{detail}</div>}
@@ -164,9 +168,14 @@ export function SceneStage({ scene, frame }: { scene: Scene; frame: number }) {
         {chips.map((chip, index) => {
           const home = now.chips[chip]
           const rect = home ? rectOf(home) : null
+          // A chip that came from another box replays that trip on a loop; one that stayed sits and breathes.
+          const came = scene.frames[frame - 1]?.chips[chip]
+          const from = rect && came && came !== home ? rectOf(came) : null
+          const spot = (at: typeof rect) => `translate(${at!.x + at!.w / 2 - 60}px, ${at!.y - 16}px)`   // over the middle: clear of the kicker and the mark
           return (
-            <div key={chip} data-chip={chip} className={`map-scene-chip ${CHIP_TONES[index % CHIP_TONES.length]} ${rect ? 'map-scene-chip-on' : ''}`}
-                 style={rect ? { transform: `translate(${rect.x + rect.w - 150}px, ${rect.y - 16}px)` } : undefined}>{chip}</div>)
+            <div key={`${chip}-${frame}`} data-chip={chip} data-travels={!!from}
+                 className={`map-scene-chip ${CHIP_TONES[index % CHIP_TONES.length]} ${rect ? 'map-scene-chip-on' : ''} ${from ? 'map-scene-chip-travel' : rect ? 'map-scene-chip-rest' : ''}`}
+                 style={rect ? { transform: spot(rect), ...(from ? { '--chip-from': spot(from), '--chip-to': spot(rect) } : {}) } as CSSProperties : undefined}>{chip}</div>)
         })}
       </div>
     </div>

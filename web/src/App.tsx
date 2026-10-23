@@ -310,7 +310,8 @@ export default function App() {
     const onKey = (event: KeyboardEvent) => {
       const meta = event.metaKey || event.ctrlKey
       if (meta && event.key.toLowerCase() === 'k') { event.preventDefault(); setPaletteOpen(true); return }
-      if (event.key === 'Escape' && mapWindow && !document.querySelector('[role="dialog"]')) { closeWindow(); return }
+      // An Esc that something inside already used (closing a slash menu, cancelling a comment) does not also close the window.
+      if (event.key === 'Escape' && mapWindow && !event.defaultPrevented && !document.querySelector('[role="dialog"]')) { closeWindow(); return }
       if (meta && event.key === '.') {
         event.preventDefault()
         if (session && isRunning) void api.stop(session.id)
@@ -552,7 +553,7 @@ export default function App() {
       <div className="relative h-full w-full overflow-hidden" data-testid="map-shell">
         <div className="titlebar absolute inset-x-0 top-0 z-20 h-9" />
         {mapProject && mapBoard && (
-          <MapView project={mapProject} projects={store.projects} board={mapBoard} sessions={store.sessions} worktrees={store.worktrees}
+          <MapView key={mapProject.id} project={mapProject} projects={store.projects} board={mapBoard} sessions={store.sessions} worktrees={store.worktrees}
                    onSwitchProject={(id) => { setMapProjectID(id); closeWindow() }} onAddProject={() => setAddingProject(true)}
                    onRemoveProject={(id) => void api.deleteProject(id).then(() => { closeWindow(); refresh() }).catch(reportError)}
                    running={store.running} asking={store.asking} live={live} active={!mapWindow}

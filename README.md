@@ -94,17 +94,20 @@ Project  (git repo; git init happens automatically when you add a non-git folder
 - **Pull Requests tab**: `gh pr list` per project, CI status, one-click "review in new worktree".
 - **Slash-skill autocomplete** in the composer + quick-start skill/agent buttons on empty chats.
 - **The map** (Settings → Map): every project as one full-screen canvas instead of bars and
-  panels. Worktrees are regions, sessions, pull requests, notes and presentations are nodes;
-  folders are resizable, movable, colourable regions that nest, never overlap and carry what is
-  inside when dragged. A collapsed folder shows a live preview and opens full screen on a
-  double-click (Esc goes back up). The logo chip switches projects and views, the gear opens
-  Settings, nothing else is on screen. Running sessions show their tool and their background
-  commands and subagents as satellites. Right-click anything for Rename / Open / Collapse /
-  Link to… / Ask the agent…, which sends the question to the nearest session.
-  Agents get the same map through tools (`list_board`, `update_board`, `add_presentation`): a
-  session whose first message names a pull request puts that PR beside itself, and an agent asked
-  for a review or a plan can answer with a presentation, slides of markdown with tables and
-  mermaid diagrams, opened from its node.
+  panels. Worktrees are regions; sessions, pull requests, notes and presentations are nodes.
+  Folders nest, never overlap and carry what is inside when dragged; a drop goes into the folder it
+  touches, and one between two folders is refused. Each folder has a fold button: folded, it is a
+  card with a live preview. Session cards show their status (a light runs round a working one),
+  their last message and a box to message them in place; their subagents and background commands
+  hang off them as live cards. Hover anything to see all of it. Links leave from named points on
+  a node's side; ⌘-drag moves a node with everything it links to. Two fingers pan, a pinch zooms.
+  The logo chip switches views, the project name at the top switches, adds and removes projects.
+  Right-click a folder to rename, open, fold, colour, link or ask the agent about it, or a node to
+  open, link, ask about or remove it.
+- **Animated answers**: an agent can put presentations on the map, as markdown slides or as
+  scenes (boxes, links, marks and named chips that travel). Every frame loops, so a paused frame
+  still shows what moves where. They play by themselves, and presentations made together open as
+  tabs.
 - **Visual answers** (Settings → Visual answers): Claude is asked to answer in tables, diagrams
   and one-line elements instead of prose.
 
@@ -119,6 +122,11 @@ scripts/install-skill.sh            # links skills/sloperator into ~/.claude/ski
 scripts/install-skill.sh --copy     # copies it instead, for a checkout you will move or delete
 scripts/install-skill.sh --uninstall
 ```
+
+A session can do from inside what the app does: list and change projects, worktrees and sessions;
+read, message, stop or retire other sessions; see a worktree's changes; list pull requests and
+open one for checkout, review or autofix; work on the map; and flip the map and visual answers.
+Nothing an agent does deletes a worktree, branch, session or project.
 
 It uses `$CLAUDE_CONFIG_DIR` when that is set, `~/.claude` otherwise, and never overwrites a skill
 of the same name that it did not put there. Outside Sloperator the skill reaches the running app

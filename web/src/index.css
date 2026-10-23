@@ -171,7 +171,7 @@
 .map-port-label { @apply pointer-events-none absolute right-4 whitespace-nowrap text-[9px] text-ink-500; }
 
 /* Live work: a session's subagents and background commands, wired to it. */
-.map-live-card { background: rgb(var(--ink-900) / 0.9); border: 1px solid rgb(111 191 115 / 0.35); box-shadow: 0 8px 24px rgb(0 0 0 / 0.35); animation: map-window-in 200ms ease-out; }
+.map-live-card { pointer-events: none; background: rgb(var(--ink-900) / 0.9); border: 1px solid rgb(111 191 115 / 0.35); box-shadow: 0 8px 24px rgb(0 0 0 / 0.35); animation: map-window-in 200ms ease-out; }
 .map-live-subagent { border-color: rgb(198 120 221 / 0.45); }
 .map-edge-live { stroke: rgb(111 191 115 / 0.55); stroke-dasharray: 5 5; animation: map-flow 0.9s linear infinite; }
 @keyframes map-flow { to { stroke-dashoffset: -10; } }
@@ -190,7 +190,16 @@
 .map-frame-dot-fill { @apply absolute inset-y-0 left-0 bg-accent; transition: width 100ms linear; }
 .map-scene-links { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
 .map-scene-line { fill: none; stroke: rgb(var(--accent) / 0.8); stroke-width: 2; stroke-dasharray: 1; transition: stroke-dashoffset 800ms cubic-bezier(.4,0,.2,1); }
-.map-scene-flow { fill: none; stroke: rgb(var(--accent)); stroke-width: 2; stroke-dasharray: 3 12; animation: map-flow 1s linear infinite; opacity: 0.9; }
+.map-scene-flow { fill: none; stroke: rgb(var(--accent)); stroke-width: 2.5; stroke-dasharray: 4 12; animation: map-flow 0.9s linear infinite; opacity: 0.95; }
+.map-scene-pulse { fill: rgb(var(--accent)); filter: drop-shadow(0 0 6px rgb(var(--accent))); }
+/* Every frame loops: the boxes on screen light up in the order shown, again and again. */
+.map-scene-box-on { animation: map-scene-fire calc(var(--fire-n) * 0.7s + 0.8s) calc(var(--fire-i) * 0.7s) ease-in-out infinite; }
+@keyframes map-scene-fire { 0%, 30%, 100% { outline-color: transparent; } 10% { outline-color: rgb(var(--accent) / 0.85); } }
+.map-scene-box { outline: 3px solid transparent; outline-offset: 3px; }   /* the firing ring, so focus and marks keep their own glow */
+.map-scene-chip-travel { animation: map-chip-travel 2.6s cubic-bezier(.65,0,.25,1) infinite; }
+@keyframes map-chip-travel { 0%, 12% { transform: var(--chip-from); } 62%, 100% { transform: var(--chip-to); } }
+.map-scene-chip-rest { animation: map-chip-rest 2.2s ease-in-out infinite; }
+@keyframes map-chip-rest { 50% { scale: 1.08; } }
 .map-scene-label { font: 600 15px var(--font-sans, system-ui); fill: rgb(var(--ink-100)); paint-order: stroke; stroke: rgb(var(--ink-950)); stroke-width: 5px; stroke-linejoin: round; animation: map-caption-in 400ms 400ms ease-out both; }
 .map-scene-box { position: absolute; border-radius: 14px; padding: 12px 16px; background: rgb(var(--ink-850)); border: 1px solid rgb(var(--ink-100) / 0.1);
   opacity: 0; transform: translateY(10px) scale(0.96); transition: opacity 500ms ease, transform 500ms cubic-bezier(.2,.8,.2,1), border-color 400ms, box-shadow 400ms; }
@@ -214,4 +223,4 @@
 .map-chip-a { background: rgb(var(--accent)); color: rgb(var(--ink-950)); }
 .map-chip-b { background: rgb(229 192 123); color: rgb(var(--ink-950)); }
 .map-chip-c { background: rgb(111 191 115); color: rgb(var(--ink-950)); }
-@media (prefers-reduced-motion: reduce) { .map-scene-box, .map-scene-line, .map-scene-chip, .map-frame-caption, .map-scene-flow { transition: none; animation: none; } }
+@media (prefers-reduced-motion: reduce) { .map-node-working, .map-edge-live, .map-working-text::after, .map-scene-box, .map-scene-line, .map-scene-chip, .map-frame-caption, .map-scene-flow { transition: none; animation: none; } }

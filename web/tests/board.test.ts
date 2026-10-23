@@ -220,3 +220,34 @@ describe('where a drop lands', () => {
     expect(portOf('note', null)).toBe('links')
   })
 })
+
+describe('what the review found in the model', () => {
+  it('removes a folder with every folder inside it, keeping a worktree inside with what it holds, where it was', () => {
+    let board = folder(emptyBoard(), 'outer', null, { x: 100, y: 100, w: 900, h: 900 })
+    board = folder(board, 'mid', 'outer', { x: 20, y: 40, w: 700, h: 700 })
+    board = folder(board, 'deep', 'mid', { x: 20, y: 40, w: 300, h: 300 })
+    board = note(board, 'n-deep', 'deep', { x: 16, y: 50 })
+    board = addRegion(board, { id: 'worktree:w', kind: 'worktree', ref: 'w', title: 'w', color: '#000', parent: 'mid', collapsed: false, x: 360, y: 40 })
+    board = note(board, 'n-in-w', 'worktree:w', { x: 16, y: 50 })
+    board = addNode(board, { id: 'session:s', kind: 'session', ref: 's', title: 's', region: 'deep', data: {}, x: 16, y: 160, w: 240, h: 120 })
+    const at = (b: Board, id: string) => { const item = b.regions.find((r) => r.id === id) ?? b.nodes.find((n) => n.id === id)!; return absoluteOf(b, item, 'parent' in item ? item.parent : item.region) }
+    const before = { w: at(board, 'worktree:w'), s: at(board, 'session:s') }
+    const after = removeRegion(board, 'mid', 'remove')
+    expect(after.regions.map((region) => region.id).sort()).toEqual(['outer', 'worktree:w'])   // deep went with mid
+    expect(after.nodes.map((node) => node.id).sort()).toEqual(['n-in-w', 'session:s'])   // a note in the worktree stays; one in deep goes
+    expect(after.regions.find((region) => region.id === 'worktree:w')!.parent).toBe('outer')
+    expect(after.nodes.find((node) => node.id === 'session:s')!.region).toBe('outer')
+    expect(at(after, 'worktree:w')).toEqual(before.w); expect(at(after, 'session:s')).toEqual(before.s)   // nothing jumps on screen
+    expect(after.nodes.find((node) => node.id === 'n-in-w')!.region).toBe('worktree:w')
+    const top = removeRegion(folder(emptyBoard(), 'solo', null, { x: 50, y: 50 }), 'solo', 'remove')
+    expect(top.regions).toEqual([])
+  })
+
+  it('lets an archived worktree\'s sessions go from the map with it', () => {
+    const live = [worktree('a', 'A'), worktree('b', 'B')]
+    const sessions = [session('s1', 'a', 'One'), session('s2', 'b', 'Two')]
+    const board = syncBoard(emptyBoard(), live, sessions)
+    const archived = syncBoard(board, [live[0], { ...live[1], isArchived: true }], sessions)
+    expect(archived.nodes.map((node) => node.id)).toEqual(['session:s1'])
+  })
+})
