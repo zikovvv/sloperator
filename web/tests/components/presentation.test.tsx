@@ -11,11 +11,11 @@ const scene = parseScene({
   boxes: [{ id: 'tf', col: 0, row: 0, kicker: 'Resource', title: 'Terraform', detail: 'makes it' }, { id: 'sm', col: 2, row: 0, title: 'Secrets', detail: 'empty' },
           { id: 'low', col: 1, row: 2, title: 'Below' }, { id: 'left', col: 0, row: 2, title: 'Left' }],
   links: [{ from: 'tf', to: 'sm', label: 'copied to' }, { from: 'tf', to: 'low' }, { from: 'low', to: 'tf' }, { from: 'low', to: 'left' },
-          { from: 'sm', to: 'tf' }, { from: 'tf', to: 'left' }, { from: 'left', to: 'tf' }],   // right, left, down and up
+          { from: 'sm', to: 'tf' }, { from: 'tf', to: 'left', label: 'down' }, { from: 'left', to: 'tf' }],   // right, left, down and up
   frames: [
     { title: 'Made **once**', show: ['tf'], chips: { 'password A': 'tf' }, focus: 'tf' },
     { title: 'Copied', text: 'into `acme/dev`', show: ['tf', 'sm'], links: ['tf>sm'], marks: { sm: 'ok' }, changed: { sm: 'holds A' }, chips: { 'password A': 'sm', 'password B': 'tf' } },
-    { title: 'All of it', show: ['tf', 'sm', 'low', 'left'], links: ['tf>sm', 'tf>low', 'low>tf', 'low>left'], marks: { low: 'bad', left: 'warn' } },
+    { title: 'All of it', show: ['tf', 'sm', 'low', 'left'], links: ['tf>sm', 'tf>low', 'low>tf', 'low>left', 'tf>left'], marks: { low: 'bad', left: 'warn' } },
   ],
 })
 const decks: Deck[] = [
@@ -53,6 +53,7 @@ describe('a scene', () => {
     expect(chip('password A').style.getPropertyValue('--chip-to')).toBe('translate(562px, 8px)')
     expect(chip('password B').className).toContain('map-scene-chip-rest')   // new here: it sits and breathes
     expect(document.querySelector('[data-label="tf>sm"]')!.textContent).toBe('copied to')   // drawn over the boxes
+    expect(document.querySelector('[data-label="tf>sm"]')!.getAttribute('y')).toBe('16')   // above the two boxes, clear of their titles
     expect(document.querySelector('[data-label="tf>low"]')).toBeNull()   // no label, no text
     expect(box('sm').className).toContain('map-scene-ok'); expect(box('sm').className).toContain('map-scene-changed')
     expect(box('sm').textContent).toBe('Secretsholds A✓')
@@ -66,6 +67,7 @@ describe('a scene', () => {
     expect(path('sm>tf')).toBe('M 512 88 C 378 88, 378 88, 244 88')   // and the other way
     expect(path('tf>left')).toBe('M 134 152 C 134 248, 134 248, 134 344')   // straight down, bottom to top
     expect(path('left>tf')).toBe('M 134 344 C 134 248, 134 248, 134 152')   // and up
+    expect(document.querySelector('[data-label="tf>left"]')!.getAttribute('x')).toBe('144')   // a label beside a vertical line
     expect(box('low').textContent).toBe('Below✕'); expect(box('left').className).toContain('map-scene-warn')
     expect(screen.getByRole('button', { name: '▶ Play' })).toBeTruthy()   // the end: it stopped
     await tick(FRAME_MS * 2)
