@@ -10,6 +10,9 @@ export function gitFailure(what: string, result: GitResult): string {
 }
 
 /** Where worktrees live: the setting, else the test seam, else ~/.orchestrator/worktrees. */
+/** Where a new project's folder goes. */
+export const projectsDir = () => process.env.ORCHESTRATOR_PROJECTS_DIR ?? join(homedir(), 'Projects')
+
 export function worktreeRoot(override?: string | null): string {
   const fallback = process.env.ORCHESTRATOR_WORKTREE_ROOT ?? join(homedir(), '.orchestrator/worktrees')
   return override ? override.replace(/^~/, homedir()) : fallback

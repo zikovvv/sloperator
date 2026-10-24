@@ -6,9 +6,10 @@ import { parseClaudeLine } from './engines.ts'
 
 /** Claude Code keeps each project under its path with every character that is not a letter or digit made a dash. */
 export function claudeProjectDir(worktreePath: string): string {
-  const root = process.env.ORCHESTRATOR_CLAUDE_PROJECTS ?? join(homedir(), '.claude/projects')
-  return join(root, worktreePath.replace(/[^A-Za-z0-9]/g, '-'))
+  return join(claudeProjectsRoot(), worktreePath.replace(/[^A-Za-z0-9]/g, '-'))
 }
+/** Where Claude Code keeps every project's conversations. */
+export const claudeProjectsRoot = () => process.env.ORCHESTRATOR_CLAUDE_PROJECTS ?? join(homedir(), '.claude/projects')
 
 const HEAD_BYTES = 16 * 1024
 const TAIL_BYTES = 64 * 1024

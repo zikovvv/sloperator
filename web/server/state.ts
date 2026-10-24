@@ -99,6 +99,7 @@ function normalizeSession(raw: any): Session {
     model: raw.model ?? modelCatalog()[raw.engine === 'codex' ? 'codex' : 'claude'].strongest,
     effort: raw.effort ?? null,
     claudeSessionID: raw.claudeSessionID ?? null,
+    ...(raw.forkOnResume ? { forkOnResume: true } : {}),
     codexThreadID: raw.codexThreadID ?? null,
     isPinned: !!raw.isPinned,
     isArchived: !!raw.isArchived,

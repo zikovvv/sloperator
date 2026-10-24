@@ -555,6 +555,15 @@ export default function App() {
         {mapProject && mapBoard && (
           <MapView key={mapProject.id} project={mapProject} projects={store.projects} board={mapBoard} sessions={store.sessions} worktrees={store.worktrees}
                    onSwitchProject={(id) => { setMapProjectID(id); closeWindow() }} onAddProject={() => setAddingProject(true)}
+                   onTell={async (text) => {
+                     // A one-off session for the request, in the project's main checkout: it has the app's tools and the skill.
+                     const home = store.worktrees.find((entry) => entry.projectID === mapProject.id && entry.isMain && !entry.isArchived)
+                     if (!home) throw new Error('This project has no main checkout to start a session in.')
+                     const session = await api.newSession(home.id) as Session
+                     await api.patchSession(session.id, { title: `Sloperator: ${text.slice(0, 40)}`, engine: 'claude' } as Partial<Session>)
+                     await api.send(session.id, text, [])
+                     refresh(); openSession(session.id)
+                   }}
                    onRemoveProject={(id) => void api.deleteProject(id).then(() => { closeWindow(); refresh() }).catch(reportError)}
                    running={store.running} asking={store.asking} live={live} active={!mapWindow}
                    onOpenSession={openSession} onOpenPR={(number) => { setPRQuery(`#${number}`); setTab('prs') }}

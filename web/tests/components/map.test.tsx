@@ -39,7 +39,7 @@ async function mount(overrides: Partial<Parameters<typeof import('../../src/comp
   const api = new Proxy({}, { get: (_t, key: string) => impl[key] ?? ((...args: any[]) => { calls.push([key, args]); return Promise.resolve({ board: sampleBoard() }) }) })
   vi.doMock('../../src/lib/api.ts', () => ({ api }))
   const { MapView } = await import('../../src/components/map/MapView.tsx')
-  const handlers = { onOpenSession: vi.fn(), onOpenPR: vi.fn(), onNewSession: vi.fn(), onOpenFile: vi.fn(), onSwitchProject: vi.fn(), onAddProject: vi.fn(), onRemoveProject: vi.fn() }
+  const handlers = { onOpenSession: vi.fn(), onOpenPR: vi.fn(), onNewSession: vi.fn(), onOpenFile: vi.fn(), onSwitchProject: vi.fn(), onAddProject: vi.fn(), onRemoveProject: vi.fn(), onTell: vi.fn(async () => ({})) }
   const props = { project, projects: [project], board: sampleBoard(), sessions, worktrees, running: new Set(['s1']), asking: new Set<string>(), live: { sessions: {}, previews: {} }, active: true, ...handlers, ...overrides }
   const view = render(<MapView {...props} />)
   return { calls, view, handlers, MapView, props }
@@ -765,5 +765,27 @@ describe('what the review found on the map', () => {
     expect(added.x).toBeCloseTo(centre.x - 720 - 130)   // Pile sits at 720,200 on the board
     expect(added.y).toBeCloseTo(centre.y - 200 - 70)
     expect(added.parent).toBe('folder:f')
+  })
+})
+
+describe('telling Sloperator', () => {
+  it('hands a request to the app, clears the box once it went, and keeps it when it did not', async () => {
+    const toasts: string[] = []
+    window.addEventListener('orchestrator:toast', (event) => toasts.push((event as CustomEvent).detail.text))
+    const { handlers, view, MapView, props } = await mount()
+    const box = screen.getByLabelText('Tell Sloperator') as HTMLInputElement
+    expect((screen.getByRole('button', { name: 'Go ⏎' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.submit(screen.getByTestId('tell'))   // nothing written: nothing sent
+    expect(handlers.onTell).not.toHaveBeenCalled()
+    fireEvent.change(box, { target: { value: '  make me a project  ' } })
+    fireEvent.submit(screen.getByTestId('tell'))
+    expect(handlers.onTell).toHaveBeenCalledWith('make me a project')
+    await waitFor(() => expect(box.value).toBe(''))
+    const failing = vi.fn(async () => { throw new Error('no main checkout') })
+    view.rerender(<MapView {...props} onTell={failing} />)
+    fireEvent.change(box, { target: { value: 'again' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Go ⏎' }))
+    await waitFor(() => expect(toasts).toContain('no main checkout'))
+    expect(box.value).toBe('again')
   })
 })

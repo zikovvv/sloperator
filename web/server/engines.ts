@@ -66,7 +66,7 @@ export function claudeArgs(session: Session, resumeID: string | null, newID: str
     // In print mode nobody answers a prompt, so unapproved tools and questions are refused; full access never prompts.
     if (session.accessMode !== 'full') args.push('--permission-prompt-tool', PROMPT_TOOL_NAME)
   }
-  if (resumeID) args.push('--resume', resumeID)
+  if (resumeID) args.push('--resume', resumeID, ...(session.forkOnResume ? ['--fork-session'] : []))
   else args.push('--session-id', newID)
   if (session.accessMode === 'safe') args.push('--permission-mode', 'default')
   else if (session.accessMode === 'edits') args.push('--permission-mode', 'acceptEdits')

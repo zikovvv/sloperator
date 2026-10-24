@@ -47,6 +47,8 @@ export interface Session {
   isArchived?: boolean
   /** Typed by the person: never renamed on its own again, only when they ask. */
   titleIsManual?: boolean
+  /** Started off another Claude Code conversation: the first turn branches from it and leaves it as it was. */
+  forkOnResume?: boolean
   totalCostUSD: number
   inputTokens: number
   cachedInputTokens: number

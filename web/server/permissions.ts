@@ -19,7 +19,7 @@ export const RENAME_TOOL = 'rename_session'
 export const SERVER_INSTRUCTIONS =
   'You are running inside Sloperator, the app that runs Claude Code and Codex sessions across git worktrees and lays each '
   + 'project out on a map. These tools drive it: list_workspace shows projects, worktrees and sessions; create_worktree, '
-  + 'create_session, update_session and update_worktree change them; read_session, send_message and stop_session reach other '
+  + 'create_session (also off a Claude Code conversation, see list_claude_sessions), create_project, update_session and update_worktree change them; read_session, send_message and stop_session reach other '
   + 'sessions; worktree_changes, list_pull_requests and open_pull_request cover review; list_board, update_board and '
   + 'add_presentation work on the map. When the person asks to organise sessions or worktrees, or to show something, use these tools rather than '
   + 'describing what they could do. Worktrees and branches are never deleted by an agent.'

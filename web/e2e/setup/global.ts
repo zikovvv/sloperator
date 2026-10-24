@@ -91,6 +91,7 @@ export default async function globalSetup() {
     // The folder browser starts here, never in the real home directory.
     ORCHESTRATOR_BROWSE_HOME: stateDir,
     ORCHESTRATOR_CLAUDE_PROJECTS: join(claudeHome, 'projects'),
+    ORCHESTRATOR_PROJECTS_DIR: join(stateDir, 'projects'),
     PORT: '8797',
   }
   const server = spawn('npx', ['tsx', 'server/index.ts'], { env, stdio: ['ignore', 'ignore', 'pipe'], detached: true })

@@ -164,7 +164,7 @@ export function SceneStage({ scene, frame }: { scene: Scene; frame: number }) {
             const a = rectOf(link.from), b = rectOf(link.to)
             const { p, q, sideways } = endsOf(a, b)
             // Clear of the boxes' text: above both boxes for a link side to side, beside the line for one top to bottom.
-            const at = sideways ? { x: (p.x + q.x) / 2, y: Math.min(a.y, b.y) - 8, anchor: 'middle' } : { x: p.x + 10, y: (p.y + q.y) / 2 + 5, anchor: 'start' }
+            const at = sideways ? { x: (p.x + q.x) / 2, y: Math.min(a.y, b.y) - 8, anchor: 'middle' as const } : { x: p.x + 10, y: (p.y + q.y) / 2 + 5, anchor: 'start' as const }
             return <text key={`${link.from}>${link.to}`} data-label={`${link.from}>${link.to}`} x={at.x} y={at.y} textAnchor={at.anchor} className="map-scene-label">{link.label}</text>
           })}
         </svg>

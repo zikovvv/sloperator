@@ -198,11 +198,18 @@ export const CONTROL_OPERATIONS: ControlOperation[] = [
   },
   {
     name: 'create_session',
-    description: 'Adds a new, empty session to a worktree.',
-    inputSchema: { type: 'object', properties: { worktree: WORKTREE, title: text('Title for the new session.') } },
+    description: 'Adds a session to a worktree, or to a project\'s main checkout. from_claude_session starts it off an existing Claude Code conversation '
+      + '(by its name or id, see list_claude_sessions): its history shows in the new session, and the first message branches from it, leaving it as it was.',
+    inputSchema: { type: 'object', properties: {
+      worktree: WORKTREE, project: text('Project id, name or path: the session goes in its main checkout. Use instead of worktree.'),
+      title: text('Title for the new session.'), from_claude_session: text('A Claude Code conversation\'s name or id to start from.'),
+    } },
     run: async (args, context) => {
-      const worktree = scope(context).worktree(args.worktree)
-      let session: Session = await context.call('POST', `/api/worktree/${worktree.id}/session`)
+      const within = scope(context)
+      const project = given(args.project) && !given(args.worktree) ? within.project(args.project) : null
+      const worktree = project ? within.workspace.worktrees.find((entry) => entry.projectID === project.id && entry.isMain)! : within.worktree(args.worktree)
+      const from = given(args.from_claude_session)
+      let session: Session = await context.call('POST', `/api/worktree/${worktree.id}/session`, from ? { fromClaude: from } : undefined)
       const title = given(args.title)
       if (title) session = await context.call('PATCH', `/api/session/${session.id}`, { title })
       return { id: session.id, title: session.title, worktree: worktree.id }
@@ -490,6 +497,26 @@ CONTROL_OPERATIONS.push(
       const route = { checkout: '/api/pr/worktree', review: '/api/pr/review', autofix: '/api/pr/autofix' }[given(args.mode) ?? 'checkout']
       if (!route) throw new Error('mode is checkout, review or autofix.')
       return context.call('POST', route, { projectID: project.id, prNumber: number })
+    },
+  },
+  {
+    name: 'create_project',
+    description: 'Makes a new project: a folder with this name in the projects folder (~/Projects), a git repository with a first commit, added to the app with its main checkout.',
+    inputSchema: { type: 'object', required: ['name'], properties: { name: text('The folder\'s name, like my-tool.') } },
+    run: async (args, context) => {
+      const created = await context.call('POST', '/api/project/new', { name: given(args.name) })
+      const main = context.workspace().worktrees.find((entry) => entry.projectID === created.id && entry.isMain)
+      return { project: created.id, path: created.path, worktree: main!.id }   // a new project always has its main checkout
+    },
+  },
+  {
+    name: 'list_claude_sessions',
+    readOnly: true,
+    description: 'Claude Code conversations on this Mac, from any app or terminal, newest first: id, name, first message and folder. query narrows by name, id or first message.',
+    inputSchema: { type: 'object', properties: { query: text('Part of a name, an id or a first message.') } },
+    run: async (args, context) => {
+      const query = given(args.query)
+      return context.call('GET', `/api/claude-sessions${query ? `?q=${encodeURIComponent(query)}` : ''}`)
     },
   },
   {

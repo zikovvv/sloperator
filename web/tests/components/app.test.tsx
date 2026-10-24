@@ -652,6 +652,24 @@ describe('the map', () => {
     expect(acmeView).not.toContain('translate(5px, 6px)')
   })
 
+  it('tells Sloperator something through a one-off session in the main checkout, and says when there is no checkout', async () => {
+    const toasts: string[] = []
+    window.addEventListener('orchestrator:toast', (event) => toasts.push((event as CustomEvent).detail.text))
+    const { calls } = await mountApp(mapStore(), { settings: mapOn, board: async () => board, live: async () => ({ sessions: {}, previews: {} }), skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
+    const box = await screen.findByLabelText('Tell Sloperator')
+    fireEvent.change(box, { target: { value: 'create me a new project' } })
+    fireEvent.submit(screen.getByTestId('tell'))
+    await waitFor(() => expect(calls.map(([name]) => name)).toEqual(expect.arrayContaining(['newSession', 'patchSession', 'send'])))
+    expect(calls.find(([name]) => name === 'newSession')![1]).toEqual(['w'])
+    expect(calls.find(([name]) => name === 'patchSession')![1]).toEqual(['made', { title: 'Sloperator: create me a new project', engine: 'claude' }])
+    expect(calls.find(([name]) => name === 'send')![1]).toEqual(['made', 'create me a new project', []])
+    cleanup(); vi.resetModules()
+    await mountApp({ ...mapStore(), worktrees: [{ ...main, isMain: false }], boards: { p: board } }, { settings: mapOn, live: async () => ({ sessions: {}, previews: {} }), skills: async () => ({ skills: [] }) })
+    fireEvent.change(await screen.findByLabelText('Tell Sloperator'), { target: { value: 'hi' } })
+    fireEvent.submit(screen.getByTestId('tell'))
+    await waitFor(() => expect(toasts).toContain('This project has no main checkout to start a session in.'))
+  })
+
   it('says what to do when there is no project, keeps a board the socket sent, and lets late answers go', async () => {
     const listing = { path: '/home', parent: null, isGit: false, more: 0, folders: [{ name: 'thing', path: '/home/thing', isGit: true }] }
     const addProject = vi.fn(async () => ({ ok: true, id: 'new' }))

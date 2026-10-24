@@ -30,7 +30,9 @@ or reinstall the app yourself.
 | Tool | What it does |
 |---|---|
 | `list_workspace` | Projects, worktrees, sessions, folders and stacks, with ids |
-| `create_worktree`, `create_session` | A new worktree on its own branch, or a new session in one |
+| `create_project` | A new folder in ~/Projects, made a git repo and added as a project |
+| `create_worktree`, `create_session` | A new worktree on its own branch, or a new session in one; `from_claude_session` starts it off a Claude Code conversation |
+| `list_claude_sessions` | Claude Code conversations on this Mac by name, id or first message |
 | `update_session` | Rename, move to another worktree, change engine, model, effort or access |
 | `update_worktree` | Rename, file into a folder, point at another existing checkout |
 | `manage_folder`, `manage_stack` | Sidebar folders; stacks of worktrees for stacked PRs |
@@ -46,6 +48,14 @@ or reinstall the app yourself.
 | `rename_session` | Name the session you are in (inside a session only) |
 
 Read a tool's schema (from `GET /api/control`, or your tool list) before the first call.
+
+## Recipes
+
+- **New project, started off a Claude Code conversation:** `create_project {name}`, then
+  `create_session {project: <its id>, from_claude_session: "<name or id>"}`. Look the conversation
+  up with `list_claude_sessions` first when the name is not exact. The new session shows that
+  conversation's history and its first message branches from it, leaving the original untouched.
+- **Do something in another session:** `send_message`, then `read_session` to see what it said.
 
 ## Presentations
 

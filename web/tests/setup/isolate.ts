@@ -16,6 +16,7 @@ export const ISOLATED_ENV = {
   ORCHESTRATOR_WORKTREE_ROOT: join(root, 'worktrees'),
   ORCHESTRATOR_CLAUDE_HOME: join(root, 'claude-home'),
   ORCHESTRATOR_CLAUDE_PROJECTS: join(root, 'claude-projects'),
+  ORCHESTRATOR_PROJECTS_DIR: join(root, 'projects'),
   ORCHESTRATOR_CODEX_HOME: join(root, 'codex-home'),
   ORCHESTRATOR_BROWSE_HOME: root,
   ORCHESTRATOR_BIN_DIR: join(process.cwd(), 'tests/fixtures/bin'),

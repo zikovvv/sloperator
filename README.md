@@ -104,6 +104,9 @@ Project  (git repo; git init happens automatically when you add a non-git folder
   The logo chip switches views, the project name at the top switches, adds and removes projects.
   Right-click a folder to rename, open, fold, colour, link or ask the agent about it, or a node to
   open, link, ask about or remove it.
+- **Tell Sloperator**: the box at the bottom of the map takes a request for the app itself ("make
+  me a project", "start a session off my Claude conversation X", "tidy this map") and hands it to
+  a new session in the project's main checkout, which has the app's tools and does it.
 - **Animated answers**: an agent can put presentations on the map, as markdown slides or as
   scenes (boxes, links, marks and named chips that travel). Every frame loops, so a paused frame
   still shows what moves where. They play by themselves, and presentations made together open as
@@ -123,7 +126,9 @@ scripts/install-skill.sh --copy     # copies it instead, for a checkout you will
 scripts/install-skill.sh --uninstall
 ```
 
-A session can do from inside what the app does: list and change projects, worktrees and sessions;
+A session can do from inside what the app does: make projects (a new git folder in ~/Projects) and
+list and change projects, worktrees and sessions, including starting a session off any Claude Code
+conversation on the Mac by its name (it branches, the original stays as it was);
 read, message, stop or retire other sessions; see a worktree's changes; list pull requests and
 open one for checkout, review or autofix; work on the map; and flip the map and visual answers.
 Nothing an agent does deletes a worktree, branch, session or project.

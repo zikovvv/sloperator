@@ -261,3 +261,19 @@ test('an animated answer: two grouped scene presentations play from the map, fra
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('presentation')).toHaveCount(0)
 })
+
+test('Tell Sloperator: a request typed on the map becomes a one-off session that runs it, opened over the map', async ({ page }) => {
+  await open(page)
+  await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mapMode: true }) }) })
+  await page.reload()
+  const before = (await state(page)).sessions.length
+  const box = page.getByLabel('Tell Sloperator')
+  await box.fill('make me a project called demo')
+  await box.press('Enter')
+  await expect(page.getByTestId('map-window')).toContainText('Sloperator: make me a project called demo')
+  await expect(page.locator('p').filter({ hasText: /^FAKE-REPLY/ })).toContainText('make me a project called demo')
+  await expect(box).toHaveValue('')
+  const after = await state(page)
+  expect(after.sessions.length).toBe(before + 1)
+  expect(after.sessions.at(-1)).toMatchObject({ engine: 'claude', title: 'Sloperator: make me a project called demo' })
+})

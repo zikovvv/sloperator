@@ -1,7 +1,7 @@
 import express from 'express'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { createServer } from 'node:http'
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join, isAbsolute } from 'node:path'
 import type { ChildProcess } from 'node:child_process'
 import type { AddressInfo } from 'node:net'
@@ -35,6 +35,8 @@ import { allowedRoots, fetchSiteIsAllowed, hostIsLocal, isInsideAny, originIsAll
 import { approveTool, askUserAnswer, handleMCP, PermissionBroker, PROMPT_SERVER, renameTool, type MCPTool } from './permissions.ts'
 import { CONTROL_OPERATIONS, runControl, type ControlContext } from './control.ts'
 import { parseScene, type Scene } from '../shared/scene.ts'
+import { projectsDir } from './worktrees.ts'
+import { findClaudeSession, listClaudeSessions, placeForResume, transcriptOf, type ClaudeSession } from './claudeSessions.ts'
 import { addNode, addRegion, connect, dropTarget, disconnect, emptyBoard, moveNode, moveRegion, removeNode, removeRegion, resizeRegion, syncBoard, updateNode, updateRegion, type Board } from '../shared/board.ts'
 import type { PermissionDecision, PermissionRequest } from '../shared/types.ts'
 import { bridgePrompt, composePrompt, parseComments } from './compose.ts'
@@ -404,7 +406,7 @@ export async function startServer(options: ServerOptions) {
   function applyEvent(session: Session, event: AgentEvent, toolItems: Map<string, string>) {
     switch (event.type) {
       case 'backend':
-        if (session.engine === 'claude') session.claudeSessionID = event.id
+        if (session.engine === 'claude') { session.claudeSessionID = event.id; delete session.forkOnResume }   // the branch is its own conversation now
         else session.codexThreadID = event.id
         saveState(state)
         broadcast({ type: 'session', session })
@@ -973,6 +975,12 @@ export async function startServer(options: ServerOptions) {
   app.post('/api/worktree/:id/session', (request, response) => {
     const worktree = state.worktrees.find((candidate) => candidate.id === request.params.id)
     if (!worktree) return response.status(404).json({ error: 'no such worktree' })
+    // Started off a Claude Code conversation: its history shows here, and the first turn branches from it.
+    let baseline: ClaudeSession | null = null
+    if (typeof request.body?.fromClaude === 'string' && request.body.fromClaude.trim()) {
+      try { baseline = findClaudeSession(request.body.fromClaude) } catch (error) { return response.status(400).json({ error: (error as Error).message }) }
+      placeForResume(baseline, worktree.path)
+    }
     const session: Session = {
       id: crypto.randomUUID(),
       worktreeID: worktree.id,
@@ -981,9 +989,12 @@ export async function startServer(options: ServerOptions) {
       claudeSessionID: null, codexThreadID: null,
       isPinned: false, isArchived: false,
       totalCostUSD: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0,
+      ...(baseline ? { engine: 'claude' as const, claudeSessionID: baseline.id, forkOnResume: true, title: baseline.title ?? DEFAULT_SESSION_TITLE } : {}),
     }
     state.sessions.push(session)
-    transcripts.set(session.id, [])
+    const history = baseline ? transcriptOf(baseline) : []
+    transcripts.set(session.id, history)
+    if (history.length) saveTranscript(session.id, history)
     saveState(state)
     pushState()
     response.json(session)
@@ -1187,11 +1198,25 @@ export async function startServer(options: ServerOptions) {
     }
   })
 
+  /** A new folder in the projects folder, made a git repository and added as a project. */
+  app.post('/api/project/new', async (request, response) => {
+    const name = String(request.body.name ?? '').trim()
+    if (!/^[\w][\w .-]*$/.test(name) || name.includes('..')) return response.status(400).json({ error: 'A project name is letters, digits, spaces, dots, dashes and underscores' })
+    const path = join(projectsDir(), name)
+    if (existsSync(path)) return response.status(409).json({ error: `${path} already exists: add it as a project instead` })
+    mkdirSync(path, { recursive: true })
+    response.json(await addProject(path))
+  })
+
   app.post('/api/project', async (request, response) => {
     const path = String(request.body.path ?? '')
     if (!path || !existsSync(path)) return response.status(400).json({ error: 'No such folder' })
+    response.json(await addProject(path))
+  })
+
+  async function addProject(path: string) {
     const known = state.projects.find((project) => project.path === path)
-    if (known) return response.json({ ok: true, alreadyAdded: true, id: known.id })
+    if (known) return { ok: true, alreadyAdded: true, id: known.id, path }
     let isGit = await gitService.isGitRepo(path)
     if (!isGit) {
       await gitService.git(path, ['init'])
@@ -1211,7 +1236,13 @@ export async function startServer(options: ServerOptions) {
     })
     saveState(state)
     pushState()
-    response.json({ ok: true, id: project.id })
+    return { ok: true, id: project.id, path }
+  }
+
+  /** Claude Code's own conversations on this Mac, for starting a session off one. */
+  app.get('/api/claude-sessions', (request, response) => {
+    response.json({ sessions: listClaudeSessions(typeof request.query.q === 'string' ? request.query.q : null).slice(0, 50)
+      .map(({ id, title, firstMessage, cwd, updatedAt }) => ({ id, title, firstMessage, cwd, updatedAt })) })
   })
 
   app.delete('/api/project/:id', (request, response) => {

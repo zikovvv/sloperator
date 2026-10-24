@@ -23,7 +23,7 @@ interface Placed<T> { item: T; at: { x: number; y: number }; depth: number }
  * double-click a title to rename, right-click for the rest. Every change goes to the server,
  * which answers with the map as everyone now sees it.
  */
-export function MapView({ project, projects, board, sessions, worktrees, running, asking, live, active, onOpenSession, onOpenPR, onNewSession, onOpenFile, onSwitchProject, onAddProject, onRemoveProject }: {
+export function MapView({ project, projects, board, sessions, worktrees, running, asking, live, active, onOpenSession, onOpenPR, onNewSession, onOpenFile, onSwitchProject, onAddProject, onRemoveProject, onTell }: {
   project: Project; projects: Project[]; board: Board; sessions: Session[]; worktrees: Worktree[]
   onSwitchProject: (id: string) => void; onAddProject: () => void; onRemoveProject: (id: string) => void
   running: Set<string>; asking: Set<string>; live: LiveMap
@@ -31,6 +31,8 @@ export function MapView({ project, projects, board, sessions, worktrees, running
   active: boolean
   onOpenSession: (id: string) => void; onOpenPR: (number: string) => void
   onNewSession: () => void; onOpenFile: (path: string) => void
+  /** "Tell Sloperator": a request for the app itself, handed to a new session that has the app's tools. */
+  onTell: (text: string) => Promise<unknown>
 }) {
   const key = `orchestrator.map.${project.id}`
   const [camera, setCamera] = useState<Camera>(() => readStored<Camera>(key, { x: 40, y: 40, scale: 1 }))
@@ -52,6 +54,7 @@ export function MapView({ project, projects, board, sessions, worktrees, running
   const [removing, setRemoving] = useState<Project | null>(null)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [sent, setSent] = useState<string | null>(null)
+  const [telling, setTelling] = useState('')
   const [asking_, setAsking] = useState<{ id: string; title: string; text: string } | null>(null)
   const [confirm, setConfirm] = useState<string | null>(null)
   const [writing, setWriting] = useState<{ id: string; title: string; text: string } | null>(null)
@@ -481,6 +484,14 @@ export function MapView({ project, projects, board, sessions, worktrees, running
         <ConfirmDialog title={`Remove ${removing.name} from Sloperator?`} body="Its sessions and map go from the app. The folder, its worktrees and its branches stay on disk."
                        confirmLabel="Remove" danger onCancel={() => setRemoving(null)}
                        onConfirm={() => { const id = removing.id; setRemoving(null); onRemoveProject(id) }} />)}
+      <form className="map-glass map-tell absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1.5" data-testid="tell"
+            onSubmit={(event) => { event.preventDefault(); const text = telling.trim(); if (!text) return; void onTell(text).then(() => setTelling('')).catch(reportError) }}>
+        <span className="h-2 w-2 shrink-0 rounded-full bg-accent" />
+        <input className="w-[min(46vw,520px)] bg-transparent text-[13px] text-ink-100 outline-none placeholder:text-ink-500" aria-label="Tell Sloperator"
+               placeholder="Tell Sloperator… make a project, start a session off one in Claude, organise this map" value={telling}
+               onChange={(event) => setTelling(event.target.value)} />
+        <button className="map-tool" type="submit" disabled={!telling.trim()}>Go ⏎</button>
+      </form>
       <div className="map-glass absolute bottom-4 right-4 flex items-center gap-1 rounded-full px-2 py-1" data-testid="map-tools">
         <button className="map-tool" onClick={onNewSession}>+ Session</button>
         <button className="map-tool" onClick={addFolder}>+ Folder</button>
