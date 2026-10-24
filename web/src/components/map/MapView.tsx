@@ -55,6 +55,15 @@ export function MapView({ project, projects, board, sessions, worktrees, running
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [sent, setSent] = useState<string | null>(null)
   const [telling, setTelling] = useState('')
+  const [tellOpen, setTellOpen] = useState(false)
+  const tellInput = useRef<HTMLInputElement>(null)
+  const openTell = () => { setTellOpen(true); setTimeout(() => tellInput.current?.focus(), 0) }
+  useEffect(() => {
+    if (!active) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === '.' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); openTell() } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [active])
   const [asking_, setAsking] = useState<{ id: string; title: string; text: string } | null>(null)
   const [confirm, setConfirm] = useState<string | null>(null)
   const [writing, setWriting] = useState<{ id: string; title: string; text: string } | null>(null)
@@ -456,12 +465,14 @@ export function MapView({ project, projects, board, sessions, worktrees, running
           </div>))}
       </div>
 
-      <div className="map-glass absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-1 rounded-full px-2 py-1 text-[12px]" data-testid="crumbs">
-        <button className="map-crumb" aria-haspopup="menu" aria-expanded={projectMenu} onClick={() => { setFocus(null); setProjectMenu((open) => !open) }}>{project.name} <span className="text-ink-500">▾</span></button>
+      {/* Above the window's drag strip, and clickable all over: anywhere on it opens the projects; a folder's crumb opens that folder. */}
+      <div className="map-glass map-no-drag absolute left-1/2 top-3 z-30 flex -translate-x-1/2 cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[12px] hover:bg-white/5" data-testid="crumbs"
+           onClick={() => { setFocus(null); setProjectMenu((open) => !open) }}>
+        <button className="map-crumb" aria-haspopup="menu" aria-expanded={projectMenu}>{project.name} <span className="text-ink-500">▾</span></button>
         {crumbs.map((region) => (
           <span key={region.id} className="flex items-center gap-1">
             <span className="text-ink-500">›</span>
-            <button className="map-crumb" onClick={() => setFocus(region.id)}>{region.title}</button>
+            <button className="map-crumb" onClick={(event) => { event.stopPropagation(); setFocus(region.id) }}>{region.title}</button>
           </span>))}
         {focus && <span className="ml-1 text-[10px] text-ink-500">Esc to go up</span>}
       </div>
@@ -484,14 +495,26 @@ export function MapView({ project, projects, board, sessions, worktrees, running
         <ConfirmDialog title={`Remove ${removing.name} from Sloperator?`} body="Its sessions and map go from the app. The folder, its worktrees and its branches stay on disk."
                        confirmLabel="Remove" danger onCancel={() => setRemoving(null)}
                        onConfirm={() => { const id = removing.id; setRemoving(null); onRemoveProject(id) }} />)}
-      <form className="map-glass map-tell absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1.5" data-testid="tell"
-            onSubmit={(event) => { event.preventDefault(); const text = telling.trim(); if (!text) return; void onTell(text).then(() => setTelling('')).catch(reportError) }}>
-        <span className="h-2 w-2 shrink-0 rounded-full bg-accent" />
-        <input className="w-[min(46vw,520px)] bg-transparent text-[13px] text-ink-100 outline-none placeholder:text-ink-500" aria-label="Tell Sloperator"
-               placeholder="Tell Sloperator… make a project, start a session off one in Claude, organise this map" value={telling}
-               onChange={(event) => setTelling(event.target.value)} />
-        <button className="map-tool" type="submit" disabled={!telling.trim()}>Go ⏎</button>
-      </form>
+      {/* Folded to a small chip until wanted: it opens on hover near the bottom, on a click, or with ⌘. ; it folds again when left empty. Hidden under a window. */}
+      {active && <div className="map-tell-zone absolute bottom-0 left-1/2 z-20 flex -translate-x-1/2 justify-center px-6 pb-4 pt-10" data-testid="tell-zone"
+           onMouseEnter={() => setTellOpen(true)}
+           onMouseLeave={() => { if (!telling.trim() && document.activeElement !== tellInput.current) setTellOpen(false) }}>
+        {tellOpen
+          ? <form className="map-glass map-tell flex items-center gap-2 rounded-full px-3 py-1.5" data-testid="tell"
+                  onSubmit={(event) => { event.preventDefault(); const text = telling.trim(); if (!text) return; void onTell(text).then(() => { setTelling(''); setTellOpen(false) }).catch(reportError) }}>
+              <span className="h-2 w-2 shrink-0 rounded-full bg-accent" />
+              <input ref={tellInput} className="w-[min(46vw,520px)] bg-transparent text-[13px] text-ink-100 outline-none placeholder:text-ink-500" aria-label="Tell Sloperator"
+                     placeholder="Tell Sloperator… make a project, start a session off one in Claude, organise this map" value={telling}
+                     onChange={(event) => setTelling(event.target.value)}
+                     onBlur={() => { if (!telling.trim()) setTellOpen(false) }}
+                     onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setTelling(''); setTellOpen(false) } }} />
+              <button className="map-tool" type="submit" disabled={!telling.trim()}>Go ⏎</button>
+            </form>
+          : <button className="map-glass map-tell-chip flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] text-ink-400" aria-label="Open Tell Sloperator"
+                    title="Tell Sloperator (⌘.)" onClick={() => openTell()}>
+              <span className="h-1.5 w-1.5 rounded-full bg-accent" />Tell Sloperator <span className="text-ink-600">⌘.</span>
+            </button>}
+      </div>}
       <div className="map-glass absolute bottom-4 right-4 flex items-center gap-1 rounded-full px-2 py-1" data-testid="map-tools">
         <button className="map-tool" onClick={onNewSession}>+ Session</button>
         <button className="map-tool" onClick={addFolder}>+ Folder</button>

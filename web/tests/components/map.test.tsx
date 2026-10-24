@@ -656,6 +656,9 @@ describe('what came out of the live testing', () => {
   it('switches, adds and removes projects from the name at the top', async () => {
     const other: Project = { ...project, id: 'q', name: 'widgets', path: '/widgets' }
     const { handlers } = await mount({ projects: [project, other] })
+    fireEvent.click(screen.getByTestId('crumbs'))   // the pill's own edge opens it too
+    expect(screen.getByRole('menu', { name: 'Projects' })).toBeTruthy()
+    fireEvent.click(screen.getByTestId('project-menu-backdrop'))
     const open = () => fireEvent.click(within(screen.getByTestId('crumbs')).getByRole('button', { name: 'acme ▾' }))
     open()
     const menu = () => screen.getByRole('menu', { name: 'Projects' })
@@ -773,6 +776,24 @@ describe('telling Sloperator', () => {
     const toasts: string[] = []
     window.addEventListener('orchestrator:toast', (event) => toasts.push((event as CustomEvent).detail.text))
     const { handlers, view, MapView, props } = await mount()
+    // Folded until wanted: a hover near the bottom opens it, leaving empty folds it, ⌘. and a click open it too.
+    expect(screen.queryByLabelText('Tell Sloperator')).toBeNull()
+    fireEvent.mouseEnter(screen.getByTestId('tell-zone'))
+    expect(screen.getByLabelText('Tell Sloperator')).toBeTruthy()
+    fireEvent.mouseLeave(screen.getByTestId('tell-zone'))
+    expect(screen.queryByLabelText('Tell Sloperator')).toBeNull()
+    fireEvent.keyDown(window, { key: '.', metaKey: true })
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Tell Sloperator')))
+    fireEvent.mouseLeave(screen.getByTestId('tell-zone'))   // it has the cursor: it stays
+    expect(screen.getByLabelText('Tell Sloperator')).toBeTruthy()
+    fireEvent.keyDown(screen.getByLabelText('Tell Sloperator'), { key: 'Escape' })
+    expect(screen.queryByLabelText('Tell Sloperator')).toBeNull()
+    fireEvent.keyDown(window, { key: '.' })   // a plain dot is just a dot
+    expect(screen.queryByLabelText('Tell Sloperator')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Tell Sloperator' }))
+    fireEvent.blur(screen.getByLabelText('Tell Sloperator'))   // left empty: folds
+    expect(screen.queryByLabelText('Tell Sloperator')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Tell Sloperator' }))
     const box = screen.getByLabelText('Tell Sloperator') as HTMLInputElement
     expect((screen.getByRole('button', { name: 'Go ⏎' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.submit(screen.getByTestId('tell'))   // nothing written: nothing sent
@@ -780,12 +801,21 @@ describe('telling Sloperator', () => {
     fireEvent.change(box, { target: { value: '  make me a project  ' } })
     fireEvent.submit(screen.getByTestId('tell'))
     expect(handlers.onTell).toHaveBeenCalledWith('make me a project')
-    await waitFor(() => expect(box.value).toBe(''))
+    await waitFor(() => expect(screen.queryByLabelText('Tell Sloperator')).toBeNull())   // sent: it folds away
     const failing = vi.fn(async () => { throw new Error('no main checkout') })
     view.rerender(<MapView {...props} onTell={failing} />)
-    fireEvent.change(box, { target: { value: 'again' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Open Tell Sloperator' }))
+    fireEvent.change(screen.getByLabelText('Tell Sloperator'), { target: { value: 'again' } })
+    fireEvent.mouseLeave(screen.getByTestId('tell-zone'))   // something written: it stays
+    fireEvent.blur(screen.getByLabelText('Tell Sloperator'))   // and stays when the field loses focus
+    fireEvent.keyDown(screen.getByLabelText('Tell Sloperator'), { key: 'a' })   // typing is not Esc
+    expect(screen.getByLabelText('Tell Sloperator')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Go ⏎' }))
     await waitFor(() => expect(toasts).toContain('no main checkout'))
-    expect(box.value).toBe('again')
+    expect((screen.getByLabelText('Tell Sloperator') as HTMLInputElement).value).toBe('again')
+    view.rerender(<MapView {...props} onTell={failing} active={false} />)   // a window over the map: no chip, no ⌘.
+    expect(screen.queryByTestId('tell-zone')).toBeNull()
+    fireEvent.keyDown(window, { key: '.', metaKey: true })
+    expect(screen.queryByTestId('tell-zone')).toBeNull()
   })
 })

@@ -123,7 +123,18 @@ export default function App() {
   }, [store.sessions, store.worktrees, sessionID, worktreeID, worktree, mapMode])
 
   // The map shows one project; its board comes once from the server, then by the socket as it changes.
-  const mapProject = store.projects.find((candidate) => candidate.id === mapProjectID) ?? store.projects[0] ?? null
+  // Projects by recency: the last one opened first, then the newest added; both menus list them the same way.
+  const [recentProjects, setRecentProjects] = useStoredValue<string[]>('orchestrator.recentProjects', [])
+  const byRecency = [...store.projects].map((candidate, index) => ({ candidate, index })).sort((a, b) => {
+    const ra = recentProjects.indexOf(a.candidate.id), rb = recentProjects.indexOf(b.candidate.id)
+    if (ra !== rb) return ra === -1 ? 1 : rb === -1 ? -1 : ra - rb
+    return b.index - a.index
+  }).map(({ candidate }) => candidate)
+  const mapProject = store.projects.find((candidate) => candidate.id === mapProjectID) ?? byRecency[0] ?? null
+  const mapProjectShown = mapProject?.id
+  useEffect(() => {
+    if (mapProjectShown) setRecentProjects((current) => (current[0] === mapProjectShown ? current : [mapProjectShown, ...current.filter((id) => id !== mapProjectShown)].slice(0, 50)))
+  }, [mapProjectShown, setRecentProjects])
   const mapBoard = mapProject ? store.boards?.[mapProject.id] ?? fetchedBoards[mapProject.id] ?? null : null
   useEffect(() => {
     if (!mapMode || !mapProject || mapBoard) return
@@ -553,7 +564,7 @@ export default function App() {
       <div className="relative h-full w-full overflow-hidden" data-testid="map-shell">
         <div className="titlebar absolute inset-x-0 top-0 z-20 h-9" />
         {mapProject && mapBoard && (
-          <MapView key={mapProject.id} project={mapProject} projects={store.projects} board={mapBoard} sessions={store.sessions} worktrees={store.worktrees}
+          <MapView key={mapProject.id} project={mapProject} projects={byRecency} board={mapBoard} sessions={store.sessions} worktrees={store.worktrees}
                    onSwitchProject={(id) => { setMapProjectID(id); closeWindow() }} onAddProject={() => setAddingProject(true)}
                    onTell={async (text) => {
                      // A one-off session for the request, in the project's main checkout: it has the app's tools and the skill.
@@ -586,7 +597,7 @@ export default function App() {
         {mapMenu && (
           <div className="map-glass absolute left-3 top-12 z-30 min-w-[220px] rounded-xl p-1 text-[12px]" role="menu" data-testid="map-menu">
             <div className="label px-2 pt-1">Projects</div>
-            {store.projects.map((candidate) => (
+            {byRecency.map((candidate) => (
               <button key={candidate.id} role="menuitemradio" aria-checked={candidate.id === mapProject?.id}
                       className={`block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10 ${candidate.id === mapProject?.id ? 'text-accent' : ''}`}
                       onClick={() => { setMapProjectID(candidate.id); closeWindow(); setMapMenu(false) }}>{candidate.name}</button>))}

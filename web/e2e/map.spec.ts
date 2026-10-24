@@ -94,6 +94,11 @@ test('a project is added from the map itself, and the map moves to it', async ({
   await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mapMode: true }) }) })
   await page.reload()
   await expect(page.getByTestId('map')).toBeVisible()
+  // The project pill sits above the window's drag strip and takes a click anywhere on it, edge included.
+  const pill = (await page.getByTestId('crumbs').boundingBox())!
+  await page.mouse.click(pill.x + 4, pill.y + pill.height / 2)
+  await expect(page.getByRole('menu', { name: 'Projects' })).toBeVisible()
+  await page.getByTestId('project-menu-backdrop').click()
   await page.getByRole('button', { name: 'Projects and views' }).click()
   await page.getByRole('menuitem', { name: '+ Add project…' }).click()
   const dialog = page.getByRole('dialog', { name: 'Add project' })
@@ -267,12 +272,16 @@ test('Tell Sloperator: a request typed on the map becomes a one-off session that
   await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mapMode: true }) }) })
   await page.reload()
   const before = (await state(page)).sessions.length
-  const box = page.getByLabel('Tell Sloperator')
+  // Folded at first; hovering the bottom of the map opens it.
+  await expect(page.getByLabel('Tell Sloperator', { exact: true })).toHaveCount(0)
+  const zone = (await page.getByTestId('tell-zone').boundingBox())!
+  await page.mouse.move(zone.x + zone.width / 2, zone.y + 8)
+  const box = page.getByLabel('Tell Sloperator', { exact: true })
   await box.fill('make me a project called demo')
   await box.press('Enter')
   await expect(page.getByTestId('map-window')).toContainText('Sloperator: make me a project called demo')
   await expect(page.locator('p').filter({ hasText: /^FAKE-REPLY/ })).toContainText('make me a project called demo')
-  await expect(box).toHaveValue('')
+  await expect(page.getByTestId('tell-zone')).toHaveCount(0)   // sent, and hidden under the window
   const after = await state(page)
   expect(after.sessions.length).toBe(before + 1)
   expect(after.sessions.at(-1)).toMatchObject({ engine: 'claude', title: 'Sloperator: make me a project called demo' })

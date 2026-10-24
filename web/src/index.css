@@ -79,6 +79,8 @@
    it to fill the screen (macOS zoom, not the full-screen space). Its controls stay clickable. */
 .titlebar { -webkit-app-region: drag; }
 .titlebar button, .titlebar [role='tab'] { -webkit-app-region: no-drag; }
+.map-no-drag { -webkit-app-region: no-drag; }
+.map-tell-chip { animation: map-caption-in 200ms ease-out; } .map-tell { animation: map-window-in 160ms ease-out; }
 
 /* The review editor's gutter ends in a hairline, so line numbers and +/- signs never read as code. */
 .review-code .monaco-editor .margin { box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.12); }

@@ -557,6 +557,7 @@ describe('the map', () => {
     const live = vi.fn(async () => ({ previews: {}, sessions: { s1: { running: false, background: [], tool: null, subagents: [] } } }))
     const boardCall = vi.fn(async () => board)
     // The main checkout is archived: the first live one serves for files opened from the map.
+    localStorage.setItem('orchestrator.recentProjects', JSON.stringify(['p']))   // acme was the last one open
     const { calls } = await mountApp({ ...mapStore(), projects: [project, other], worktrees: [{ ...main, isMain: false }, { ...main, id: 'wm', isArchived: true }] }, { settings: mapOn, board: boardCall, live, skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
     await waitFor(() => expect(screen.getByTestId('map-shell')).toBeTruthy())
     expect(screen.queryByTestId('titlebar')).toBeNull(); expect(screen.queryByTestId('sidebar-column')).toBeNull()
@@ -632,6 +633,7 @@ describe('the map', () => {
 
   it('keeps the window open on an Esc a field used, and shows each project with its own saved view', async () => {
     localStorage.setItem('orchestrator.map.q', JSON.stringify({ x: 5, y: 6, scale: 1 }))
+    localStorage.setItem('orchestrator.recentProjects', JSON.stringify(['p']))
     await mountApp({ ...mapStore(), projects: [project, other] }, { settings: mapOn, board: async () => board, live: async () => ({ sessions: {}, previews: {} }), skills: async () => ({ skills: [{ name: 'review', description: 'Review it', source: 'user' }] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
     fireEvent.click(await screen.findByRole('button', { name: 'First' }))
     const box = await screen.findByPlaceholderText(/Message the agent/)
@@ -656,7 +658,8 @@ describe('the map', () => {
     const toasts: string[] = []
     window.addEventListener('orchestrator:toast', (event) => toasts.push((event as CustomEvent).detail.text))
     const { calls } = await mountApp(mapStore(), { settings: mapOn, board: async () => board, live: async () => ({ sessions: {}, previews: {} }), skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
-    const box = await screen.findByLabelText('Tell Sloperator')
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Tell Sloperator' }))
+    const box = screen.getByLabelText('Tell Sloperator')
     fireEvent.change(box, { target: { value: 'create me a new project' } })
     fireEvent.submit(screen.getByTestId('tell'))
     await waitFor(() => expect(calls.map(([name]) => name)).toEqual(expect.arrayContaining(['newSession', 'patchSession', 'send'])))
@@ -665,9 +668,29 @@ describe('the map', () => {
     expect(calls.find(([name]) => name === 'send')![1]).toEqual(['made', 'create me a new project', []])
     cleanup(); vi.resetModules()
     await mountApp({ ...mapStore(), worktrees: [{ ...main, isMain: false }], boards: { p: board } }, { settings: mapOn, live: async () => ({ sessions: {}, previews: {} }), skills: async () => ({ skills: [] }) })
-    fireEvent.change(await screen.findByLabelText('Tell Sloperator'), { target: { value: 'hi' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Tell Sloperator' }))
+    fireEvent.change(screen.getByLabelText('Tell Sloperator'), { target: { value: 'hi' } })
     fireEvent.submit(screen.getByTestId('tell'))
     await waitFor(() => expect(toasts).toContain('This project has no main checkout to start a session in.'))
+  })
+
+  it('lists projects by recency in both menus: the last opened first, then the newest added, and opens the most recent', async () => {
+    const third: Project = { ...project, id: 'r', name: 'third', path: '/third' }
+    const live = async () => ({ sessions: {}, previews: {} })
+    await mountApp({ ...mapStore(), projects: [project, other, third] }, { settings: mapOn, board: async () => board, live, skills: async () => ({ skills: [] }) })
+    const names = (menu: HTMLElement) => within(menu).getAllByRole('menuitemradio').map((item) => item.textContent)
+    await waitFor(() => expect(within(screen.getByTestId('crumbs')).getByRole('button', { name: 'third ▾' })).toBeTruthy())   // nothing opened yet: the newest
+    fireEvent.click(screen.getByTestId('crumbs'))
+    expect(names(screen.getByRole('menu', { name: 'Projects' }))).toEqual(['third', 'other', 'acme'])
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Projects' })).getByRole('menuitemradio', { name: 'acme' }))
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('orchestrator.recentProjects')!)).toEqual(['p', 'r']))
+    fireEvent.click(screen.getByRole('button', { name: 'Projects and views' }))
+    expect(names(screen.getByTestId('map-menu'))).toEqual(['acme', 'third', 'other'])   // the logo's menu, the same order
+    expect(within(screen.getByTestId('map-menu')).getByRole('menuitem', { name: '+ Add project…' })).toBeTruthy()
+    fireEvent.click(screen.getByTestId('map-menu-backdrop'))
+    fireEvent.click(screen.getByTestId('crumbs'))
+    expect(names(screen.getByRole('menu', { name: 'Projects' }))).toEqual(['acme', 'third', 'other'])
+    expect(within(screen.getByRole('menu', { name: 'Projects' })).getByRole('menuitem', { name: '+ Add project…' })).toBeTruthy()
   })
 
   it('says what to do when there is no project, keeps a board the socket sent, and lets late answers go', async () => {
