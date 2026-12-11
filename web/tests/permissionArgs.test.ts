@@ -16,7 +16,7 @@ describe('where Claude Code brings its prompts', () => {
       expect(JSON.parse(args[args.indexOf('--mcp-config') + 1])).toEqual({ mcpServers: { orchestrator: { type: 'http', url: host } } })
       const allowed = args.indexOf('--allowedTools')
       expect(args[allowed + 1].split(',')).toEqual(['rename_session', 'list_workspace', 'update_session', 'update_worktree',
-        'create_session', 'create_worktree', 'manage_folder', 'manage_stack', 'list_board', 'update_board', 'add_presentation', 'read_session', 'session_activity', 'list_running', 'send_message', 'stop_session', 'retire_session', 'worktree_changes', 'list_pull_requests', 'open_pull_request', 'create_project', 'list_claude_sessions', 'add_project', 'get_settings', 'update_settings'].map((tool) => `mcp__orchestrator__${tool}`))
+        'create_session', 'create_worktree', 'manage_folder', 'manage_stack', 'list_board', 'update_board', 'add_presentation', 'read_session', 'session_activity', 'list_running', 'send_message', 'stop_session', 'retire_session', 'worktree_changes', 'list_pull_requests', 'open_pull_request', 'create_project', 'list_claude_sessions', 'add_project', 'get_settings', 'update_settings', 'list_workspaces', 'workspace_board', 'set_card', 'create_workspace', 'add_artifact', 'update_artifact', 'remove_artifact', 'place_window', 'start_subsession'].map((tool) => `mcp__orchestrator__${tool}`))
       // Both flags take lists: an option must follow, or whatever came next would be read as one more entry.
       expect(args[allowed + 2]).toMatch(/^--/)
     }

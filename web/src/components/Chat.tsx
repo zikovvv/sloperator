@@ -313,7 +313,11 @@ export function Chat({
   }
   // The review panel and the PR conversations quote through this; they have no hand on the draft.
   useEffect(() => {
-    const onCompose = (event: Event) => insertQuote((event as CustomEvent<{ text: string }>).detail.text)
+    // Several chats on screen at once: a quote meant for one names it.
+    const onCompose = (event: Event) => {
+      const detail = (event as CustomEvent<{ text: string; sessionID?: string }>).detail
+      if (!detail.sessionID || detail.sessionID === session.id) insertQuote(detail.text)
+    }
     window.addEventListener('orchestrator:compose', onCompose)
     return () => window.removeEventListener('orchestrator:compose', onCompose)
   }, [])

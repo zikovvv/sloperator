@@ -1,0 +1,421 @@
+import type express from 'express'
+import type { ServerEvent, Session } from '../shared/types.ts'
+import {
+  addScreen, ARTIFACT_VIEWS, boardText, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow, pruneWorkspace,
+  raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, setCard, setWindowRect, WINDOW_KINDS, WORKSPACE_COLORS,
+  type Artifact, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
+} from '../shared/spaces.ts'
+import { numberOf } from '../shared/artifactView.ts'
+import { isDue, runCommand } from './artifacts.ts'
+import type { AppState } from './state.ts'
+
+export interface SpacesDeps {
+  state: AppState
+  save: () => void
+  broadcast: (event: ServerEvent) => void
+  /** The app's own HTTP API; rejects with the route's error text. */
+  call: (method: string, path: string, body?: unknown) => Promise<any>
+  busy: (sessionID: string) => boolean
+  env: () => NodeJS.ProcessEnv
+  /** Where background failures go: nobody is waiting on them. */
+  report: (error: unknown) => void
+}
+
+const HISTORY_KEPT = 500
+const ROLES: SessionRole[] = ['manager', 'worker', 'watcher']
+const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
+
+/** What a session in a workspace is told on top of everything else: where it is and what keeps the state. */
+export function workspacePrompt(state: AppState, session: Session): string {
+  const workspace = state.workspaces.find((entry) => entry.id === session.workspaceID)
+  if (!workspace) return ''
+  const where = `You are in the Sloperator workspace "${workspace.title}" (id ${workspace.id}). Its board (workspace_board) is the shared memory of everyone working here: read it before you start, and keep it current instead of relying on this conversation.`
+  if (session.role === 'manager') {
+    return `${where} You are its manager. Turn each request into cards (set_card), start a sub-session for work that takes more than a few minutes (start_subsession) and keep every card's column true. `
+      + 'When the person wants to watch something (machines and pods running, GPU use, spend, training progress, CI, pull requests), make a live artifact (add_artifact): a shell command that prints JSON or a table, with a refresh interval in seconds; it is re-run only while someone looks at it. '
+      + 'For a summary that needs judgement, make an artifact without a command and write it with update_artifact. Put a window on a screen (place_window) for what you just made. Keep chat replies to a few lines: the board and the artifacts carry the state.'
+  }
+  if (session.role === 'watcher') return `${where} You keep artifacts current. When asked to refresh one, gather the facts and write it with update_artifact; reply in one line.`
+  return `${where} Keep your own card current with set_card: its detail is your one-line status, move it to review when your part is done.`
+}
+
+export function mountSpaces(app: express.Express, deps: SpacesDeps) {
+  const { state } = deps
+  /** One run at a time per artifact; a second look waits for the run under way. */
+  const inflight = new Map<string, Promise<void>>()
+  /** When a watcher was last asked, per artifact, so one look does not ask twice. */
+  const asked = new Map<string, number>()
+
+  const alive = () => ({
+    sessions: new Set(state.sessions.filter((session) => !session.isArchived).map((session) => session.id)),
+    artifacts: new Set(state.artifacts.map((artifact) => artifact.id)),
+    worktrees: new Set(state.worktrees.filter((worktree) => !worktree.isArchived).map((worktree) => worktree.id)),
+  })
+
+  /** A project's workspaces, with a first one made if it has none and what is gone let go of. */
+  function spacesOf(projectID: string): Workspace[] {
+    if (!state.workspaces.some((entry) => entry.projectID === projectID)) {
+      state.workspaces.push(newWorkspace(crypto.randomUUID(), projectID, 'Main', WORKSPACE_COLORS[0], Date.now()))
+      deps.save()
+    }
+    const living = alive()
+    let changed = false
+    state.workspaces = state.workspaces.map((entry) => {
+      if (entry.projectID !== projectID) return entry
+      const pruned = pruneWorkspace(entry, living)
+      if (pruned !== entry) changed = true
+      return pruned
+    })
+    if (changed) { deps.save(); announce(projectID) }
+    return state.workspaces.filter((entry) => entry.projectID === projectID)
+  }
+
+  function announce(projectID: string) {
+    deps.broadcast({ type: 'workspaces', projectID, workspaces: state.workspaces.filter((entry) => entry.projectID === projectID) })
+  }
+
+  function commit(workspace: Workspace): Workspace {
+    state.workspaces = state.workspaces.map((entry) => (entry.id === workspace.id ? workspace : entry))
+    deps.save()
+    announce(workspace.projectID)
+    return workspace
+  }
+
+  const workspaceOf = (id: string) => state.workspaces.find((entry) => entry.id === id)
+  const artifactOf = (id: string) => state.artifacts.find((entry) => entry.id === id)
+
+  function artifactChanged(artifact: Artifact) {
+    state.artifacts = state.artifacts.map((entry) => (entry.id === artifact.id ? artifact : entry))
+    deps.save()
+    deps.broadcast({ type: 'artifact', artifact })
+  }
+
+  /** The checkout a command runs in: the one asked for, else the project's own, which every project has. */
+  function cwdOf(artifact: Artifact): string {
+    const projectID = workspaceOf(artifact.workspaceID)!.projectID
+    return (state.worktrees.find((entry) => entry.id === artifact.worktreeID)
+      ?? state.worktrees.find((entry) => entry.projectID === projectID && entry.isMain))!.path
+  }
+
+  function refresh(artifactID: string): Promise<void> {
+    const under = inflight.get(artifactID)
+    if (under) return under
+    const artifact = artifactOf(artifactID)!
+    const job = runCommand(artifact.command!, cwdOf(artifact), deps.env()).then((run) => {
+      inflight.delete(artifactID)
+      const current = artifactOf(artifactID)
+      if (!current) return   // removed while it ran
+      const value = run.ok ? numberOf(run.output) : null
+      artifactChanged({ ...current, last: run, updatedAt: run.at, history: value === null ? current.history : [...current.history, [run.at, value] as [number, number]].slice(-HISTORY_KEPT) })
+    })
+    inflight.set(artifactID, job)
+    return job
+  }
+
+  /** An agent-written artifact with a watcher is refreshed by asking the watcher, at most once per interval, never mid-turn. */
+  async function askWatcher(artifact: Artifact, force: boolean): Promise<boolean> {
+    const watcher = state.sessions.find((session) => session.id === artifact.watcherID && !session.isArchived)
+    if (!watcher || deps.busy(watcher.id)) return false
+    const since = Math.max(artifact.updatedAt, asked.get(artifact.id) ?? 0)
+    if (!force && (artifact.every <= 0 || Date.now() - since < artifact.every * 1000)) return false
+    asked.set(artifact.id, Date.now())
+    await deps.call('POST', `/api/session/${watcher.id}/send`, {
+      text: `Refresh the artifact "${artifact.title}" (id ${artifact.id}): ${artifact.description || 'bring it up to date'}. Write it with update_artifact.`,
+    })
+    return true
+  }
+
+  const fail = (response: express.Response, status: number, error: string) => response.status(status).json({ error })
+  /** An async route whose failure is the caller's answer, not an unhandled rejection. */
+  const guarded = (handler: (request: express.Request<{ id: string }>, response: express.Response) => Promise<unknown>) =>
+    (request: express.Request<{ id: string }>, response: express.Response) => { handler(request, response).catch((error: Error) => fail(response, 400, error.message)) }
+
+  // ---- workspaces ---------------------------------------------------------------------------
+
+  app.get('/api/project/:id/spaces', (request, response) => {
+    if (!state.projects.some((project) => project.id === request.params.id)) return fail(response, 404, 'No such project')
+    const workspaces = spacesOf(request.params.id)
+    const ids = new Set(workspaces.map((entry) => entry.id))
+    response.json({ workspaces, artifacts: state.artifacts.filter((artifact) => ids.has(artifact.workspaceID)) })
+  })
+
+  app.post('/api/project/:id/workspace', (request, response) => {
+    const projectID = request.params.id
+    if (!state.projects.some((project) => project.id === projectID)) return fail(response, 404, 'No such project')
+    const count = spacesOf(projectID).length
+    const color = WORKSPACE_COLORS.includes(request.body.color) ? request.body.color : WORKSPACE_COLORS[count % WORKSPACE_COLORS.length]
+    const workspace = newWorkspace(crypto.randomUUID(), projectID, text(request.body.title) || `Workspace ${count + 1}`, color, Date.now())
+    state.workspaces.push(workspace)
+    deps.save()
+    announce(projectID)
+    response.json({ workspace })
+  })
+
+  app.patch('/api/workspace/:id', (request, response) => {
+    const workspace = workspaceOf(request.params.id)
+    if (!workspace) return fail(response, 404, 'No such workspace')
+    const title = text(request.body.title)
+    const color = WORKSPACE_COLORS.includes(request.body.color) ? request.body.color : workspace.color
+    response.json({ workspace: commit({ ...workspace, title: title || workspace.title, color }) })
+  })
+
+  /** The last workspace of a project stays. Its sessions stay too, only no longer in a workspace; its artifacts go. */
+  app.delete('/api/workspace/:id', (request, response) => {
+    const workspace = workspaceOf(request.params.id)
+    if (!workspace) return fail(response, 404, 'No such workspace')
+    if (state.workspaces.filter((entry) => entry.projectID === workspace.projectID).length < 2) return fail(response, 400, 'A project keeps at least one workspace.')
+    state.workspaces = state.workspaces.filter((entry) => entry.id !== workspace.id)
+    state.artifacts = state.artifacts.filter((artifact) => artifact.workspaceID !== workspace.id)
+    for (const session of state.sessions.filter((entry) => entry.workspaceID === workspace.id)) {
+      session.workspaceID = null
+      session.role = null
+      deps.broadcast({ type: 'session', session })
+    }
+    deps.save()
+    announce(workspace.projectID)
+    response.json({ ok: true })
+  })
+
+  /** One change to a workspace's screens, windows or cards; the whole workspace comes back. */
+  app.post('/api/workspace/:id/op', (request, response) => {
+    const workspace = workspaceOf(request.params.id)
+    if (!workspace) return fail(response, 404, 'No such workspace')
+    const body = request.body
+    const rect = (): Rect => ({ x: Number(body.x), y: Number(body.y), w: Number(body.w), h: Number(body.h) })
+    const id = String(body.id ?? '')
+    try {
+      let next: Workspace
+      switch (body.op) {
+        case 'add_screen': next = addScreen(workspace, crypto.randomUUID(), text(body.title)); break
+        case 'rename_screen': next = renameScreen(workspace, id, text(body.title)); break
+        case 'remove_screen': next = removeScreen(workspace, id); break
+        case 'move_screen': next = moveScreen(workspace, id, Number(body.index) || 0); break
+        case 'place': {
+          const kind = body.kind as WindowKind
+          if (!WINDOW_KINDS.includes(kind)) return fail(response, 400, `kind is one of ${WINDOW_KINDS.join(', ')}`)
+          const screen = workspace.screens.find((entry) => entry.id === body.screenID) ?? workspace.screens[0]
+          next = placeWindow(workspace, screen.id, { id: crypto.randomUUID(), kind, ref: body.ref == null ? null : String(body.ref) }, body.w ? rect() : undefined)
+          break
+        }
+        case 'move_window': next = setWindowRect(workspace, id, rect()); break
+        case 'raise_window': next = raiseWindow(workspace, id); break
+        case 'close_window': next = removeWindow(workspace, id); break
+        case 'window_to_screen': next = moveWindowToScreen(workspace, id, String(body.screenID)); break
+        case 'order_windows': next = orderWindows(workspace, String(body.screenID), Array.isArray(body.ids) ? body.ids.map(String) : []); break
+        case 'set_card': next = setCard(workspace, body.card ?? {}, 'person', Date.now(), crypto.randomUUID()).workspace; break
+        case 'move_card': next = moveCard(workspace, id, body.column as CardColumn, Number(body.index) || 0, 'person', Date.now()); break
+        case 'remove_card': next = removeCard(workspace, id); break
+        default: return fail(response, 400, `Unknown workspace operation: ${body.op}`)
+      }
+      response.json({ workspace: next === workspace ? workspace : commit(next) })
+    } catch (error) {
+      fail(response, 400, (error as Error).message)
+    }
+  })
+
+  /** The checkout a workspace's sessions start in when none is named: the project's own, which is never archived. */
+  const homeOf = (workspace: Workspace, worktreeID?: unknown) =>
+    (state.worktrees.find((entry) => entry.id === worktreeID && entry.projectID === workspace.projectID && !entry.isArchived)
+      ?? state.worktrees.find((entry) => entry.projectID === workspace.projectID && entry.isMain))!
+
+  /** A session made by a route of the app, then marked as this workspace's. */
+  function adopt(created: { id: string }, workspace: Workspace, role: SessionRole, title: string): Session {
+    const session = state.sessions.find((entry) => entry.id === created.id)!
+    session.workspaceID = workspace.id
+    session.role = role
+    if (title) { session.title = title; session.titleIsManual = true }
+    deps.save()
+    deps.broadcast({ type: 'session', session })
+    return session
+  }
+
+  async function newSession(workspace: Workspace, role: SessionRole, title: string, worktreeID?: unknown, newWorktree = false): Promise<Session> {
+    if (newWorktree) {
+      const created = await deps.call('POST', `/api/project/${workspace.projectID}/worktree`, {})
+      return adopt(created.session, workspace, role, title)
+    }
+    return adopt(await deps.call('POST', `/api/worktree/${homeOf(workspace, worktreeID).id}/session`, {}), workspace, role, title)
+  }
+
+  const placeOn = (workspace: Workspace, screenID: unknown, kind: WindowKind, ref: string) => {
+    const screen = workspace.screens.find((entry) => entry.id === screenID)
+    return screen ? placeWindow(workspace, screen.id, { id: crypto.randomUUID(), kind, ref }) : workspace
+  }
+
+  /** The workspace's manager, made the first time it is needed or when a fresh one is asked for. */
+  async function managerOf(workspace: Workspace, fresh: boolean, screenID?: unknown): Promise<{ session: Session; workspace: Workspace }> {
+    const current = state.sessions.find((entry) => entry.id === workspace.managerID && !entry.isArchived)
+    if (current && !fresh) return { session: current, workspace }
+    const session = await newSession(workspace, 'manager', `Manager · ${workspace.title}`)
+    const latest = workspaceOf(workspace.id)!
+    return { session, workspace: commit(placeOn({ ...latest, managerID: session.id }, screenID, 'session', session.id)) }
+  }
+
+  app.post('/api/workspace/:id/manager', guarded(async (request, response) => {
+    const workspace = workspaceOf(request.params.id)
+    if (!workspace) return fail(response, 404, 'No such workspace')
+    const fresh = !!request.body.fresh
+    const made = await managerOf(workspace, fresh, request.body.screenID)
+    // A fresh manager starts from the board, which is the point of starting fresh.
+    if (fresh) await deps.call('POST', `/api/session/${made.session.id}/send`, { text: 'You take over as manager. Read the board with workspace_board and say in at most five lines where things stand.' })
+    response.json(made)
+  }))
+
+  /** Says something to the workspace's manager, making it first if there is none. */
+  app.post('/api/workspace/:id/ask', guarded(async (request, response) => {
+    const workspace = workspaceOf(request.params.id)
+    if (!workspace) return fail(response, 404, 'No such workspace')
+    const words = text(request.body.text)
+    if (!words) return fail(response, 400, 'Say what to ask.')
+    const { session } = await managerOf(workspace, false, request.body.place === false ? undefined : request.body.screenID)
+    // "Here" and "this screen" mean the one the person is looking at.
+    const looking = workspace.screens.find((screen) => screen.id === request.body.screenID)
+    await deps.call('POST', `/api/session/${session.id}/send`, { text: looking ? `${words}\n\n(I am looking at screen "${looking.title}", id ${looking.id}.)` : words })
+    response.json({ sessionID: session.id })
+  }))
+
+  /** A sub-session on a card: in a checkout of the project or a new worktree of its own, briefed if a brief is given. */
+  app.post('/api/workspace/:id/session', guarded(async (request, response) => {
+    const workspace = workspaceOf(request.params.id)
+    if (!workspace) return fail(response, 404, 'No such workspace')
+    const body = request.body
+    const role: SessionRole = ROLES.includes(body.role) ? body.role : 'worker'
+    const title = text(body.title)
+    if (body.cardID && !workspace.cards.some((card) => card.id === body.cardID)) return fail(response, 400, `No card ${body.cardID} in this workspace.`)
+    const session = await newSession(workspace, role, title, body.worktreeID, !!body.newWorktree)
+    let next = workspaceOf(workspace.id)!
+    let cardID: string | null = null
+    if (role === 'worker' && (body.cardID || title)) {
+      const made = setCard(next, body.cardID ? { id: body.cardID, sessionID: session.id, column: 'doing' } : { title, sessionID: session.id, column: 'doing' }, 'person', Date.now(), crypto.randomUUID())
+      next = made.workspace
+      cardID = made.card.id
+    }
+    next = commit(placeOn(next, body.screenID, 'session', session.id))
+    const brief = text(body.brief)
+    if (brief) await deps.call('POST', `/api/session/${session.id}/send`, { text: brief })
+    response.json({ session, cardID, workspace: next })
+  }))
+
+  /** Brings an existing session of the project into the workspace. */
+  app.post('/api/workspace/:id/adopt', (request, response) => {
+    const workspace = workspaceOf(request.params.id)
+    if (!workspace) return fail(response, 404, 'No such workspace')
+    const session = state.sessions.find((entry) => entry.id === request.body.sessionID)
+    const projectID = state.worktrees.find((entry) => entry.id === session?.worktreeID)?.projectID
+    if (!session || projectID !== workspace.projectID) return fail(response, 404, 'No such session in this project')
+    response.json({ session: adopt(session, workspace, ROLES.includes(request.body.role) ? request.body.role : session.role ?? 'worker', '') })
+  })
+
+  /** Stops every turn in the workspace: the "stop everything" button. */
+  app.post('/api/workspace/:id/stop', guarded(async (request, response) => {
+    const workspace = workspaceOf(request.params.id)
+    if (!workspace) return fail(response, 404, 'No such workspace')
+    const running = state.sessions.filter((session) => session.workspaceID === workspace.id && deps.busy(session.id))
+    await Promise.all(running.map((session) => deps.call('POST', `/api/session/${session.id}/stop`)))
+    response.json({ stopped: running.map((session) => session.id) })
+  }))
+
+  // ---- artifacts --------------------------------------------------------------------------------
+
+  /** The fields of an artifact a request may set, checked; what was not given is left out. */
+  function artifactFields(body: any, workspace: Workspace): Partial<Artifact> {
+    const fields: Partial<Artifact> = {}
+    if (typeof body.title === 'string' && body.title.trim()) fields.title = body.title.trim()
+    if (typeof body.description === 'string') fields.description = body.description.trim()
+    if ('command' in body) fields.command = text(body.command) || null
+    if ('every' in body) {
+      const every = Number(body.every)
+      if (!Number.isFinite(every) || every < 0) throw new Error('every is seconds between runs, 0 for only when asked.')
+      fields.every = every && Math.max(5, Math.round(every))
+    }
+    if ('view' in body) {
+      if (!ARTIFACT_VIEWS.includes(body.view)) throw new Error(`view is one of ${ARTIFACT_VIEWS.join(', ')}`)
+      fields.view = body.view as ArtifactView
+    }
+    if ('worktreeID' in body) {
+      if (body.worktreeID !== null && !state.worktrees.some((entry) => entry.id === body.worktreeID && entry.projectID === workspace.projectID)) throw new Error('No such worktree in this project.')
+      fields.worktreeID = body.worktreeID
+    }
+    if ('watcherID' in body) {
+      if (body.watcherID !== null && !state.sessions.some((entry) => entry.id === body.watcherID)) throw new Error('No such session to watch it.')
+      fields.watcherID = body.watcherID
+    }
+    if (typeof body.content === 'string') fields.content = body.content
+    return fields
+  }
+
+  app.post('/api/workspace/:id/artifact', (request, response) => {
+    const workspace = workspaceOf(request.params.id)
+    if (!workspace) return fail(response, 404, 'No such workspace')
+    try {
+      const fields = artifactFields(request.body, workspace)
+      if (!fields.title) return fail(response, 400, 'An artifact needs a title.')
+      if (!fields.command && fields.content === undefined && !fields.watcherID) return fail(response, 400, 'Give a command to run, or content, or a watcher session that writes it.')
+      const artifact: Artifact = {
+        id: crypto.randomUUID(), workspaceID: workspace.id, title: fields.title, description: '', command: null, worktreeID: null,
+        every: 60, view: 'auto', watcherID: null, content: '', updatedAt: Date.now(), last: null, history: [], ...fields,
+      }
+      state.artifacts.push(artifact)
+      const next = commit(placeOn(workspace, request.body.screenID, 'artifact', artifact.id))
+      deps.broadcast({ type: 'artifact', artifact })
+      response.json({ artifact, workspace: next })
+    } catch (error) {
+      fail(response, 400, (error as Error).message)
+    }
+  })
+
+  /** What it shows now; looking at it is what makes a stale one refresh, in the background. */
+  app.get('/api/artifact/:id', (request, response) => {
+    const artifact = artifactOf(request.params.id)
+    if (!artifact) return fail(response, 404, 'No such artifact')
+    if (isDue(artifact, Date.now())) void refresh(artifact.id)
+    else if (!artifact.command) void askWatcher(artifact, false).catch(deps.report)
+    response.json({ artifact, refreshing: inflight.has(artifact.id) })
+  })
+
+  /** Runs it now and answers with the result; a watcher is asked instead and the answer comes when it writes. */
+  app.post('/api/artifact/:id/run', guarded(async (request, response) => {
+    const artifact = artifactOf(request.params.id)
+    if (!artifact) return fail(response, 404, 'No such artifact')
+    if (artifact.command) {
+      await refresh(artifact.id)
+      return response.json({ artifact: artifactOf(artifact.id) ?? artifact })
+    }
+    response.json({ artifact, asked: await askWatcher(artifact, true) })
+  }))
+
+  app.patch('/api/artifact/:id', (request, response) => {
+    const artifact = artifactOf(request.params.id)
+    if (!artifact) return fail(response, 404, 'No such artifact')
+    try {
+      const fields = artifactFields(request.body, workspaceOf(artifact.workspaceID)!)
+      // A new command's output is not the old one's.
+      const next = { ...artifact, ...fields, ...(fields.command !== undefined && fields.command !== artifact.command ? { last: null, history: [] } : {}), updatedAt: Date.now() }
+      artifactChanged(next)
+      response.json({ artifact: next })
+    } catch (error) {
+      fail(response, 400, (error as Error).message)
+    }
+  })
+
+  app.delete('/api/artifact/:id', (request, response) => {
+    const artifact = artifactOf(request.params.id)
+    if (!artifact) return fail(response, 404, 'No such artifact')
+    state.artifacts = state.artifacts.filter((entry) => entry.id !== artifact.id)
+    asked.delete(artifact.id)
+    deps.save()
+    deps.broadcast({ type: 'artifact', artifact: { ...artifact, removed: true } })
+    spacesOf(workspaceOf(artifact.workspaceID)!.projectID)
+    response.json({ ok: true })
+  })
+
+  /** Runs a command once without keeping anything: the add dialog's "Try it". */
+  app.post('/api/artifact-try', guarded(async (request, response) => {
+    const command = text(request.body.command)
+    if (!command) return fail(response, 400, 'Give a command to try.')
+    const worktree = state.worktrees.find((entry) => entry.id === request.body.worktreeID)
+    response.json({ run: await runCommand(command, worktree?.path ?? process.cwd(), deps.env()) })
+  }))
+
+  return { spacesOf, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }
+}

@@ -1,4 +1,5 @@
 import type { EngineKind, PRResult, Session } from '../../shared/types.ts'
+import type { Artifact, ArtifactRun, Workspace } from '../../shared/spaces.ts'
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
@@ -84,6 +85,25 @@ export const api = {
     json<{ board: import('../../shared/board.ts').Board; id?: string }>(`/api/project/${projectID}/board`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change) }),
   live: (projectID: string) => json<LiveMap>(`/api/project/${projectID}/live`),
+  // ---- Spaces ----
+  spaces: (projectID: string) => json<{ workspaces: Workspace[]; artifacts: Artifact[] }>(`/api/project/${projectID}/spaces`),
+  createWorkspace: (projectID: string, title: string) => post(`/api/project/${projectID}/workspace`, { title }) as Promise<{ workspace: Workspace }>,
+  patchWorkspace: (id: string, patch: { title?: string; color?: string }) =>
+    json<{ workspace: Workspace }>(`/api/workspace/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) }),
+  deleteWorkspace: (id: string) => json(`/api/workspace/${id}`, { method: 'DELETE' }),
+  workspaceOp: (id: string, change: Record<string, unknown>) => post(`/api/workspace/${id}/op`, change) as Promise<{ workspace: Workspace }>,
+  askWorkspace: (id: string, text: string, screenID?: string, place = true) => post(`/api/workspace/${id}/ask`, { text, screenID, place }) as Promise<{ sessionID: string }>,
+  workspaceManager: (id: string, fresh: boolean, screenID?: string) => post(`/api/workspace/${id}/manager`, { fresh, screenID }) as Promise<{ session: Session; workspace: Workspace }>,
+  workspaceSession: (id: string, body: Record<string, unknown>) => post(`/api/workspace/${id}/session`, body) as Promise<{ session: Session; cardID: string | null; workspace: Workspace }>,
+  adoptSession: (id: string, sessionID: string) => post(`/api/workspace/${id}/adopt`, { sessionID }),
+  stopWorkspace: (id: string) => post(`/api/workspace/${id}/stop`) as Promise<{ stopped: string[] }>,
+  createArtifact: (workspaceID: string, body: Record<string, unknown>) => post(`/api/workspace/${workspaceID}/artifact`, body) as Promise<{ artifact: Artifact; workspace: Workspace }>,
+  artifact: (id: string) => json<{ artifact: Artifact; refreshing: boolean }>(`/api/artifact/${id}`),
+  runArtifact: (id: string) => post(`/api/artifact/${id}/run`) as Promise<{ artifact: Artifact; asked?: boolean }>,
+  patchArtifact: (id: string, patch: Record<string, unknown>) =>
+    json<{ artifact: Artifact }>(`/api/artifact/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) }),
+  deleteArtifact: (id: string) => json(`/api/artifact/${id}`, { method: 'DELETE' }),
+  tryArtifact: (command: string, worktreeID: string | null) => post('/api/artifact-try', { command, worktreeID }) as Promise<{ run: ArtifactRun }>,
   /** Ends the agent process and whatever it still runs in the background; the next message resumes the thread. */
   retire: (sessionID: string) => post(`/api/session/${sessionID}/retire`),
   nameSession: (sessionID: string) =>

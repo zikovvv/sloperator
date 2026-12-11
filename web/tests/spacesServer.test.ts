@@ -1,0 +1,403 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { workspacePrompt } from '../server/spaces.ts'
+import type { AppState } from '../server/state.ts'
+import type { Session } from '../shared/types.ts'
+import type { Artifact, Workspace } from '../shared/spaces.ts'
+import { makeRepo, startHarness, type Harness } from './helpers/server.ts'
+
+let h: Harness
+let projectID = ''
+let mainID = ''
+const json = async (response: Response) => response.json()
+const until = async <T,>(read: () => Promise<T>, ok: (value: T) => boolean, what: string, ms = 20_000): Promise<T> => {
+  const deadline = Date.now() + ms
+  for (;;) {
+    const value = await read()
+    if (ok(value)) return value
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+const run = async (name: string, args: unknown = {}) => {
+  const response = await h.post(`/api/control/${name}`, args)
+  const body = await json(response)
+  return response.ok ? body.result : Promise.reject(new Error(body.error))
+}
+const spaces = async (project = projectID): Promise<{ workspaces: Workspace[]; artifacts: Artifact[] }> => json(await h.get(`/api/project/${project}/spaces`))
+const op = async (id: string, body: Record<string, unknown>) => {
+  const response = await h.post(`/api/workspace/${id}/op`, body)
+  return { status: response.status, body: await json(response) }
+}
+const appState = async () => json(await h.get('/api/state'))
+const session = async (id: string): Promise<Session> => (await appState()).sessions.find((entry: Session) => entry.id === id)
+const idle = (id: string) => until(async () => (await json(await h.get('/api/tasks'))).tasks as any[], (tasks) => !tasks.some((task) => task.sessionID === id), 'the turn to end')
+const transcript = async (id: string) => json(await h.get(`/api/transcript/${id}`)) as Promise<Array<{ role: string; text: string }>>
+
+beforeAll(async () => {
+  h = await startHarness()
+  await h.post('/api/project', { path: h.repo })
+  const state = await appState()
+  projectID = state.projects[0].id
+  mainID = state.worktrees[0].id
+})
+afterAll(async () => { await h.stop() })
+
+describe('a project\'s workspaces', () => {
+  it('start as one, "Main", with its board on the first screen', async () => {
+    const { workspaces, artifacts } = await spaces()
+    expect(workspaces).toHaveLength(1)
+    expect(workspaces[0]).toMatchObject({ projectID, title: 'Main', managerID: null, cards: [] })
+    expect(workspaces[0].screens[0].windows[0]).toMatchObject({ kind: 'board', ref: workspaces[0].id })
+    expect(artifacts).toEqual([])
+    expect((await spaces()).workspaces[0].id).toBe(workspaces[0].id)
+    expect((await h.get('/api/project/nope/spaces')).status).toBe(404)
+  })
+
+  it('are made, renamed, recoloured and removed, never the last one', async () => {
+    const made = (await json(await h.post(`/api/project/${projectID}/workspace`, { title: ' GPU training ', color: '#6aa2dc' }))).workspace
+    expect(made).toMatchObject({ title: 'GPU training', color: '#6aa2dc' })
+    const unnamed = (await json(await h.post(`/api/project/${projectID}/workspace`, { color: 'chartreuse' }))).workspace
+    expect(unnamed).toMatchObject({ title: 'Workspace 3', color: '#6fbf73' })
+    expect((await h.post('/api/project/nope/workspace', {})).status).toBe(404)
+    const renamed = (await json(await h.patch(`/api/workspace/${unnamed.id}`, { title: 'Infra', color: '#e06c75' }))).workspace
+    expect(renamed).toMatchObject({ title: 'Infra', color: '#e06c75' })
+    expect((await json(await h.patch(`/api/workspace/${unnamed.id}`, { title: '  ', color: 'x' }))).workspace).toMatchObject({ title: 'Infra', color: '#e06c75' })
+    expect((await h.patch('/api/workspace/nope', {})).status).toBe(404)
+    // A session in a removed workspace stays, outside any workspace.
+    const inside = (await json(await h.post(`/api/workspace/${unnamed.id}/session`, { title: 'Leftover', role: 'watcher' }))).session
+    expect(await session(inside.id)).toMatchObject({ workspaceID: unnamed.id, role: 'watcher', title: 'Leftover' })
+    await h.post(`/api/workspace/${unnamed.id}/artifact`, { title: 'Gone with it', content: 'x' })
+    expect((await h.del(`/api/workspace/${unnamed.id}`)).status).toBe(200)
+    expect(await session(inside.id)).toMatchObject({ workspaceID: null, role: null })
+    expect((await spaces()).artifacts.map((artifact) => artifact.title)).not.toContain('Gone with it')
+    expect((await h.del('/api/workspace/nope')).status).toBe(404)
+    await h.del(`/api/workspace/${made.id}`)
+    const last = (await spaces()).workspaces[0]
+    expect(await json(await h.del(`/api/workspace/${last.id}`))).toEqual({ error: 'A project keeps at least one workspace.' })
+  })
+})
+
+describe('screens, windows and cards', () => {
+  it('change one operation at a time and come back whole', async () => {
+    const workspace = (await spaces()).workspaces[0]
+    const id = workspace.id
+    const added = (await op(id, { op: 'add_screen', title: 'Runs' })).body.workspace as Workspace
+    const runs = added.screens[1]
+    expect(runs.title).toBe('Runs')
+    expect((await op(id, { op: 'rename_screen', id: runs.id, title: 'Training' })).body.workspace.screens[1].title).toBe('Training')
+    expect((await op(id, { op: 'move_screen', id: runs.id, index: 0 })).body.workspace.screens[0].id).toBe(runs.id)
+    await op(id, { op: 'move_screen', id: runs.id, index: 'x' })
+    const placed = (await op(id, { op: 'place', kind: 'usage', screenID: runs.id })).body.workspace as Workspace
+    const usage = placed.screens.find((screen) => screen.id === runs.id)!.windows[0]
+    expect(usage).toMatchObject({ kind: 'usage', ref: null, x: 1, y: 1 })
+    const exact = (await op(id, { op: 'place', kind: 'terminal', ref: mainID, screenID: 'unknown', x: 10, y: 20, w: 30, h: 40 })).body.workspace as Workspace
+    const terminal = exact.screens[0].windows.find((window) => window.kind === 'terminal')!
+    expect(terminal).toMatchObject({ ref: mainID, x: 10, y: 20, w: 30, h: 40 })
+    expect((await op(id, { op: 'place', kind: 'toaster' })).status).toBe(400)
+    expect((await op(id, { op: 'move_window', id: usage.id, x: 50, y: 50, w: 60, h: 20 })).body.workspace.screens[0].windows[0]).toMatchObject({ x: 40, y: 50, w: 60, h: 20 })
+    const first = exact.screens[0].windows[0]
+    expect((await op(id, { op: 'raise_window', id: first.id })).body.workspace.screens[0].windows.at(-1).id).toBe(first.id)
+    const moved = (await op(id, { op: 'window_to_screen', id: usage.id, screenID: exact.screens[1].id })).body.workspace as Workspace
+    expect(moved.screens[1].windows.at(-1)!.id).toBe(usage.id)
+    const ordered = (await op(id, { op: 'order_windows', screenID: moved.screens[1].id, ids: [usage.id] })).body.workspace as Workspace
+    expect(ordered.screens[1].windows[0].id).toBe(usage.id)
+    expect((await op(id, { op: 'order_windows', screenID: moved.screens[1].id, ids: 'nope' })).status).toBe(200)
+    expect((await op(id, { op: 'close_window', id: usage.id })).body.workspace.screens[1].windows.some((window: any) => window.id === usage.id)).toBe(false)
+    expect((await op(id, { op: 'remove_screen', id: runs.id })).body.workspace.screens).toHaveLength(1)
+    // Cards
+    const carded = (await op(id, { op: 'set_card', card: { title: 'Find the leak', detail: 'spend doubled' } })).body.workspace as Workspace
+    const card = carded.cards[0]
+    expect(card).toMatchObject({ title: 'Find the leak', detail: 'spend doubled', column: 'todo', by: 'person' })
+    expect((await op(id, { op: 'move_card', id: card.id, column: 'doing', index: 'x' })).body.workspace.cards[0].column).toBe('doing')
+    expect((await op(id, { op: 'set_card', card: { id: 'nope' } })).body).toEqual({ error: 'No card nope in this workspace.' })
+    expect((await op(id, { op: 'set_card' })).body).toEqual({ error: 'A new card needs a title.' })
+    expect((await op(id, { op: 'remove_card', id: card.id })).body.workspace.cards).toEqual([])
+    expect((await op(id, { op: 'remove_card', id: 'gone' })).status).toBe(200)
+    expect((await op(id, { op: 'juggle' })).body).toEqual({ error: 'Unknown workspace operation: juggle' })
+    expect((await h.post('/api/workspace/nope/op', { op: 'add_screen' })).status).toBe(404)
+  })
+})
+
+describe('sessions in a workspace', () => {
+  it('a manager is made the first time it is asked something, told where it is, and asked again in the same session', async () => {
+    const log = join(mkdtempSync(join(tmpdir(), 'orch-args-')), 'args.log')
+    process.env.FAKE_ARGS_LOG = log
+    try {
+      const workspace = (await spaces()).workspaces[0]
+      expect(await json(await h.post(`/api/workspace/${workspace.id}/ask`, { text: '  ' }))).toEqual({ error: 'Say what to ask.' })
+      expect((await h.post('/api/workspace/nope/ask', { text: 'x' })).status).toBe(404)
+      const { sessionID } = await json(await h.post(`/api/workspace/${workspace.id}/ask`, { text: 'What is running?', screenID: workspace.screens[0].id }))
+      expect(await session(sessionID)).toMatchObject({ workspaceID: workspace.id, role: 'manager', title: 'Manager · Main', titleIsManual: true })
+      const after = (await spaces()).workspaces[0]
+      expect(after.managerID).toBe(sessionID)
+      expect(after.screens[0].windows.some((window) => window.kind === 'session' && window.ref === sessionID)).toBe(true)
+      await idle(sessionID)
+      expect(readFileSync(log, 'utf8')).toContain('You are its manager.')
+      expect((await transcript(sessionID)).find((item) => item.role === 'user')!.text).toBe(`What is running?\n\n(I am looking at screen "Screen 1", id ${workspace.screens[0].id}.)`)
+      const again = await json(await h.post(`/api/workspace/${workspace.id}/ask`, { text: 'And now?' }))
+      expect(again.sessionID).toBe(sessionID)
+      await idle(sessionID)
+      expect((await transcript(sessionID)).filter((item) => item.role === 'user').at(-1)!.text).toBe('And now?')
+      expect((await json(await h.post(`/api/workspace/${workspace.id}/manager`, {}))).session.id).toBe(sessionID)
+      // A fresh manager starts from the board; the old one stays a session of the workspace.
+      const fresh = await json(await h.post(`/api/workspace/${workspace.id}/manager`, { fresh: true }))
+      expect(fresh.session.id).not.toBe(sessionID)
+      expect(fresh.workspace.managerID).toBe(fresh.session.id)
+      await until(() => transcript(fresh.session.id), (items) => items.some((item) => item.role === 'user' && item.text.includes('You take over as manager')), 'the hand-over')
+      await idle(fresh.session.id)
+      expect((await h.post('/api/workspace/nope/manager', {})).status).toBe(404)
+      // Asked from a screen without putting the new manager there.
+      const quiet = (await json(await h.post(`/api/project/${projectID}/workspace`, { title: 'Quiet' }))).workspace as Workspace
+      const asked = await json(await h.post(`/api/workspace/${quiet.id}/ask`, { text: 'hi', screenID: quiet.screens[0].id, place: false }))
+      expect((await spaces()).workspaces.find((entry) => entry.id === quiet.id)!.screens[0].windows.map((window) => window.kind)).toEqual(['board'])
+      await idle(asked.sessionID)
+      expect((await h.del(`/api/workspace/${quiet.id}`)).status).toBe(200)
+    } finally {
+      delete process.env.FAKE_ARGS_LOG
+    }
+  })
+
+  it('a sub-session gets a card in Doing, a window, a brief, and a checkout of its own when asked', async () => {
+    const workspace = (await spaces()).workspaces[0]
+    const id = workspace.id
+    const made = await json(await h.post(`/api/workspace/${id}/session`, { title: 'Profile the loader', brief: 'Find why it is slow.', screenID: workspace.screens[0].id, role: 'boss' }))
+    expect(made.session).toMatchObject({ role: 'worker', title: 'Profile the loader', worktreeID: mainID })
+    expect(made.workspace.cards.find((card: any) => card.id === made.cardID)).toMatchObject({ title: 'Profile the loader', column: 'doing', sessionID: made.session.id })
+    expect(made.workspace.screens[0].windows.some((window: any) => window.ref === made.session.id)).toBe(true)
+    await until(() => transcript(made.session.id), (items) => items.some((item) => item.text === 'Find why it is slow.'), 'the brief')
+    await idle(made.session.id)
+    // On an existing card, in a new worktree, with no brief.
+    const { workspace: carded } = await op(id, { op: 'set_card', card: { title: 'Bench it' } }).then((reply) => reply.body)
+    const card = carded.cards.at(-1)
+    const own = await json(await h.post(`/api/workspace/${id}/session`, { cardID: card.id, newWorktree: true }))
+    expect(own.session.worktreeID).not.toBe(mainID)
+    expect(own.cardID).toBe(card.id)
+    expect(own.workspace.cards.find((entry: any) => entry.id === card.id)).toMatchObject({ column: 'doing', sessionID: own.session.id })
+    expect(await transcript(own.session.id)).toEqual([])
+    // A worker with neither title nor card gets no card; a watcher never does.
+    expect((await json(await h.post(`/api/workspace/${id}/session`, { worktreeID: mainID }))).cardID).toBeNull()
+    expect((await json(await h.post(`/api/workspace/${id}/session`, { title: 'Watch', role: 'watcher' }))).cardID).toBeNull()
+    expect(await json(await h.post(`/api/workspace/${id}/session`, { cardID: 'nope' }))).toEqual({ error: 'No card nope in this workspace.' })
+    expect((await h.post('/api/workspace/nope/session', {})).status).toBe(404)
+  })
+
+  it('an existing session is brought in, and everything at work in the workspace is stopped at once', async () => {
+    const workspace = (await spaces()).workspaces[0]
+    const outside = await json(await h.post(`/api/worktree/${mainID}/session`, {}))
+    expect((await json(await h.post(`/api/workspace/${workspace.id}/adopt`, { sessionID: outside.id }))).session).toMatchObject({ workspaceID: workspace.id, role: 'worker' })
+    expect((await json(await h.post(`/api/workspace/${workspace.id}/adopt`, { sessionID: outside.id, role: 'watcher' }))).session.role).toBe('watcher')
+    expect((await json(await h.post(`/api/workspace/${workspace.id}/adopt`, { sessionID: outside.id, role: 'x' }))).session.role).toBe('watcher')
+    expect((await h.post(`/api/workspace/${workspace.id}/adopt`, { sessionID: 'nope' })).status).toBe(404)
+    expect((await h.post('/api/workspace/nope/adopt', {})).status).toBe(404)
+    await h.post(`/api/session/${outside.id}/send`, { text: 'STALL' })
+    await until(async () => (await json(await h.get('/api/tasks'))).tasks as any[], (tasks) => tasks.some((task) => task.sessionID === outside.id), 'the stalled turn')
+    expect(await json(await h.post(`/api/workspace/${workspace.id}/stop`, {}))).toEqual({ stopped: [outside.id] })
+    await idle(outside.id)
+    expect((await h.post('/api/workspace/nope/stop', {})).status).toBe(404)
+  })
+
+  it('say why a session could not be made, and go with their project', async () => {
+    const other = makeRepo()
+    await h.post('/api/project', { path: other })
+    const otherID = (await appState()).projects.find((entry: any) => entry.path === other).id
+    const workspace = (await spaces(otherID)).workspaces[0]
+    rmSync(other, { recursive: true, force: true })
+    const failed = await h.post(`/api/workspace/${workspace.id}/session`, { title: 'x', newWorktree: true })
+    expect(failed.status).toBe(400)
+    expect((await json(failed)).error).toBeTruthy()
+    // Removing the project takes its workspaces and artifacts with it.
+    await h.post(`/api/workspace/${workspace.id}/artifact`, { title: 'Orphan', content: 'x' })
+    await h.del(`/api/project/${otherID}`)
+    expect((await h.get(`/api/project/${otherID}/spaces`)).status).toBe(404)
+    expect((await spaces()).artifacts.some((artifact) => artifact.title === 'Orphan')).toBe(false)
+  })
+})
+
+describe('artifacts', () => {
+  it('run their command when looked at, refresh only when due, and track a number over time', async () => {
+    const workspace = (await spaces()).workspaces[0]
+    const bad = async (body: Record<string, unknown>) => json(await h.post(`/api/workspace/${workspace.id}/artifact`, body))
+    expect(await bad({ command: 'date' })).toEqual({ error: 'An artifact needs a title.' })
+    expect(await bad({ title: 'Nothing' })).toEqual({ error: 'Give a command to run, or content, or a watcher session that writes it.' })
+    expect(await bad({ title: 'x', every: -1, command: 'date' })).toEqual({ error: 'every is seconds between runs, 0 for only when asked.' })
+    expect(await bad({ title: 'x', view: 'hologram', command: 'date' })).toEqual({ error: 'view is one of auto, table, chart, number, text, markdown, html' })
+    expect(await bad({ title: 'x', worktreeID: 'nope', command: 'date' })).toEqual({ error: 'No such worktree in this project.' })
+    expect(await bad({ title: 'x', watcherID: 'nope' })).toEqual({ error: 'No such session to watch it.' })
+    expect((await h.post('/api/workspace/nope/artifact', { title: 'x' })).status).toBe(404)
+
+    const made = await json(await h.post(`/api/workspace/${workspace.id}/artifact`, {
+      title: ' Spend ', description: 'What the pods cost', command: 'echo 4.25', every: 2, view: 'number', worktreeID: mainID, screenID: workspace.screens[0].id,
+    }))
+    expect(made.artifact).toMatchObject({ title: 'Spend', description: 'What the pods cost', command: 'echo 4.25', every: 5, view: 'number', worktreeID: mainID, last: null })
+    expect(made.workspace.screens[0].windows.some((window: any) => window.kind === 'artifact' && window.ref === made.artifact.id)).toBe(true)
+    const look = async () => json(await h.get(`/api/artifact/${made.artifact.id}`))
+    const first = await look()
+    expect(first.refreshing).toBe(true)
+    const ran = await until(look, (value) => !!value.artifact.last, 'the first run')
+    expect(ran.artifact.last).toMatchObject({ ok: true, output: '4.25\n' })
+    expect(ran.artifact.history).toHaveLength(1)
+    expect(ran.artifact.history[0][1]).toBe(4.25)
+    expect((await look()).artifact.last.at).toBe(ran.artifact.last.at)   // not due again yet
+    const forced = await json(await h.post(`/api/artifact/${made.artifact.id}/run`, {}))
+    expect(forced.artifact.history).toHaveLength(2)
+
+    // A failed run keeps the history; a new command starts it over.
+    await h.patch(`/api/artifact/${made.artifact.id}`, { command: 'echo nope >&2; exit 1', every: 0 })
+    const failed = await json(await h.post(`/api/artifact/${made.artifact.id}/run`, {}))
+    expect(failed.artifact).toMatchObject({ every: 0, history: [], last: { ok: false, output: 'nope' } })
+    const kept = await json(await h.patch(`/api/artifact/${made.artifact.id}`, { title: 'Spend now', worktreeID: null }))
+    expect(kept.artifact).toMatchObject({ title: 'Spend now', worktreeID: null, last: { ok: false } })
+    expect(await json(await h.patch(`/api/artifact/${made.artifact.id}`, { view: 'nope' }))).toEqual({ error: 'view is one of auto, table, chart, number, text, markdown, html' })
+    expect((await h.patch('/api/artifact/nope', {})).status).toBe(404)
+    expect((await h.get('/api/artifact/nope')).status).toBe(404)
+    expect((await h.post('/api/artifact/nope/run', {})).status).toBe(404)
+  })
+
+  it('removed while running are not brought back, and windows showing them go', async () => {
+    const workspace = (await spaces()).workspaces[0]
+    const { artifact } = await json(await h.post(`/api/workspace/${workspace.id}/artifact`, { title: 'Slow', command: 'sleep 0.5; echo done', screenID: workspace.screens[0].id }))
+    expect((await json(await h.get(`/api/artifact/${artifact.id}`))).refreshing).toBe(true)
+    expect((await json(await h.get(`/api/artifact/${artifact.id}`))).refreshing).toBe(true)   // one run at a time
+    const forced = h.post(`/api/artifact/${artifact.id}/run`, {})   // waits for the run under way
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect((await h.del(`/api/artifact/${artifact.id}`)).status).toBe(200)
+    expect((await json(await forced)).artifact).toMatchObject({ id: artifact.id, last: null })
+    const after = await spaces()
+    expect(after.artifacts.some((entry) => entry.id === artifact.id)).toBe(false)
+    expect(after.workspaces[0].screens[0].windows.some((window) => window.ref === artifact.id)).toBe(false)
+    expect((await h.del(`/api/artifact/${artifact.id}`)).status).toBe(404)
+  })
+
+  it('written by an agent ask their watcher to refresh, once per interval and never mid-turn', async () => {
+    const workspace = (await spaces()).workspaces[0]
+    const watcher = (await json(await h.post(`/api/workspace/${workspace.id}/session`, { title: 'Recapper', role: 'watcher' }))).session
+    const { artifact } = await json(await h.post(`/api/workspace/${workspace.id}/artifact`, {
+      title: 'Where were we', description: 'a five-line recap', watcherID: watcher.id, every: 5, view: 'markdown',
+    }))
+    expect(artifact).toMatchObject({ command: null, content: '', every: 5 })
+    const asks = async () => (await transcript(watcher.id)).filter((item) => item.role === 'user' && item.text.startsWith('Refresh the artifact "Where were we"')).length
+    await h.get(`/api/artifact/${artifact.id}`)   // just made: not stale yet
+    expect(await asks()).toBe(0)
+    const run = await json(await h.post(`/api/artifact/${artifact.id}/run`, {}))
+    expect(run.asked).toBe(true)
+    await until(asks, (count) => count === 1, 'the refresh request')
+    expect((await json(await h.post(`/api/artifact/${artifact.id}/run`, {}))).asked).toBe(false)   // its turn is still on, or just was
+    await idle(watcher.id)
+    await h.get(`/api/artifact/${artifact.id}`)   // asked a moment ago
+    expect(await asks()).toBe(1)
+    const written = await json(await h.patch(`/api/artifact/${artifact.id}`, { content: '# All quiet', every: 0, description: '' }))
+    expect(written.artifact).toMatchObject({ content: '# All quiet', every: 0, description: '' })
+    await h.get(`/api/artifact/${artifact.id}`)   // only on request now
+    expect(await asks()).toBe(1)
+    expect((await json(await h.post(`/api/artifact/${artifact.id}/run`, {}))).asked).toBe(true)
+    await until(() => transcript(watcher.id), (items) => items.some((item) => item.text.includes('): bring it up to date.')), 'a refresh with no description')
+    await idle(watcher.id)
+    await h.patch(`/api/session/${watcher.id}`, { isArchived: true })
+    expect((await json(await h.post(`/api/artifact/${artifact.id}/run`, {}))).asked).toBe(false)
+    await h.patch(`/api/artifact/${artifact.id}`, { watcherID: null })
+    expect((await json(await h.post(`/api/artifact/${artifact.id}/run`, {}))).asked).toBe(false)
+  })
+
+  it('can be tried before they are made', async () => {
+    expect((await json(await h.post('/api/artifact-try', { command: 'pwd', worktreeID: mainID }))).run).toMatchObject({ ok: true })
+    expect((await json(await h.post('/api/artifact-try', { command: 'echo here' }))).run.output).toBe('here\n')
+    expect(await json(await h.post('/api/artifact-try', { command: ' ' }))).toEqual({ error: 'Give a command to try.' })
+  })
+})
+
+describe('what a workspace session is told', () => {
+  const state = { workspaces: [{ id: 'w1', title: 'Infra' }] } as unknown as AppState
+  const as = (role: Session['role'], workspaceID: string | null = 'w1') => workspacePrompt(state, { workspaceID, role } as Session)
+  it('names the workspace and the board, and what its role is for', () => {
+    expect(as('manager')).toContain('You are its manager.')
+    expect(as('watcher')).toContain('You keep artifacts current.')
+    expect(as('worker')).toContain('Keep your own card current with set_card')
+    expect(as('worker')).toContain('"Infra" (id w1)')
+    expect(as('worker', 'gone')).toBe('')
+    expect(as(null, null)).toBe('')
+  })
+})
+
+describe('agents driving Spaces', () => {
+  it('list workspaces, read and write the board, make and change artifacts, place windows and start sub-sessions', async () => {
+    const listed = await run('list_workspaces', { project: projectID })
+    expect(listed[0]).toMatchObject({ title: 'Main', cards: { todo: expect.any(Number) } })
+    const card = await run('set_card', { workspace: 'Main', title: 'Check spend', detail: 'pods up 3h', column: 'review' })
+    expect(card).toMatchObject({ column: 'review', title: 'Check spend' })
+    expect(await run('set_card', { workspace: 'Main', card: card.card, column: 'done', detail: 'all stopped', session: 'none', title: 'Spend checked' })).toMatchObject({ column: 'done', title: 'Spend checked' })
+    const sessions = (await appState()).sessions as Session[]
+    const owner = sessions.find((entry) => entry.title === 'Recapper')!
+    expect(await run('set_card', { workspace: 'Main', card: card.card.slice(0, 6), session: owner.id })).toMatchObject({ card: card.card })
+    const board = await run('workspace_board', { workspace: 'Main' })
+    expect(board).toContain('Workspace "Main"')
+    expect(board).toContain('Spend checked — Recapper: all stopped')
+    expect(board).toMatch(/Artifacts \(\d+\)/)
+
+    const made = await run('add_artifact', { workspace: 'Main', title: 'Pods', command: 'echo \'[{"pod":"a"}]\'', every: 30, view: 'table', worktree: mainID, screen: '1' })
+    expect(made).toMatchObject({ title: 'Pods', every: 30, view: 'table', command: 'echo \'[{"pod":"a"}]\'' })
+    const note = await run('add_artifact', { workspace: 'Main', title: 'Notes', content: '# hi', watcher: owner.id, description: 'notes' })
+    expect(note).toMatchObject({ command: null, watcher: owner.id })
+    expect(await run('workspace_board', { workspace: 'Main' })).toContain('Pods (every 30s)')
+    expect(await run('workspace_board', { workspace: 'Main' })).toContain('Notes (written by an agent)')
+    await h.post(`/api/artifact/${made.id}/run`, {})
+    expect((await run('list_workspaces', { project: projectID }))[0].artifacts.find((entry: any) => entry.id === made.id).last).toMatchObject({ ok: true })
+    expect(await run('update_artifact', { artifact: 'Notes', content: '# updated', title: 'Notes 2', every: 0 })).toMatchObject({ title: 'Notes 2', every: 0 })
+    await expect(run('add_artifact', { workspace: 'Main', title: 'x', content: 'y', screen: 'Nowhere' })).rejects.toThrow('No screen "Nowhere" in Main: there are 1 Screen 1')
+    await expect(run('add_artifact', { workspace: 'Main', title: 'x', content: 'y', watcher: 'me' })).rejects.toThrow('Say which session')
+
+    const placed = await run('place_window', { workspace: 'Main', kind: 'artifact', item: 'Pods', new_screen: 'Infra' })
+    expect(placed).toMatchObject({ screen: 'Infra', windows: 1 })
+    expect(await run('place_window', { workspace: 'Main', kind: 'session', item: owner.id, screen: 'infra' })).toMatchObject({ windows: 2 })
+    expect(await run('place_window', { workspace: 'Main', kind: 'review', item: mainID, screen: '2' })).toMatchObject({ windows: 3 })
+    expect(await run('place_window', { workspace: 'Main', kind: 'board', screen: 2 })).toMatchObject({ windows: 4 })
+    expect(await run('place_window', { workspace: 'Main', kind: 'usage', screen: 2 })).toMatchObject({ windows: 5 })
+
+    const sub = await run('start_subsession', { workspace: 'Main', title: 'Kill idle pods', brief: 'Stop pods idle for an hour.', worktree: mainID })
+    expect(sub).toMatchObject({ title: 'Kill idle pods', card: expect.any(String) })
+    await idle(sub.session)
+    const onCard = await run('start_subsession', { workspace: 'Main', title: 'Again', card: 'Kill idle pods', role: 'watcher' })
+    expect(onCard.card).toBeNull()
+    expect(await run('remove_artifact', { artifact: 'Pods' })).toEqual({ removed: made.id })
+    await expect(run('remove_artifact', { artifact: 'Pods' })).rejects.toThrow('No artifact matches "Pods"')
+
+    const created = await run('create_workspace', { project: projectID, title: 'Research' })
+    expect(created).toMatchObject({ title: 'Research' })
+    await expect(run('workspace_board', {})).rejects.toThrow('Say which workspace: ')
+    const listed2 = await run('list_workspaces', { project: projectID })
+    expect(listed2.find((entry: any) => entry.title === 'Research').manager).toBeNull()
+    expect(listed2.find((entry: any) => entry.title === 'Main').screens[1].windows).toContain('usage')   // no ref, nothing after the kind
+    expect((await h.del(`/api/workspace/${created.id}`)).status).toBe(200)
+    expect(await run('workspace_board', {})).toContain('Workspace "Main"')   // the only one: no need to name it
+    expect(await run('get_settings')).toMatchObject({ spacesMode: false })
+    expect(await run('update_settings', { spacesMode: true })).toEqual({ mapMode: false, spacesMode: true, visualAnswers: false })
+    await run('update_settings', { spacesMode: false })
+  })
+
+  it('from inside a session: its own workspace by default; a command asks the person, content does not', async () => {
+    const workspace = (await spaces()).workspaces.find((entry) => entry.title === 'Main')!
+    const { session: worker } = await json(await h.post(`/api/workspace/${workspace.id}/session`, { title: 'Inside' }))
+    await h.patch(`/api/session/${worker.id}`, { accessMode: 'edits' })
+    await h.post(`/api/session/${worker.id}/send`, { text: 'SIDEBAR add_artifact {"title":"From inside","content":"# written"}' })
+    await until(async () => (await spaces()).artifacts, (artifacts) => artifacts.some((artifact) => artifact.title === 'From inside' && artifact.workspaceID === workspace.id), 'the free artifact')
+    await idle(worker.id)
+    await h.post(`/api/session/${worker.id}/send`, { text: 'SIDEBAR update_artifact {"artifact":"From inside","content":"# again"}' })
+    await until(async () => (await spaces()).artifacts, (artifacts) => artifacts.some((artifact) => artifact.content === '# again'), 'the free update')
+    await idle(worker.id)
+    // A call with no arguments at all is still free, and says what is missing.
+    await h.post(`/api/session/${worker.id}/send`, { text: 'SIDEBAR update_artifact null' })
+    await until(() => transcript(worker.id), (items) => items.some((item) => item.text.includes('FAILED: ')), 'the refused call')
+    await idle(worker.id)
+    expect((await transcript(worker.id)).some((item) => item.role === 'permission')).toBe(false)
+    await h.post(`/api/session/${worker.id}/send`, { text: 'SIDEBAR add_artifact {"title":"Runs a command","command":"date"}' })
+    const items = await until(() => transcript(worker.id), (list) => list.some((item) => item.role === 'permission'), 'the approval card')
+    expect(items.find((item) => item.role === 'permission')!.text).toContain('add_artifact')
+    await h.post(`/api/session/${worker.id}/stop`, {})
+    await idle(worker.id)
+    await h.post(`/api/session/${worker.id}/send`, { text: 'SIDEBAR workspace_board {}' })
+    await until(() => transcript(worker.id), (list) => list.some((item) => item.role === 'assistant' && item.text.includes('DID: Workspace "Main"\nTo do')), 'its own board')
+    await idle(worker.id)
+  })
+})

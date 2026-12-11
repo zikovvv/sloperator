@@ -25,6 +25,7 @@ import type { PRRow, Session, TranscriptItem, Worktree } from '../shared/types.t
 import { mergeTranscript } from './lib/transcript.ts'
 import { quiet } from './lib/quiet.ts'
 import { MapView } from './components/map/MapView.tsx'
+import { SpacesView } from './components/spaces/SpacesView.tsx'
 import type { Board } from '../shared/board.ts'
 import type { LiveMap } from './lib/api.ts'
 
@@ -70,13 +71,14 @@ export default function App() {
   // The map switch lives in Settings; the dialog says when it is flipped, so the layout changes at once.
   // Remembered so the first paint is already the right layout; null until the server has said.
   const [mapMode, setMapMode] = useStoredValue<boolean | null>('orchestrator.mapMode', null)
+  const [spacesMode, setSpacesMode] = useStoredValue<boolean>('orchestrator.spacesMode', false)
   useEffect(() => {
-    const apply = (next: { mapMode?: boolean }) => setMapMode(!!next.mapMode)
+    const apply = (next: { mapMode?: boolean; spacesMode?: boolean }) => { setMapMode(!!next.mapMode); setSpacesMode(!!next.spacesMode) }
     void api.settings().then(apply).catch(quiet)
-    const onSettings = (event: Event) => apply((event as CustomEvent<{ mapMode?: boolean }>).detail)
+    const onSettings = (event: Event) => apply((event as CustomEvent<{ mapMode?: boolean; spacesMode?: boolean }>).detail)
     window.addEventListener('orchestrator:settings', onSettings)
     return () => window.removeEventListener('orchestrator:settings', onSettings)
-  }, [setMapMode])
+  }, [setMapMode, setSpacesMode])
   const [mapProjectID, setMapProjectID] = useStoredValue<string | null>('orchestrator.mapProject', null)
   const [mapMenu, setMapMenu] = useState(false)
   const [addingProject, setAddingProject] = useState(false)
@@ -115,12 +117,12 @@ export default function App() {
     if (sessionID && !store.sessions.some((entry) => entry.id === sessionID)) { setSessionID(null); return }
     if (worktreeID && !store.worktrees.some((entry) => entry.id === worktreeID)) { setWorktreeID(null); return }
     if (worktree?.isArchived) { setSessionID(null); setWorktreeID(null); return }
-    if (sessionID || worktreeID || mapMode !== false) return   // the map is a place of its own: nothing opens by itself
+    if (sessionID || worktreeID || mapMode !== false || spacesMode) return   // the map and Spaces are places of their own: nothing opens by itself
     const shown = new Set(store.worktrees.filter((entry) => !entry.isArchived).map((entry) => entry.id))
     const session = store.sessions.find((entry) => !entry.isArchived && shown.has(entry.worktreeID))
     if (session) { setSessionID(session.id); return }
     if (shown.size) setWorktreeID([...shown][0])
-  }, [store.sessions, store.worktrees, sessionID, worktreeID, worktree, mapMode])
+  }, [store.sessions, store.worktrees, sessionID, worktreeID, worktree, mapMode, spacesMode])
 
   // The map shows one project; its board comes once from the server, then by the socket as it changes.
   // Projects by recency: the last one opened first, then the newest added; both menus list them the same way.
@@ -150,7 +152,8 @@ export default function App() {
     const timer = setInterval(load, 2000)
     return () => { active = false; clearInterval(timer) }
   }, [mapMode, mapProject])
-  const mapWindow = mapMode && (tab !== 'sessions' || (!!session && !!worktree))
+  // Spaces shows a session in the full window only; its other views are windows of their own.
+  const mapWindow = spacesMode ? tab === 'sessions' && !!session && !!worktree : mapMode && (tab !== 'sessions' || (!!session && !!worktree))
   const closeWindow = useCallback(() => { setSessionID(null); setWorktreeID(null); setTab('sessions') }, [])
 
   useEffect(() => {
@@ -556,6 +559,37 @@ export default function App() {
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       <Toasts />
     </>)
+
+  if (spacesMode) {
+    return (
+      <div className="relative h-full w-full overflow-hidden" data-testid="spaces-shell">
+        {mapProject ? (
+          <SpacesView key={mapProject.id} project={mapProject} projects={byRecency} worktrees={store.worktrees} sessions={store.sessions}
+                      running={store.running} asking={store.asking} transcripts={store.transcripts} connected={store.connected} skills={skills} density={density}
+                      storeWorkspaces={store.workspaces[mapProject.id]} storeArtifacts={store.artifacts}
+                      onSwitchProject={(id) => { setMapProjectID(id); closeWindow() }} onAddProject={() => setAddingProject(true)}
+                      onOpenSession={openSession} onSettings={() => setSettingsOpen(true)} onChanged={refresh} />
+        ) : (
+          <div className="grid h-full place-items-center text-ink-500">
+            <button className="btn-primary" onClick={() => setAddingProject(true)}>+ Add a project</button>
+          </div>)}
+        {addingProject && (
+          <FolderPicker title="Add project" onCancel={() => setAddingProject(false)}
+                        onPick={(path) => {
+                          setAddingProject(false)
+                          void api.addProject(path).then((added: { id: string }) => { setMapProjectID(added.id); closeWindow(); refresh() }).catch(reportError)
+                        }} />)}
+        {mapWindow && (
+          <div className="map-window z-40" data-testid="map-window">
+            <div className="flex items-center gap-2 border-b border-ink-800/80 px-3 py-1.5 text-[12px] text-ink-300">
+              <span className="truncate">{[mapProject?.name, worktree?.name, session?.title].join(' › ')}</span>
+              <button className="icon-button ml-auto" aria-label="Back to the workspace" title="Back to the workspace (Esc)" onClick={closeWindow}>✕</button>
+            </div>
+            <div className="flex min-h-0 flex-1">{mainPane}</div>
+          </div>)}
+        {overlays}
+      </div>)
+  }
 
   if (mapMode) {
     const TABS: Array<[Tab, string]> = [['infra', 'Claude Infra'], ['usage', 'Usage'], ['prs', 'Pull Requests'], ['github', 'GitHub'], ['tasks', 'Tasks']]

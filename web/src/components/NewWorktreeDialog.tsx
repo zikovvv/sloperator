@@ -281,9 +281,21 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
            onClick={(event) => event.stopPropagation()}>
         <h2 className="mb-3 text-[14px] font-semibold">Settings</h2>
 
+        <div className="label">Interface</div>
+        <div className="mb-3 mt-1 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Interface">
+          {([['classic', 'Classic', 'Worktrees on the left, the chat and the review beside them.'],
+             ['map', 'Map', 'Every project as a map: folders, sessions, pull requests and notes on a canvas.'],
+             ['spaces', 'Spaces', 'Workspaces with a board, a manager and screens of windows: sessions, live artifacts, reviews.']] as const).map(([id, title, hint]) => {
+            const current = settings.spacesMode ? 'spaces' : settings.mapMode ? 'map' : 'classic'
+            return (
+              <button key={id} role="radio" aria-checked={current === id} onClick={() => save({ mapMode: id === 'map', spacesMode: id === 'spaces' })}
+                      className={`rounded-xl border p-3 text-left transition-colors ${current === id ? 'border-accent/60 bg-accent/10' : 'border-ink-700 hover:border-ink-500'}`}>
+                <span className="block text-[13px] font-semibold">{title}</span><span className="block text-[11px] text-ink-400">{hint}</span>
+              </button>)
+          })}
+        </div>
         <div className="mb-4 grid grid-cols-2 gap-3">
-          {([['mapMode', 'Map', 'Every project as a map: folders, sessions, pull requests and notes on a canvas, nothing else on screen.'],
-             ['visualAnswers', 'Visual answers', 'Claude answers in tables, diagrams and one-line elements instead of prose.']] as const).map(([key, title, hint]) => (
+          {([['visualAnswers', 'Visual answers', 'Claude answers in tables, diagrams and one-line elements instead of prose.']] as const).map(([key, title, hint]) => (
             <label key={key} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${settings[key] ? 'border-accent/60 bg-accent/10' : 'border-ink-700 hover:border-ink-500'}`}>
               <input type="checkbox" className="mt-0.5 h-5 w-9 cursor-pointer appearance-none rounded-full bg-ink-700 transition-colors checked:bg-accent before:block before:h-4 before:w-4 before:translate-x-0.5 before:translate-y-0.5 before:rounded-full before:bg-white before:transition-transform checked:before:translate-x-[18px]"
                      role="switch" aria-checked={!!settings[key]} aria-label={title} checked={!!settings[key]}

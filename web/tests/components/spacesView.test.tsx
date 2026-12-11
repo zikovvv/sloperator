@@ -1,0 +1,473 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Artifact, SpaceWindow, Workspace } from '../../shared/spaces.ts'
+import type { Project, Session, Worktree } from '../../shared/types.ts'
+
+beforeEach(() => { vi.resetModules(); localStorage.clear() })
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+const project: Project = { id: 'p', name: 'acme', path: '/acme', isGit: true, isExpanded: true, worktreeGroups: ['main'] }
+const worktrees: Worktree[] = [
+  { id: 'w', projectID: 'p', name: 'acme', path: '/acme', branch: 'main', baseBranch: null, isMain: true, isExpanded: true },
+  { id: 'w2', projectID: 'p', name: 'Runs', path: '/wt/runs', branch: 'runs', baseBranch: 'main', isMain: false, isExpanded: true },
+  { id: 'w3', projectID: 'p', name: 'Old', path: '/wt/old', branch: 'old', baseBranch: 'main', isMain: false, isExpanded: true, isArchived: true },
+]
+const sessionOf = (id: string, title: string, over: Partial<Session> = {}): Session => ({
+  id, worktreeID: 'w', title, engine: 'claude', accessMode: 'edits', steeringMode: 'queue', model: null, effort: null,
+  claudeSessionID: null, codexThreadID: null, isPinned: false, isArchived: false, totalCostUSD: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, ...over,
+})
+const sessions = [
+  sessionOf('m', 'Manager · Main', { workspaceID: 'ws', role: 'manager', totalCostUSD: 1.25 }),
+  sessionOf('s1', 'Sweeper', { workspaceID: 'ws', role: null, worktreeID: 'w2' }),
+  sessionOf('s2', 'Infra fixer', { workspaceID: 'ws2', role: null }),
+  sessionOf('s3', 'Loose', {}),
+  sessionOf('s4', 'Lost elsewhere', { workspaceID: 'gone' }),
+  sessionOf('old', 'Archived', { isArchived: true }),
+]
+const artifact = (id: string, over: Partial<Artifact> = {}): Artifact => ({
+  id, workspaceID: 'ws', title: `Art ${id}`, description: '', command: 'echo 1', worktreeID: null, every: 30, view: 'auto', watcherID: null, content: '',
+  updatedAt: 1, last: { at: Date.now(), ok: true, output: `output of ${id}`, exitCode: 0, ms: 1 }, history: [], ...over,
+})
+const win = (id: string, kind: SpaceWindow['kind'], ref: string | null): SpaceWindow => ({ id, kind, ref, x: 1, y: 1, w: 30, h: 30 })
+const workspaceOf = (over: Partial<Workspace> = {}): Workspace => ({
+  id: 'ws', projectID: 'p', title: 'Main', color: '#e08a45', managerID: 'm', createdAt: 1, cards: [{ id: 'c1', title: 'Sweep', detail: '', column: 'doing', sessionID: 's1', updatedAt: 1, by: 'person' }],
+  screens: [
+    { id: 'sc1', title: 'Screen 1', windows: [
+      win('b', 'board', 'ws'), win('ses', 'session', 'm'), win('art', 'artifact', 'a1'), win('agent', 'artifact', 'a2'), win('term', 'terminal', 'w2'), win('rev', 'review', 'w2'),
+      win('prs', 'prs', null), win('use', 'usage', null), win('tasks', 'tasks', null),
+      win('gs', 'session', 'nope'), win('ga', 'artifact', 'nope'), win('gt', 'terminal', 'nope'), win('gr', 'review', 'nope'),
+    ] },
+    { id: 'sc2', title: 'Runs', windows: [] },
+  ], ...over,
+})
+const second: Workspace = { ...workspaceOf(), id: 'ws2', title: 'Infra', color: '#6aa2dc', managerID: null, cards: [], screens: [{ id: 'x1', title: 'Screen 1', windows: [] }] }
+
+let quotes: any[] = []
+async function mount(over: Record<string, any> = {}, impl: Record<string, any> = {}) {
+  const calls: Array<[string, any[]]> = []
+  const defaults: Record<string, any> = {
+    spaces: async () => ({ workspaces: [workspaceOf(), second], artifacts: [artifact('a1'), artifact('a2', { command: null, content: 'agent text that is long', view: 'markdown' }), artifact('a3', { every: 0 }), artifact('other', { workspaceID: 'elsewhere' })] }),
+    createWorkspace: async () => ({ workspace: { id: 'ws3' } }),
+    stopWorkspace: async () => ({ stopped: ['m'] }),
+    artifact: async () => ({ refreshing: false }),
+  }
+  const api = new Proxy({}, { get: (_t, key: string) => (...args: any[]) => { calls.push([key, args]); return (impl[key] ?? defaults[key])?.(...args) ?? Promise.resolve({}) } })
+  vi.doMock('../../src/lib/api.ts', () => ({ api }))
+  vi.doMock('../../src/store.ts', () => ({ loadTranscript: async () => [] }))
+  vi.doMock('../../src/components/Chat.tsx', () => ({ Chat: (props: any) => (
+    <div data-testid="chat">{props.session.title}<button onClick={() => props.onOpenFile('a.py')}>open-file</button><button onClick={props.onContinue}>continue</button>
+      <button onClick={() => { props.onRemoveComment('x'); props.onClearComments() }}>comments</button></div>) }))
+  vi.doMock('../../src/components/ReviewPanel.tsx', () => ({ ReviewPanel: (props: any) => (
+    <div data-testid="review"><button onClick={() => props.onQuote('> quoted')}>quote</button>
+      <button onClick={() => props.onAddComment({ id: 'c', file: 'a.py', line: 3, snippet: 'x = 1', body: 'why?' })}>comment</button></div>) }))
+  vi.doMock('../../src/components/TerminalDrawer.tsx', () => ({ TerminalDrawer: (props: any) => <div data-testid="terminal"><button onClick={props.onClose}>close-terminal</button></div> }))
+  vi.doMock('../../src/components/PullRequests.tsx', () => ({ PullRequestsTab: (props: any) => <div data-testid="prs"><button onClick={() => props.onOpenSession('s3')}>pr-session</button></div> }))
+  vi.doMock('../../src/components/Tabs.tsx', () => ({ UsageTab: () => <div data-testid="usage" /> }))
+  vi.doMock('../../src/components/TasksTab.tsx', () => ({ TasksTab: (props: any) => (
+    <div data-testid="tasks"><button onClick={() => props.onOpenSession('s1')}>task-session</button><button onClick={() => props.onStopSession('s1')}>task-stop</button></div>) }))
+  const { SpacesView } = await import('../../src/components/spaces/SpacesView.tsx')
+  const handlers = { onSwitchProject: vi.fn(), onAddProject: vi.fn(), onOpenSession: vi.fn(), onSettings: vi.fn(), onChanged: vi.fn() }
+  const props = {
+    project, projects: [project, { ...project, id: 'p2', name: 'beta' }], worktrees, sessions, running: new Set(['m', 's2']), asking: new Set(['m']),
+    transcripts: { m: [{ id: 't1', role: 'assistant' as const, text: 'the pods are up', timestamp: 1 }] }, connected: true, skills: [], density: 'compact' as const,
+    storeWorkspaces: undefined, storeArtifacts: {}, ...handlers, ...over,
+  }
+  const view = render(<SpacesView {...props} />)
+  await waitFor(() => expect(screen.getByTestId('spaces').getAttribute('style')).toContain('--space-color'))
+  return { calls, view, handlers, props, SpacesView }
+}
+const ops = (calls: Array<[string, any[]]>) => calls.filter(([name]) => name === 'workspaceOp').map(([, args]) => args[1])
+const alt = (init: Partial<KeyboardEventInit> & { code?: string }) => fireEvent.keyDown(window, { altKey: true, ...init })
+
+const hear = (event: Event) => quotes.push((event as CustomEvent).detail)
+beforeEach(() => { quotes = []; window.addEventListener('orchestrator:compose', hear) })
+afterEach(() => window.removeEventListener('orchestrator:compose', hear))
+
+describe('Spaces', () => {
+  it('shows the current workspace screen with every kind of window, and says when what a window shows is gone', async () => {
+    const { calls, handlers } = await mount()
+    const windows = screen.getAllByTestId('window')
+    expect(windows.map((element) => element.getAttribute('data-kind'))).toEqual(['board', 'session', 'artifact', 'artifact', 'terminal', 'review', 'prs', 'usage', 'tasks', 'session', 'artifact', 'terminal', 'review'])
+    expect(windows.map((element) => element.querySelector('.spaces-titlebar .font-semibold')!.textContent)).toEqual([
+      'Board', 'Manager · Main', 'Art a1', 'Art a2', 'Terminal · Runs', 'Review · Runs', 'Pull requests', 'Usage', 'Tasks', 'Session', 'Artifact', 'Terminal · ', 'Review · '])
+    expect(screen.getByText('This session is gone. Close the window.')).toBeTruthy()
+    expect(screen.getByText('This artifact is gone. Close the window.')).toBeTruthy()
+    expect(screen.getAllByText('This worktree is gone. Close the window.')).toHaveLength(2)
+    // The session window: role, engine, cost, working, needing the person; stop, full view, a file opens the full view.
+    const session = windows[1]
+    expect(within(session).getByText('manager')).toBeTruthy()
+    expect(within(session).getByText('$1.25')).toBeTruthy()
+    expect(within(session).getByText('needs you')).toBeTruthy()
+    fireEvent.click(within(session).getByRole('button', { name: 'Stop' }))
+    fireEvent.click(within(session).getByRole('button', { name: 'Full view' }))
+    fireEvent.click(within(session).getByText('open-file'))
+    expect(handlers.onOpenSession).toHaveBeenCalledTimes(2)
+    fireEvent.click(within(session).getByText('continue'))
+    fireEvent.click(within(session).getByText('comments'))
+    expect(calls.filter(([name]) => ['stop', 'retry'].includes(name)).map(([name, args]) => [name, args[0]])).toEqual([['stop', 'm'], ['retry', 'm']])
+    // The other windows hand their actions back.
+    fireEvent.click(screen.getByText('close-terminal'))
+    fireEvent.click(screen.getByText('pr-session'))
+    fireEvent.click(screen.getByText('task-session'))
+    fireEvent.click(screen.getByText('task-stop'))
+    fireEvent.click(within(windows[0]).getByTitle('Show its session'))
+    await waitFor(() => expect(ops(calls)).toEqual([
+      { op: 'close_window', id: 'term' },
+      { op: 'place', kind: 'session', ref: 's3', screenID: 'sc1' },
+      { op: 'place', kind: 'session', ref: 's1', screenID: 'sc1' },
+      { op: 'place', kind: 'session', ref: 's1', screenID: 'sc1' },
+    ]))
+    expect(calls.filter(([name]) => name === 'stop').map(([, args]) => args[0])).toEqual(['m', 's1'])
+    // A card's "start a session" opens the dialog with the card in it.
+    fireEvent.click(within(windows[0]).getByText('Sweep'))
+    expect(screen.queryByRole('button', { name: 'Start a session' })).toBeNull()
+  })
+
+  it('a review quotes into a session of its checkout on the screen, else the manager, else says where to look', async () => {
+    const extra = workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('rev', 'review', 'w2'), win('s', 'session', 's1')] }] })
+    const first = await mount({ storeWorkspaces: [extra] })
+    fireEvent.click(screen.getByText('quote'))
+    fireEvent.click(screen.getByText('comment'))
+    expect(quotes).toEqual([{ text: '> quoted', sessionID: 's1' }, { text: '> [a.py:3]\n> x = 1\n\nwhy?\n', sessionID: 's1' }])
+    first.view.unmount()
+    cleanup(); vi.resetModules(); quotes = []
+    await mount({ storeWorkspaces: [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('rev', 'review', 'w')] }] })] })
+    fireEvent.click(screen.getByText('quote'))
+    expect(quotes).toEqual([{ text: '> quoted', sessionID: 'm' }])
+    cleanup(); vi.resetModules(); quotes = []
+    const heard: string[] = []
+    window.addEventListener('orchestrator:toast', (event) => heard.push((event as CustomEvent).detail.text))
+    await mount({ storeWorkspaces: [workspaceOf({ managerID: null, screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('rev', 'review', 'w')] }] })] })
+    fireEvent.click(screen.getByText('quote'))
+    expect(quotes).toEqual([])
+    expect(heard).toEqual(['Open a session of this checkout on the screen to send it quotes.'])
+  })
+
+  it('switches workspaces and screens by click and by ⌥ keys, remembers where it was, and opens the overviews', async () => {
+    const { calls, view, props, SpacesView } = await mount()
+    expect(screen.getByRole('button', { name: /^Main/ }).getAttribute('aria-pressed')).toBe('true')
+    // A workspace with a working session shows it on its pill.
+    expect(screen.getByRole('button', { name: /^Infra/ }).querySelector('.dot-running')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Runs (⌥2)' }))
+    expect(screen.getByText(/Nothing on Runs yet/)).toBeTruthy()
+    expect(JSON.parse(localStorage.getItem('orchestrator.spaces.p')!)).toEqual({ workspaceID: null, screen: { ws: 1 } })
+    alt({ key: 'ArrowLeft' })
+    expect(screen.getByRole('main').getAttribute('aria-label')).toBe('Screen 1')
+    alt({ key: 'ArrowLeft' })   // no screen before the first
+    expect(screen.getByRole('main').getAttribute('aria-label')).toBe('Screen 1')
+    alt({ key: 'ArrowRight' })
+    alt({ key: 'ArrowRight' })
+    expect(screen.getByRole('main').getAttribute('aria-label')).toBe('Runs')
+    alt({ key: '¡', code: 'Digit1' })
+    expect(screen.getByRole('main').getAttribute('aria-label')).toBe('Screen 1')
+    alt({ key: 'x' })   // not a binding
+    fireEvent.keyDown(window, { key: 'ArrowRight' })   // without ⌥
+    fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true, metaKey: true })
+    fireEvent.keyDown(screen.getByLabelText('Ask the manager'), { key: 'ArrowRight', altKey: true })   // typing: the field keeps it
+    expect(screen.getByRole('main').getAttribute('aria-label')).toBe('Screen 1')
+    // ⌥↑ all screens; ⌥↑ again or Esc closes; a thumbnail goes there.
+    alt({ key: 'ArrowUp' })
+    expect(screen.getByTestId('all-screens')).toBeTruthy()
+    alt({ key: 'ArrowUp' })
+    expect(screen.queryByTestId('all-screens')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Screens' }))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByTestId('all-screens')).toBeNull()
+    fireEvent.keyDown(window, { key: 'Escape' })   // nothing open
+    fireEvent.click(screen.getByRole('button', { name: 'Screens' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Screens' }))
+    expect(screen.queryByTestId('all-screens')).toBeNull()
+    alt({ key: 'ArrowUp' })
+    fireEvent.click(screen.getByRole('button', { name: 'Go to Runs' }))
+    expect(screen.getByRole('main').getAttribute('aria-label')).toBe('Runs')
+    alt({ key: 'ArrowUp' })
+    alt({ key: '™', code: 'Digit2' })
+    expect(screen.queryByTestId('all-screens')).toBeNull()
+    alt({ key: 'ArrowUp' })
+    fireEvent.dragStart(screen.getAllByTestId('window-chip')[0])
+    fireEvent.drop(screen.getAllByTestId('screen-thumb')[1])
+    fireEvent.click(screen.getByRole('button', { name: '+ New screen' }))
+    fireEvent.doubleClick(screen.getByText('2. Runs'))
+    fireEvent.blur(screen.getByLabelText('Screen name'), { target: { value: ' ' } })   // blank: not renamed
+    fireEvent.doubleClick(screen.getByText('2. Runs'))
+    fireEvent.blur(screen.getByLabelText('Screen name'), { target: { value: 'Training' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Runs' }))
+    fireEvent.dragStart(screen.getByText('2. Runs').parentElement!)
+    fireEvent.drop(screen.getAllByTestId('screen-thumb')[0])
+    expect(ops(calls)).toEqual([
+      { op: 'window_to_screen', id: 'b', screenID: 'sc2' }, { op: 'add_screen' }, { op: 'rename_screen', id: 'sc2', title: 'Training' },
+      { op: 'remove_screen', id: 'sc2' }, { op: 'move_screen', id: 'sc2', index: 0 },
+    ])
+    alt({ key: 'ArrowUp' })
+    // ⌥↓ this screen's windows, with what each shows; one picked is raised; dragging reorders.
+    alt({ key: 'ArrowDown' })
+    expect(screen.getByTestId('expose')).toBeTruthy()
+    alt({ key: 'ArrowDown' })
+    expect(screen.queryByTestId('expose')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Windows' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Windows' }))
+    alt({ key: '¡', code: 'Digit1' })
+    alt({ key: 'ArrowDown' })
+    const previews = screen.getAllByTestId('expose-card').map((card) => card.querySelector('.spaces-expose-preview')!.textContent)
+    expect(previews.slice(0, 4)).toEqual(['1 open cards', 'working…', 'output of a1', 'agent text that is long'])
+    fireEvent.click(screen.getAllByTestId('expose-card')[2])
+    expect(ops(calls).at(-1)).toEqual({ op: 'raise_window', id: 'art' })
+    alt({ key: 'ArrowDown' })
+    fireEvent.dragStart(screen.getAllByTestId('expose-card')[1])
+    fireEvent.dragOver(screen.getAllByTestId('expose-card')[0])
+    fireEvent.dragEnd(screen.getAllByTestId('expose-card')[0])
+    expect(ops(calls).at(-1)).toMatchObject({ op: 'order_windows', screenID: 'sc1', ids: expect.arrayContaining(['ses', 'b']) })
+    // Another workspace by its pill; the choice is remembered, and comes back after a remount.
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: /^Infra/ }))
+    expect(screen.getByRole('button', { name: /^Infra/ }).getAttribute('aria-pressed')).toBe('true')
+    view.unmount()
+    render(<SpacesView {...props} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Infra/ }).getAttribute('aria-pressed')).toBe('true'))
+    // Its session previews: a manager that is not working shows what it said last; a quiet one nothing.
+  })
+
+  it('puts things on the screen from the bar: the board, sessions of the project, artifacts, a worktree review or terminal, and the rest', async () => {
+    const { calls } = await mount({ storeWorkspaces: [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('b', 'board', 'ws')] }] }), second] })
+    expect(screen.getByRole('button', { name: 'Board' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Sessions 2/ }))
+    const picker = () => screen.getByTestId('picker')
+    expect(within(picker()).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      '+ New session…', 'Manager · Mainmanager', 'Sweeperworker', 'Infra fixerin Infra', 'Looseacme', 'Lost elsewherein another workspace'])
+    expect(picker().querySelectorAll('.dot-running')).toHaveLength(2)
+    fireEvent.click(within(picker()).getByText('Sweeper'))
+    fireEvent.click(screen.getByRole('button', { name: /^Sessions/ }))
+    fireEvent.click(within(picker()).getByText('Loose'))
+    await waitFor(() => expect(calls.some(([name]) => name === 'adoptSession')).toBe(true))
+    expect(calls.find(([name]) => name === 'adoptSession')![1]).toEqual(['ws', 's3'])
+    fireEvent.click(screen.getByRole('button', { name: /^Artifacts 3/ }))
+    expect(within(picker()).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['+ New artifact…', 'Art a1every 30s', 'Art a2agent-written', 'Art a3on request'])
+    fireEvent.click(within(picker()).getByText('Art a1'))
+    fireEvent.click(screen.getByRole('button', { name: /^Worktrees/ }))
+    expect(within(picker()).getAllByText(/acme|Runs/).length).toBe(2)   // not the archived one
+    fireEvent.click(within(picker()).getAllByRole('button', { name: 'Review' })[1])
+    fireEvent.click(screen.getByRole('button', { name: /^Worktrees/ }))
+    fireEvent.click(within(picker()).getAllByRole('button', { name: 'Terminal' })[0])
+    for (const name of ['Pull requests', 'Usage', 'Tasks']) {
+      fireEvent.click(screen.getByRole('button', { name: /^More/ }))
+      fireEvent.click(within(picker()).getByText(name))
+    }
+    fireEvent.click(screen.getByRole('button', { name: /^More/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^More/ }))   // toggles shut
+    fireEvent.click(screen.getByRole('button', { name: /^More/ }))
+    fireEvent.click(screen.getByTestId('picker-backdrop'))
+    fireEvent.click(screen.getByRole('button', { name: /^More/ }))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByTestId('picker')).toBeNull()
+    await waitFor(() => expect(ops(calls)).toEqual([
+      { op: 'place', kind: 'board', ref: 'ws', screenID: 'sc1' },
+      { op: 'place', kind: 'session', ref: 's1', screenID: 'sc1' },
+      { op: 'place', kind: 'session', ref: 's3', screenID: 'sc1' },
+      { op: 'place', kind: 'artifact', ref: 'a1', screenID: 'sc1' },
+      { op: 'place', kind: 'review', ref: 'w2', screenID: 'sc1' },
+      { op: 'place', kind: 'terminal', ref: 'w', screenID: 'sc1' },
+      { op: 'place', kind: 'prs', ref: null, screenID: 'sc1' },
+      { op: 'place', kind: 'usage', ref: null, screenID: 'sc1' },
+      { op: 'place', kind: 'tasks', ref: null, screenID: 'sc1' },
+    ]))
+    // New artifact and new session open their dialogs.
+    fireEvent.click(screen.getByRole('button', { name: /^Artifacts/ }))
+    fireEvent.click(within(picker()).getByText('+ New artifact…'))
+    expect(screen.getByRole('dialog', { name: 'New artifact' })).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'New artifact' })).toBeNull()
+  })
+
+  it('starts sessions in the workspace: on its own in a new worktree, the checkout or a worktree, and on a card', async () => {
+    let fail = true
+    const { calls, handlers } = await mount({}, { workspaceSession: async () => { if (fail) { fail = false; throw new Error('no repo') } return {} } })
+    const heard: string[] = []
+    window.addEventListener('orchestrator:toast', (event) => heard.push((event as CustomEvent).detail.text))
+    fireEvent.click(screen.getByRole('button', { name: /^Sessions/ }))
+    fireEvent.click(screen.getByText('+ New session…'))
+    const dialog = screen.getByRole('dialog', { name: 'New session' })
+    expect(within(dialog).getByRole('button', { name: 'Start' }).hasAttribute('disabled')).toBe(true)
+    expect(within(dialog).getAllByRole('option').map((option) => option.textContent)).toEqual(['A new worktree of its own', "The project's checkout", 'Runs'])
+    fireEvent.change(within(dialog).getByLabelText('Session title'), { target: { value: 'Bench' } })
+    fireEvent.change(within(dialog).getByLabelText('First message'), { target: { value: 'run the bench' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(heard).toContain('no repo'))
+    fireEvent.change(within(dialog).getByLabelText('Works in'), { target: { value: 'main' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull())
+    expect(handlers.onChanged).toHaveBeenCalled()
+    const started = calls.filter(([name]) => name === 'workspaceSession').map(([, args]) => args[1])
+    expect(started).toEqual([
+      { title: 'Bench', brief: 'run the bench', newWorktree: true, cardID: undefined, screenID: 'sc1' },
+      { title: 'Bench', brief: 'run the bench', newWorktree: false, cardID: undefined, screenID: 'sc1' },
+    ])
+    // In a worktree; cancelled with the button, Escape, or a click outside.
+    fireEvent.click(screen.getByRole('button', { name: /^Sessions/ }))
+    fireEvent.click(screen.getByText('+ New session…'))
+    fireEvent.change(screen.getByLabelText('Works in'), { target: { value: 'w2' } })
+    fireEvent.change(screen.getByLabelText('Session title'), { target: { value: 'In runs' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(calls.filter(([name]) => name === 'workspaceSession').at(-1)![1][1]).toMatchObject({ worktreeID: 'w2', newWorktree: false }))
+    for (const close of [() => fireEvent.click(screen.getByRole('button', { name: 'Cancel' })), () => fireEvent.keyDown(screen.getByLabelText('Session title'), { key: 'Escape' }), () => fireEvent.click(screen.getByRole('dialog', { name: 'New session' }))]) {
+      fireEvent.click(screen.getByRole('button', { name: /^Sessions/ }))
+      fireEvent.click(screen.getByText('+ New session…'))
+      fireEvent.keyDown(screen.getByLabelText('Session title'), { key: 'a' })
+      close()
+      expect(screen.queryByRole('dialog', { name: 'New session' })).toBeNull()
+    }
+  })
+
+  it('starts a session from a card on the board, with the card as its brief', async () => {
+    const card = { id: 'c2', title: 'Stop pods', detail: 'two idle', column: 'todo' as const, sessionID: null, updatedAt: 1, by: 'person' }
+    const bare = { ...card, id: 'c3', title: 'Bare', detail: '' }
+    const { calls } = await mount({ storeWorkspaces: [workspaceOf({ cards: [card, bare] })] })
+    fireEvent.click(screen.getByText('Stop pods'))
+    fireEvent.click(screen.getByRole('button', { name: 'Start a session' }))
+    expect(screen.getByRole('heading', { name: 'A session on "Stop pods"' })).toBeTruthy()
+    expect((screen.getByLabelText('First message') as HTMLTextAreaElement).value).toBe('Stop pods\n\ntwo idle')
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(calls.some(([name]) => name === 'workspaceSession')).toBe(true))
+    expect(calls.find(([name]) => name === 'workspaceSession')![1][1]).toMatchObject({ cardID: 'c2', title: 'Stop pods' })
+    fireEvent.click(screen.getByText('Bare'))
+    fireEvent.click(screen.getByRole('button', { name: 'Start a session' }))
+    expect((screen.getByLabelText('First message') as HTMLTextAreaElement).value).toBe('Bare')
+  })
+
+  it('moves, raises, closes and sends windows; edits an artifact from its window', async () => {
+    const { calls } = await mount({ storeWorkspaces: [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('art', 'artifact', 'a1'), win('b', 'board', 'ws')] }, { id: 'sc2', title: 'Runs', windows: [] }] })] })
+    const [art] = screen.getAllByTestId('window')
+    fireEvent.pointerDown(art, { button: 0 })
+    fireEvent.click(within(art).getByLabelText('Close Art a1'))
+    fireEvent.click(within(art).getByLabelText('Move to another screen'))
+    fireEvent.click(within(art).getByRole('menuitem', { name: 'To Runs' }))
+    const stage = screen.getByTestId('screen')
+    stage.getBoundingClientRect = () => ({ width: 1000, height: 1000, left: 0, top: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) })
+    const bar = art.querySelector('.spaces-titlebar')!
+    fireEvent.pointerDown(bar, { button: 0, clientX: 0, clientY: 0 })
+    fireEvent.pointerMove(bar, { clientX: 100, clientY: 100 })
+    fireEvent.pointerUp(bar)
+    expect(ops(calls)).toEqual([
+      { op: 'raise_window', id: 'art' }, { op: 'close_window', id: 'art' }, { op: 'window_to_screen', id: 'art', screenID: 'sc2' },
+      { op: 'raise_window', id: 'art' }, { op: 'move_window', id: 'art', x: 11, y: 11, w: 30, h: 30 },
+    ])
+    fireEvent.click(within(art).getByRole('button', { name: 'Edit' }))
+    expect(screen.getByRole('dialog', { name: 'Edit artifact' })).toBeTruthy()
+  })
+
+  it('the workspace menu: rename, colour, a fresh manager, delete after asking; a new workspace; the project menu', async () => {
+    const { calls, handlers } = await mount()
+    fireEvent.click(screen.getByRole('button', { name: /^Main/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Main/ }))   // toggles shut
+    expect(screen.queryByTestId('workspace-menu')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^Main/ }))
+    const menu = screen.getByTestId('workspace-menu')
+    fireEvent.click(within(menu).getByRole('button', { name: 'Colour #6fbf73' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Main/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Fresh manager' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Main/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const name = screen.getByLabelText('Workspace name')
+    fireEvent.change(name, { target: { value: 'Training' } })
+    fireEvent.keyDown(name, { key: 'Enter' })
+    fireEvent.doubleClick(screen.getByRole('button', { name: /^Main/ }))
+    fireEvent.keyDown(screen.getByLabelText('Workspace name'), { key: 'Escape' })
+    fireEvent.doubleClick(screen.getByRole('button', { name: /^Main/ }))
+    fireEvent.keyDown(screen.getByLabelText('Workspace name'), { key: 'a' })
+    fireEvent.blur(screen.getByLabelText('Workspace name'), { target: { value: 'Main' } })   // unchanged: not saved
+    fireEvent.doubleClick(screen.getByRole('button', { name: /^Main/ }))
+    fireEvent.blur(screen.getByLabelText('Workspace name'), { target: { value: '  ' } })
+    expect(calls.filter(([name]) => name === 'patchWorkspace').map(([, args]) => args)).toEqual([['ws', { color: '#6fbf73' }], ['ws', { title: 'Training' }]])
+    expect(calls.find(([name]) => name === 'workspaceManager')![1]).toEqual(['ws', true, 'sc1'])
+    // Delete: asks, Cancel keeps it; Delete goes to the other workspace.
+    fireEvent.click(screen.getByRole('button', { name: /^Main/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete workspace…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Main/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete workspace…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete workspace' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Infra/ }).getAttribute('aria-pressed')).toBe('true'))
+    expect(calls.find(([name]) => name === 'deleteWorkspace')![1]).toEqual(['ws'])
+    expect(screen.getByRole('button', { name: 'Artifacts ▾' })).toBeTruthy()   // none in this one
+    // A new workspace is named in place.
+    fireEvent.click(screen.getByRole('button', { name: 'New workspace' }))
+    await waitFor(() => expect(screen.getByLabelText('Workspace name')).toBeTruthy())
+    expect(calls.find(([name]) => name === 'createWorkspace')![1]).toEqual(['p', 'Workspace 3'])
+    // The project menu.
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'beta' }))
+    expect(handlers.onSwitchProject).toHaveBeenCalledWith('p2')
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '+ Add project…' }))
+    expect(handlers.onAddProject).toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(handlers.onSettings).toHaveBeenCalled()
+  })
+
+  it('the manager: ask it, show it, start it; stop everything', async () => {
+    const { calls } = await mount()
+    fireEvent.submit(screen.getByLabelText('Ask the manager').closest('form')!)   // nothing typed
+    fireEvent.change(screen.getByLabelText('Ask the manager'), { target: { value: 'what is left?' } })
+    fireEvent.submit(screen.getByLabelText('Ask the manager').closest('form')!)
+    expect((screen.getByLabelText('Ask the manager') as HTMLInputElement).value).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: 'Manager' }))
+    fireEvent.click(screen.getByRole('button', { name: /Stop all \(1\)/ }))
+    await waitFor(() => expect(screen.queryByText('Stopped 1 session.')).toBeNull())
+    expect(calls.find(([name]) => name === 'askWorkspace')![1]).toEqual(['ws', 'what is left?', 'sc1', false])
+    expect(ops(calls)).toEqual([{ op: 'place', kind: 'session', ref: 'm', screenID: 'sc1' }])
+    expect(calls.find(([name]) => name === 'stopWorkspace')![1]).toEqual(['ws'])
+  })
+
+  it('a workspace with no manager starts one on the screen; with several stopped the count is plural; nothing running disables stop', async () => {
+    const heard: string[] = []
+    window.addEventListener('orchestrator:toast', (event) => heard.push((event as CustomEvent).detail.text))
+    const { calls } = await mount({ storeWorkspaces: [workspaceOf({ managerID: null, screens: [{ id: 'sc1', title: 'Screen 1', windows: [] }] })], running: new Set(['s1']) },
+      { stopWorkspace: async () => ({ stopped: ['a', 'b'] }) })
+    fireEvent.click(screen.getByRole('button', { name: 'Manager' }))
+    fireEvent.change(screen.getByLabelText('Ask the manager'), { target: { value: 'hi' } })
+    fireEvent.submit(screen.getByLabelText('Ask the manager').closest('form')!)
+    fireEvent.click(screen.getByRole('button', { name: /Stop all/ }))
+    await waitFor(() => expect(heard).toContain('Stopped 2 sessions.'))
+    expect(calls.find(([name]) => name === 'workspaceManager')![1]).toEqual(['ws', false, 'sc1'])
+    expect(calls.find(([name]) => name === 'askWorkspace')![1]).toEqual(['ws', 'hi', 'sc1', true])
+    cleanup(); vi.resetModules()
+    await mount({ running: new Set(), connected: false })
+    expect(screen.getByRole('button', { name: /Stop all/ }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Projects' }).querySelector('.bg-bad')).toBeTruthy()   // the socket is down
+  })
+
+  it('follows the socket: workspaces as sent, artifacts changed or removed; waits for the first answer; reports a failed load', async () => {
+    const changed = { ...artifact('a1'), title: 'Renamed live' }
+    await mount({ storeArtifacts: { a1: changed, a2: { ...artifact('a2'), removed: true }, z: artifact('z', { workspaceID: 'not-here' }) } })
+    expect(screen.getByText('Renamed live')).toBeTruthy()
+    expect(screen.getAllByText('This artifact is gone. Close the window.')).toHaveLength(2)
+    cleanup(); vi.resetModules()
+    let answer: (value: unknown) => void = () => {}
+    const heard: string[] = []
+    window.addEventListener('orchestrator:toast', (event) => heard.push((event as CustomEvent).detail.text))
+    const pending = mount({}, { spaces: () => new Promise((resolve) => { answer = resolve }) })
+    await waitFor(() => expect(screen.getByText('Loading spaces…')).toBeTruthy())
+    answer({ workspaces: [workspaceOf()], artifacts: [] })
+    await pending
+    cleanup(); vi.resetModules()
+    const late = mount({}, { spaces: () => new Promise((resolve) => { answer = resolve }) })
+    await waitFor(() => expect(screen.getByText('Loading spaces…')).toBeTruthy())
+    cleanup()
+    await act(async () => { answer({ workspaces: [workspaceOf()], artifacts: [] }) })   // after unmount: dropped
+    await late.catch(() => {})
+    vi.resetModules()
+    const failing = mount({}, { spaces: async () => { throw new Error('server down') } })
+    await waitFor(() => expect(heard).toContain('server down'))
+    await failing.catch(() => {})
+  })
+
+  it('previews a quiet session by its last answer, and one with nothing said as empty', async () => {
+    await mount({ running: new Set(), storeWorkspaces: [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('a', 'session', 'm'), win('b', 'session', 's1'), win('c', 'usage', null), win('d', 'artifact', 'gone'), win('e', 'artifact', 'a1')] }] })] },
+      { spaces: async () => ({ workspaces: [], artifacts: [artifact('a1', { last: null })] }) })
+    fireEvent.click(screen.getByRole('button', { name: 'Windows' }))
+    expect(screen.getAllByTestId('expose-card').map((card) => card.querySelector('.spaces-expose-preview')!.textContent)).toEqual(['the pods are up', '', '', '', ''])
+  })
+})

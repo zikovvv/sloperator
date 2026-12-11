@@ -56,9 +56,9 @@ export const VISUAL_ANSWERS_PROMPT =
   + 'moving to where a value goes), and '
   + 'keep your chat reply to a two-line summary that says the presentations are on the map.'
 
-export function claudeArgs(session: Session, resumeID: string | null, newID: string, promptHost?: string, visualAnswers = false) {
+export function claudeArgs(session: Session, resumeID: string | null, newID: string, promptHost?: string, appendPrompt = '') {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
-  if (visualAnswers) args.push('--append-system-prompt', VISUAL_ANSWERS_PROMPT)
+  if (appendPrompt) args.push('--append-system-prompt', appendPrompt)
   // The orchestrator's own tools reach every session. Both flags take lists, so an option must follow.
   if (promptHost) {
     args.push('--mcp-config', JSON.stringify({ mcpServers: { [PROMPT_SERVER]: { type: 'http', url: promptHost } } }),

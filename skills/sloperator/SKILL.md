@@ -44,7 +44,11 @@ or reinstall the app yourself.
 | `worktree_changes` | A worktree's changed files, or one file's diff (uncommitted, staged, branch, last turn) |
 | `list_pull_requests`, `open_pull_request` | The project's PRs; check one out, or start a review or autofix session on it |
 | `add_project` | Add a folder as a project |
-| `get_settings`, `update_settings` | Read the settings; turn the map or visual answers on or off |
+| `list_workspaces`, `workspace_board`, `set_card` | Spaces: the workspaces of a project, a workspace's board as text, add or change a card |
+| `create_workspace`, `place_window` | A new workspace; put a session, artifact, board, review, terminal or tab on a screen (or a new screen) |
+| `add_artifact`, `update_artifact`, `remove_artifact` | Live artifacts: a shell command the app re-runs while it is on screen, or content an agent keeps written |
+| `start_subsession` | A worker session in the workspace, on a card, in a checkout or a new worktree |
+| `get_settings`, `update_settings` | Read the settings; switch Classic, Map or Spaces, turn visual answers on or off |
 | `rename_session` | Name the session you are in (inside a session only) |
 
 Read a tool's schema (from `GET /api/control`, or your tool list) before the first call.
@@ -56,6 +60,21 @@ Read a tool's schema (from `GET /api/control`, or your tool list) before the fir
   up with `list_claude_sessions` first when the name is not exact. The new session shows that
   conversation's history and its first message branches from it, leaving the original untouched.
 - **Do something in another session:** `send_message`, then `read_session` to see what it said.
+
+## Spaces
+
+In Spaces each project has workspaces (themes such as "Training" or "Infra"), each with a board,
+a manager session and screens of windows the person placed. The board is the workspace's memory:
+keep your own card current with `set_card` (column and a one-line status) as you work.
+
+- **Asked for a status panel** ("what pods are running", "spend", "GPU use", "PR state"): make an
+  artifact. Run the command once yourself first; it must print JSON (an array of records is a
+  table, `{"value": n, "label": ...}` a big number with its trend) or a table, and must be cheap,
+  because it re-runs every `every` seconds while it is on screen. Put it on the screen the person
+  is looking at (their message names it) unless they say otherwise.
+- **A summary only an agent can write** ("where were we"): `add_artifact` with `content` and
+  `watcher: "me"`; you are asked to refresh it later, write it with `update_artifact`.
+- Never rearrange the person's windows unasked; place new ones only.
 
 ## Presentations
 

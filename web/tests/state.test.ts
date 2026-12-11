@@ -38,6 +38,26 @@ describe('loadState', () => {
     expect(state.sessions[0]).not.toHaveProperty('forkOnResume'); expect(state.sessions[1].forkOnResume).toBe(true)   // a branch still waiting for its first turn
     expect(state.settings.codexPricing).toEqual({ input: 1.25, cached: 0.125, output: 3 })
     expect(state.queuedMessages).toEqual({})
+    expect(state.workspaces).toEqual([]); expect(state.artifacts).toEqual([])
+  })
+
+  it('keeps Spaces as saved, drops what is broken, and fills an artifact from an older version', async () => {
+    const screen = { id: 'sc', title: 'Screen 1', windows: [] }
+    writeFileSync(join(dir, 'state.json'), JSON.stringify({
+      projects: [{ id: 'p', name: 'x', path: '/x' }],
+      worktrees: [{ id: 'w', projectID: 'p', name: 'main', path: '/x', isMain: true }],
+      sessions: [{ id: 's', worktreeID: 'w', title: 't', workspaceID: 'ws' }, { id: 'm', worktreeID: 'w', title: 'm', workspaceID: 'ws', role: 'manager' }],
+      workspaces: [
+        { id: 'ws', projectID: 'p', title: 'Main', screens: [screen], cards: [] },
+        null, { projectID: 'p' }, { id: 'a' }, { id: 'b', projectID: 'p', screens: 'x' }, { id: 'c', projectID: 'p', screens: [], cards: [] }, { id: 'd', projectID: 'p', screens: [screen] },
+      ],
+      artifacts: [{ id: 'a1', workspaceID: 'ws', title: 'Pods', command: 'echo' }, null, { workspaceID: 'ws' }, { id: 'a2' }, { id: 'a3', workspaceID: 'ws' }],
+    }))
+    const { loadState } = await load()
+    const state = loadState()
+    expect(state.sessions.map((session) => session.role)).toEqual(['worker', 'manager'])
+    expect(state.workspaces.map((workspace) => workspace.id)).toEqual(['ws'])
+    expect(state.artifacts).toEqual([{ id: 'a1', workspaceID: 'ws', title: 'Pods', description: '', command: 'echo', worktreeID: null, every: 60, view: 'auto', watcherID: null, content: '', updatedAt: 0, last: null, history: [] }])
   })
 
   it('sets a corrupt file aside rather than overwriting it', async () => {

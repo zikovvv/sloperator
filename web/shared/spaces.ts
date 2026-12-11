@@ -1,0 +1,273 @@
+/**
+ * Spaces: a project's themed workspaces, each a row of screens holding windows the person placed.
+ * Windows are placed in percent of the screen; a screen's window order is its stacking order.
+ * Every function returns a new workspace and leaves its argument alone; nothing moves by itself.
+ */
+export type WindowKind = 'session' | 'board' | 'artifact' | 'terminal' | 'review' | 'prs' | 'usage' | 'tasks'
+export const WINDOW_KINDS: WindowKind[] = ['session', 'board', 'artifact', 'terminal', 'review', 'prs', 'usage', 'tasks']
+
+export interface Rect { x: number; y: number; w: number; h: number }
+export interface SpaceWindow extends Rect { id: string; kind: WindowKind; ref: string | null }
+export interface Screen { id: string; title: string; windows: SpaceWindow[] }
+
+export type CardColumn = 'todo' | 'doing' | 'review' | 'done'
+export const COLUMNS: Array<[CardColumn, string]> = [['todo', 'To do'], ['doing', 'Doing'], ['review', 'Review'], ['done', 'Done']]
+export interface Card {
+  id: string; title: string; detail: string; column: CardColumn
+  /** The session working on it. */
+  sessionID: string | null
+  updatedAt: number
+  /** "person", or the id of the session that last wrote it. */
+  by: string
+}
+
+export interface Workspace {
+  id: string; projectID: string; title: string; color: string
+  managerID: string | null
+  screens: Screen[]
+  cards: Card[]
+  createdAt: number
+}
+
+export type SessionRole = 'manager' | 'worker' | 'watcher'
+
+export type ArtifactView = 'auto' | 'table' | 'chart' | 'number' | 'text' | 'markdown' | 'html'
+export const ARTIFACT_VIEWS: ArtifactView[] = ['auto', 'table', 'chart', 'number', 'text', 'markdown', 'html']
+export interface ArtifactRun { at: number; ok: boolean; output: string; exitCode: number | null; ms: number }
+export interface Artifact {
+  id: string; workspaceID: string; title: string
+  /** What it shows, in the words it was asked for with. */
+  description: string
+  /** Re-run by the server while someone looks at it; null means an agent writes `content`. */
+  command: string | null
+  /** The checkout the command runs in. */
+  worktreeID: string | null
+  /** Seconds between runs while it is on screen; 0 runs only when asked. */
+  every: number
+  view: ArtifactView
+  /** The session asked to refresh an agent-written artifact. */
+  watcherID: string | null
+  content: string
+  updatedAt: number
+  last: ArtifactRun | null
+  /** A number the output reduces to, over time: spend, a score, a count. */
+  history: Array<[number, number]>
+}
+
+export const WORKSPACE_COLORS = ['#e08a45', '#6aa2dc', '#6fbf73', '#b98be0', '#e5c07b', '#56b6c2', '#e06c75']
+export const MIN_W = 12
+export const MIN_H = 12
+const STEP = 0.5
+const GAP = 1
+const overlap = (a: Rect, b: Rect) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
+
+/** Where a new window covers the least of what is there: beside or under a window, top rows first, then leftmost. */
+function freeSpot(windows: Rect[], size: { w: number; h: number }): Rect {
+  const xs = [GAP, ...windows.map((other) => other.x + other.w + GAP)].sort((a, b) => a - b)
+  const ys = [GAP, ...windows.map((other) => other.y + other.h + GAP)].sort((a, b) => a - b)
+  let best = { rect: { x: GAP, y: GAP, ...size }, cover: Infinity }
+  for (const y of ys) for (const x of xs) {
+    if (x + size.w > 100 || y + size.h > 100) continue
+    const rect = { x, y, ...size }
+    const cover = windows.reduce((sum, other) => sum + overlap(rect, other), 0)
+    if (cover < best.cover) best = { rect, cover }
+  }
+  return best.rect
+}
+/** What a new window of each kind starts as, in percent of the screen. */
+export const WINDOW_SIZE: Record<WindowKind, { w: number; h: number }> = {
+  session: { w: 34, h: 86 }, board: { w: 56, h: 60 }, artifact: { w: 40, h: 44 }, terminal: { w: 50, h: 40 },
+  review: { w: 50, h: 90 }, prs: { w: 42, h: 60 }, usage: { w: 42, h: 60 }, tasks: { w: 42, h: 60 },
+}
+
+const snap = (value: number) => Math.round(value / STEP) * STEP
+
+/** Held inside the screen, at least the minimum size, on the half-percent grid. */
+export function clampRect(rect: Rect): Rect {
+  const w = Math.min(100, Math.max(MIN_W, snap(Number(rect.w) || 0)))
+  const h = Math.min(100, Math.max(MIN_H, snap(Number(rect.h) || 0)))
+  return { x: Math.min(100 - w, Math.max(0, snap(Number(rect.x) || 0))), y: Math.min(100 - h, Math.max(0, snap(Number(rect.y) || 0))), w, h }
+}
+
+export function newWorkspace(id: string, projectID: string, title: string, color: string, now: number): Workspace {
+  const screen: Screen = { id: `${id}:screen:1`, title: 'Screen 1', windows: [] }
+  const workspace = { id, projectID, title, color, managerID: null, screens: [screen], cards: [], createdAt: now }
+  return placeWindow(workspace, screen.id, { id: `${id}:board`, kind: 'board', ref: id }, { x: 2, y: 3, w: 56, h: 60 })
+}
+
+const mapScreens = (workspace: Workspace, change: (screen: Screen) => Screen): Workspace => {
+  let changed = false
+  const screens = workspace.screens.map((screen) => { const next = change(screen); if (next !== screen) changed = true; return next })
+  return changed ? { ...workspace, screens } : workspace
+}
+
+export function addScreen(workspace: Workspace, id: string, title?: string): Workspace {
+  return { ...workspace, screens: [...workspace.screens, { id, title: title?.trim() || `Screen ${workspace.screens.length + 1}`, windows: [] }] }
+}
+
+export function renameScreen(workspace: Workspace, screenID: string, title: string): Workspace {
+  const name = title.trim()
+  return name ? mapScreens(workspace, (screen) => (screen.id === screenID ? { ...screen, title: name } : screen)) : workspace
+}
+
+/** The last screen stays: a workspace always has somewhere to put a window. */
+export function removeScreen(workspace: Workspace, screenID: string): Workspace {
+  if (workspace.screens.length < 2) return workspace
+  const screens = workspace.screens.filter((screen) => screen.id !== screenID)
+  return screens.length === workspace.screens.length ? workspace : { ...workspace, screens }
+}
+
+export function moveScreen(workspace: Workspace, screenID: string, index: number): Workspace {
+  const from = workspace.screens.findIndex((screen) => screen.id === screenID)
+  if (from === -1) return workspace
+  const screens = [...workspace.screens]
+  const [screen] = screens.splice(from, 1)
+  screens.splice(Math.max(0, Math.min(screens.length, Math.trunc(index))), 0, screen)
+  return { ...workspace, screens }
+}
+
+export function findWindow(workspace: Workspace, kind: WindowKind, ref: string | null): { screen: Screen; window: SpaceWindow } | null {
+  for (const screen of workspace.screens) {
+    const window = screen.windows.find((entry) => entry.kind === kind && entry.ref === ref)
+    if (window) return { screen, window }
+  }
+  return null
+}
+
+/**
+ * Puts a window on a screen, where asked, or a step down and right from the top one. The same thing
+ * already on that screen is raised instead of doubled.
+ */
+export function placeWindow(workspace: Workspace, screenID: string, window: { id: string; kind: WindowKind; ref: string | null }, rect?: Rect): Workspace {
+  const screen = workspace.screens.find((entry) => entry.id === screenID)
+  if (!screen) return workspace
+  const existing = screen.windows.find((entry) => entry.kind === window.kind && entry.ref === window.ref)
+  if (existing) return raiseWindow(workspace, existing.id)
+  const placed: SpaceWindow = { id: window.id, kind: window.kind, ref: window.ref, ...clampRect(rect ?? freeSpot(screen.windows, WINDOW_SIZE[window.kind])) }
+  return mapScreens(workspace, (entry) => (entry.id === screenID ? { ...entry, windows: [...entry.windows, placed] } : entry))
+}
+
+const changeWindow = (workspace: Workspace, windowID: string, change: (window: SpaceWindow, screen: Screen) => SpaceWindow[]) =>
+  mapScreens(workspace, (screen) => {
+    const index = screen.windows.findIndex((entry) => entry.id === windowID)
+    if (index === -1) return screen
+    const windows = [...screen.windows]
+    windows.splice(index, 1, ...change(windows[index], screen))
+    return { ...screen, windows }
+  })
+
+export function setWindowRect(workspace: Workspace, windowID: string, rect: Rect): Workspace {
+  return changeWindow(workspace, windowID, (window) => [{ ...window, ...clampRect(rect) }])
+}
+
+export function removeWindow(workspace: Workspace, windowID: string): Workspace {
+  return changeWindow(workspace, windowID, () => [])
+}
+
+/** On top of the others on its screen; nothing else about it changes. */
+export function raiseWindow(workspace: Workspace, windowID: string): Workspace {
+  return mapScreens(workspace, (screen) => {
+    const index = screen.windows.findIndex((entry) => entry.id === windowID)
+    if (index === -1 || index === screen.windows.length - 1) return screen
+    return { ...screen, windows: [...screen.windows.filter((entry) => entry.id !== windowID), screen.windows[index]] }
+  })
+}
+
+/** Keeps its place and size; on the other screen it is on top. Something already showing the same thing there is raised instead. */
+export function moveWindowToScreen(workspace: Workspace, windowID: string, screenID: string): Workspace {
+  const from = workspace.screens.find((screen) => screen.windows.some((entry) => entry.id === windowID))
+  const to = workspace.screens.find((screen) => screen.id === screenID)
+  if (!from || !to || from === to) return workspace
+  const window = from.windows.find((entry) => entry.id === windowID)!
+  const twin = to.windows.find((entry) => entry.kind === window.kind && entry.ref === window.ref)
+  return mapScreens(workspace, (screen) => {
+    if (screen === from) return { ...screen, windows: screen.windows.filter((entry) => entry.id !== windowID) }
+    if (screen === to) return { ...screen, windows: twin ? [...screen.windows.filter((entry) => entry !== twin), twin] : [...screen.windows, window] }
+    return screen
+  })
+}
+
+/** The person's order for a screen's windows, which is also how they stack. Ids not named keep their order after the named ones. */
+export function orderWindows(workspace: Workspace, screenID: string, ids: string[]): Workspace {
+  return mapScreens(workspace, (screen) => {
+    if (screen.id !== screenID) return screen
+    const named = ids.map((id) => screen.windows.find((entry) => entry.id === id)).filter((entry): entry is SpaceWindow => !!entry)
+    const unique = named.filter((entry, index) => named.indexOf(entry) === index)
+    return { ...screen, windows: [...unique, ...screen.windows.filter((entry) => !unique.includes(entry))] }
+  })
+}
+
+export interface CardPatch { id?: string; title?: string; detail?: string; column?: CardColumn; sessionID?: string | null }
+
+/** Makes a card, or changes the one named; a card that changes column goes to the end of it. */
+export function setCard(workspace: Workspace, patch: CardPatch, by: string, now: number, newID: string): { workspace: Workspace; card: Card } {
+  const current = patch.id ? workspace.cards.find((card) => card.id === patch.id) : undefined
+  if (patch.id && !current) throw new Error(`No card ${patch.id} in this workspace.`)
+  if (patch.column !== undefined && !COLUMNS.some(([column]) => column === patch.column)) throw new Error('column is todo, doing, review or done.')
+  if (!current) {
+    const title = patch.title?.trim()
+    if (!title) throw new Error('A new card needs a title.')
+    const card: Card = { id: newID, title, detail: patch.detail?.trim() ?? '', column: patch.column ?? 'todo', sessionID: patch.sessionID ?? null, updatedAt: now, by }
+    return { workspace: { ...workspace, cards: [...workspace.cards, card] }, card }
+  }
+  const card: Card = {
+    ...current, updatedAt: now, by,
+    ...(patch.title?.trim() ? { title: patch.title.trim() } : {}),
+    ...(patch.detail !== undefined ? { detail: patch.detail.trim() } : {}),
+    ...(patch.column ? { column: patch.column } : {}),
+    ...(patch.sessionID !== undefined ? { sessionID: patch.sessionID } : {}),
+  }
+  const moved = card.column !== current.column
+  const cards = moved ? [...workspace.cards.filter((entry) => entry.id !== card.id), card] : workspace.cards.map((entry) => (entry.id === card.id ? card : entry))
+  return { workspace: { ...workspace, cards }, card }
+}
+
+/** Dropped into a column before the card at `index` among that column's cards. */
+export function moveCard(workspace: Workspace, cardID: string, column: CardColumn, index: number, by: string, now: number): Workspace {
+  const card = workspace.cards.find((entry) => entry.id === cardID)
+  if (!card) return workspace
+  const rest = workspace.cards.filter((entry) => entry.id !== cardID)
+  const inColumn = rest.filter((entry) => entry.column === column)
+  const before = inColumn[Math.max(0, Math.trunc(index))]
+  const moved = { ...card, column, updatedAt: now, by }
+  const at = before ? rest.indexOf(before) : rest.length
+  return { ...workspace, cards: [...rest.slice(0, at), moved, ...rest.slice(at)] }
+}
+
+export function removeCard(workspace: Workspace, cardID: string): Workspace {
+  const cards = workspace.cards.filter((card) => card.id !== cardID)
+  return cards.length === workspace.cards.length ? workspace : { ...workspace, cards }
+}
+
+export interface Alive { sessions: Set<string>; artifacts: Set<string>; worktrees: Set<string> }
+
+/** Lets go of what no longer exists: its windows, the manager and card owners. The same object when nothing went. */
+export function pruneWorkspace(workspace: Workspace, alive: Alive): Workspace {
+  const lives = (window: SpaceWindow) => {
+    const ref = String(window.ref)
+    if (window.kind === 'session') return alive.sessions.has(ref)
+    if (window.kind === 'artifact') return alive.artifacts.has(ref)
+    if (window.kind === 'terminal' || window.kind === 'review') return alive.worktrees.has(ref)
+    return true
+  }
+  let next = mapScreens(workspace, (screen) => (screen.windows.every(lives) ? screen : { ...screen, windows: screen.windows.filter(lives) }))
+  if (next.managerID && !alive.sessions.has(next.managerID)) next = { ...next, managerID: null }
+  if (next.cards.some((card) => card.sessionID && !alive.sessions.has(card.sessionID))) {
+    next = { ...next, cards: next.cards.map((card) => (card.sessionID && !alive.sessions.has(card.sessionID) ? { ...card, sessionID: null } : card)) }
+  }
+  return next
+}
+
+/** The board as an agent reads it: short, by column, with who works on what. */
+export function boardText(workspace: Workspace, titleOf: (sessionID: string) => string | undefined): string {
+  const lines = [`Workspace "${workspace.title}"`]
+  for (const [column, label] of COLUMNS) {
+    const cards = workspace.cards.filter((card) => card.column === column)
+    lines.push(`${label} (${cards.length})`)
+    for (const card of cards) {
+      const owner = card.sessionID ? titleOf(card.sessionID) : null
+      lines.push(`- [${card.id.slice(0, 8)}] ${card.title}${owner ? ` — ${owner}` : ''}${card.detail ? `: ${card.detail}` : ''}`)
+    }
+  }
+  return lines.join('\n')
+}

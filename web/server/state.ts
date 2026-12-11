@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Project, Session, Stack, TranscriptItem, Worktree } from '../shared/types.ts'
 import type { Board } from '../shared/board.ts'
+import type { Artifact, Workspace } from '../shared/spaces.ts'
 
 /** The same directory the native app used, so existing projects and sessions carry over. */
 function defaultRoot(): string {
@@ -46,6 +47,8 @@ export interface AppSettings {
   claudePricing: ClaudePricing
   /** The map instead of the sidebar layout. */
   mapMode: boolean
+  /** Spaces (workspaces of screens and windows) instead of either; wins over mapMode. */
+  spacesMode: boolean
   /** Claude is told to answer in tables, diagrams and one-line elements. */
   visualAnswers: boolean
 }
@@ -66,6 +69,9 @@ export interface AppState {
   lastTurn: Record<string, LastTurn>
   /// Each project's map: what the person and the agents laid out.
   boards: Record<string, Board>
+  /** Each project's Spaces workspaces, and the live artifacts in them. */
+  workspaces: Workspace[]
+  artifacts: Artifact[]
   settings: AppSettings
 }
 
@@ -83,6 +89,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   codexPricing: { input: 1.25, cached: 0.125, output: 10 },
   claudePricing: DEFAULT_CLAUDE_PRICING,
   mapMode: false,
+  spacesMode: false,
   visualAnswers: false,
 }
 
@@ -100,6 +107,7 @@ function normalizeSession(raw: any): Session {
     effort: raw.effort ?? null,
     claudeSessionID: raw.claudeSessionID ?? null,
     ...(raw.forkOnResume ? { forkOnResume: true } : {}),
+    ...(raw.workspaceID ? { workspaceID: raw.workspaceID, role: raw.role ?? 'worker' } : {}),
     codexThreadID: raw.codexThreadID ?? null,
     isPinned: !!raw.isPinned,
     isArchived: !!raw.isArchived,
@@ -115,7 +123,7 @@ export function loadState(): AppState {
   mkdirSync(TRANSCRIPTS, { recursive: true })
   if (!existsSync(STATE)) {
     return { projects: [], worktrees: [], sessions: [], stacks: [], queuedMessages: {}, drafts: {},
-             lastSeen: {}, seenComments: {}, lastTurn: {}, boards: {}, settings: { ...DEFAULT_SETTINGS, sessionDefaults: normalizeDefaults(undefined) } }
+             lastSeen: {}, seenComments: {}, lastTurn: {}, boards: {}, workspaces: [], artifacts: [], settings: { ...DEFAULT_SETTINGS, sessionDefaults: normalizeDefaults(undefined) } }
   }
   try {
     const raw = JSON.parse(readFileSync(STATE, 'utf8'))
@@ -158,6 +166,9 @@ export function loadState(): AppState {
       lastTurn: raw.lastTurn ?? {},
       boards: Object.fromEntries(Object.entries(raw.boards ?? {}).filter(([, board]: [string, any]) =>
         Array.isArray(board?.regions) && Array.isArray(board?.nodes) && Array.isArray(board?.edges))) as Record<string, Board>,
+      workspaces: (raw.workspaces ?? []).filter((entry: any) => entry?.id && entry.projectID && Array.isArray(entry.screens) && entry.screens.length && Array.isArray(entry.cards)),
+      artifacts: (raw.artifacts ?? []).filter((entry: any) => entry?.id && entry.workspaceID && entry.title)
+        .map((entry: any) => ({ description: '', command: null, worktreeID: null, every: 60, view: 'auto', watcherID: null, content: '', updatedAt: 0, last: null, history: [], ...entry })),
       settings: {
         ...DEFAULT_SETTINGS,
         ...(raw.settings ?? {}),
@@ -173,7 +184,7 @@ export function loadState(): AppState {
     renameSync(STATE, backup)
     console.error(`state.json could not be read; set aside at ${backup}`, error)
     return { projects: [], worktrees: [], sessions: [], stacks: [], queuedMessages: {}, drafts: {},
-             lastSeen: {}, seenComments: {}, lastTurn: {}, boards: {}, settings: { ...DEFAULT_SETTINGS, sessionDefaults: normalizeDefaults(undefined) } }
+             lastSeen: {}, seenComments: {}, lastTurn: {}, boards: {}, workspaces: [], artifacts: [], settings: { ...DEFAULT_SETTINGS, sessionDefaults: normalizeDefaults(undefined) } }
   }
 }
 

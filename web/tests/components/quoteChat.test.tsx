@@ -109,6 +109,10 @@ describe('right-click in the chat', () => {
     fireEvent.change(box(), { target: { value: 'look: ' } })
     window.dispatchEvent(new CustomEvent('orchestrator:compose', { detail: { text: '> [src/a.py:3]\n> x = 1' } }))
     await waitFor(() => expect(box().value).toBe('look:\n\n> [src/a.py:3]\n> x = 1\n'))
+    // Several chats on screen: a quote that names another session is not this one's.
+    window.dispatchEvent(new CustomEvent('orchestrator:compose', { detail: { text: '> other', sessionID: 'someone-else' } }))
+    window.dispatchEvent(new CustomEvent('orchestrator:compose', { detail: { text: '> mine', sessionID: 's1' } }))
+    await waitFor(() => expect(box().value).toBe('look:\n\n> [src/a.py:3]\n> x = 1\n\n> mine\n'))
   })
 
   it('names every kind of item', async () => {

@@ -15,7 +15,7 @@ export default defineConfig({
     coverage: {
       // Istanbul, like the Playwright run, so both reports merge into one 100% check.
       provider: 'istanbul',
-      include: ['server/**/*.ts', 'shared/testPaths.ts', 'shared/branchName.ts', 'shared/board.ts', 'shared/scene.ts', 'src/**/*.ts', 'src/**/*.tsx'],
+      include: ['server/**/*.ts', 'shared/testPaths.ts', 'shared/branchName.ts', 'shared/board.ts', 'shared/scene.ts', 'shared/spaces.ts', 'shared/artifactView.ts', 'src/**/*.ts', 'src/**/*.tsx'],
       exclude: ['server/index.ts', 'src/lib/monaco.ts', 'src/lib/branchName.ts', 'src/main.tsx', 'src/vite-env.d.ts'],
       reporter: ['text-summary', 'json', 'html'],
       reportsDirectory: 'coverage/unit',

@@ -102,6 +102,15 @@ Project  (git repo; git init happens automatically when you add a non-git folder
   hang off them as live cards. Hover anything to see all of it. Links leave from named points on
   a node's side; ⌘-drag moves a node with everything it links to. Two fingers pan, a pinch zooms.
   The logo chip switches views, the project name at the top switches, adds and removes projects.
+- **Spaces** (Settings → Interface → Spaces): each project as themed workspaces, like macOS
+  Spaces. A workspace has a kanban board that is its memory, a manager session you ask in the bar
+  at the top ("put the GPU use on screen 2"), and screens of windows you place and size yourself:
+  sessions, the board, worktree reviews and terminals, pull requests, usage, tasks, and **live
+  artifacts**. An artifact is a shell command the app re-runs while it is on screen (pods running,
+  spend, GPU use, a loss curve) drawn as a table, chart or number with its trend, or a page an
+  agent keeps written. Make one from a preset, from a command you try first, or by describing it
+  to the manager. ⌥←/→ switch screens, ⌥1–9 jump, ⌥↑ shows all screens, ⌥↓ this screen's windows.
+  Nothing is placed or reordered by itself; "Stop all" stops every turn in the workspace.
   Right-click a folder to rename, open, fold, colour, link or ask the agent about it, or a node to
   open, link, ask about or remove it.
 - **Tell Sloperator**: the box at the bottom of the map takes a request for the app itself ("make

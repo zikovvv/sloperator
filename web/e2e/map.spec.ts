@@ -3,7 +3,7 @@ import { resetState, collectCoverage, open, state } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => { await resetState(page) })
 test.afterEach(async ({ page }) => {
-  await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mapMode: false, visualAnswers: false }) }) })
+  await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mapMode: false, spacesMode: false, visualAnswers: false }) }) })
   await collectCoverage(page)
 })
 
@@ -12,7 +12,7 @@ test('the Map switch turns the app into a canvas: folders, a session opened from
   await page.getByRole('button', { name: 'Settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   const saved = page.waitForResponse((response) => response.request().method() === 'PUT' && response.url().endsWith('/api/settings'))
-  await dialog.getByRole('switch', { name: 'Map' }).click()
+  await dialog.getByRole('radio', { name: /^Map/ }).click()
   await dialog.getByRole('button', { name: 'Done' }).click()
   expect((await (await saved).json()).mapMode).toBe(true)
   // No bars: a canvas, a logo chip and a settings chip.

@@ -1,0 +1,165 @@
+import { test, expect, type Page } from '@playwright/test'
+import { resetState, collectCoverage, open, state } from './helpers.ts'
+
+test.beforeEach(async ({ page }) => { await resetState(page) })
+test.afterEach(async ({ page }) => {
+  await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mapMode: false, spacesMode: false }) }) })
+  await collectCoverage(page)
+})
+
+const spacesOf = (page: Page) => page.evaluate(async () => {
+  const projects = (await (await fetch('/api/state')).json()).projects
+  return (await fetch(`/api/project/${projects[0].id}/spaces`)).json()
+})
+const windowOf = (page: Page, title: string) => page.getByTestId('window').filter({ has: page.locator('.spaces-titlebar', { hasText: title }) })
+
+async function intoSpaces(page: Page) {
+  await open(page)
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  const saved = page.waitForResponse((response) => response.request().method() === 'PUT' && response.url().endsWith('/api/settings'))
+  await dialog.getByRole('radio', { name: /^Spaces/ }).click()
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  expect((await (await saved).json())).toMatchObject({ spacesMode: true, mapMode: false })
+  await expect(page.getByTestId('spaces')).toBeVisible()
+}
+
+test('Spaces: the board is the workspace memory; cards are added, moved and kept across a reload', async ({ page }) => {
+  await intoSpaces(page)
+  await expect(page.getByRole('button', { name: /^Main/ })).toHaveAttribute('aria-pressed', 'true')
+  const board = windowOf(page, 'Board')
+  await expect(board).toBeVisible()
+  const added = page.waitForResponse((response) => /\/api\/workspace\/[^/]+\/op$/.test(response.url()))
+  await board.getByRole('button', { name: 'Add a card to To do' }).click()
+  await board.getByLabel('New card in To do').fill('Stop idle pods')
+  await board.getByLabel('New card in To do').press('Enter')
+  expect((await (await added).json()).workspace.cards.map((card: any) => card.title)).toEqual(['Stop idle pods'])
+  const card = board.getByTestId('card').filter({ hasText: 'Stop idle pods' })
+  await card.dragTo(board.getByRole('region', { name: 'Doing' }))
+  await expect(board.getByRole('region', { name: 'Doing' }).getByTestId('card')).toHaveText(/Stop idle pods/)
+  await expect.poll(async () => (await spacesOf(page)).workspaces[0].cards[0].column).toBe('doing')
+  // Opened: a status line, saved; the board keeps it after a reload.
+  await board.getByText('Stop idle pods').click()
+  await board.getByLabel('Card status').fill('two left')
+  await board.getByRole('button', { name: 'Save' }).click()
+  await page.reload()
+  await expect(windowOf(page, 'Board').getByText('two left')).toBeVisible()
+})
+
+test('Spaces: a command artifact from a preset, tried, made, shown live, edited and removed', async ({ page }) => {
+  await intoSpaces(page)
+  await page.getByRole('button', { name: /^Artifacts/ }).click()
+  await page.getByRole('menuitem', { name: '+ New artifact…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New artifact' })
+  await dialog.getByRole('tab', { name: 'A command' }).click()
+  await dialog.getByRole('button', { name: 'Disk' }).click()
+  await dialog.getByLabel('Title').fill('Spend')
+  await dialog.getByLabel('Command').fill(`printf '[{"provider":"runpod","usd":4.5},{"provider":"aws","usd":1.25}]'`)
+  const tried = page.waitForResponse((response) => response.url().endsWith('/api/artifact-try'))
+  await dialog.getByRole('button', { name: 'Try it' }).click()
+  expect((await (await tried).json()).run).toMatchObject({ ok: true })
+  await expect(dialog.getByTestId('trial')).toContainText('runpod')
+  const made = page.waitForResponse((response) => /\/api\/workspace\/[^/]+\/artifact$/.test(response.url()))
+  await dialog.getByRole('button', { name: 'Make it' }).click()
+  const artifact = (await (await made).json()).artifact
+  expect(artifact).toMatchObject({ title: 'Spend', every: 300 })
+  const shown = windowOf(page, 'Spend')
+  await expect(shown.getByRole('cell', { name: 'runpod' })).toBeVisible()   // run on first look, drawn as a table
+  await expect(shown.getByText(/ago · every 300s/)).toBeVisible()
+  // Refresh runs it again; Edit changes how it is shown.
+  const ran = page.waitForResponse((response) => response.url().endsWith(`/api/artifact/${artifact.id}/run`))
+  await shown.getByRole('button', { name: 'Refresh' }).click()
+  expect((await (await ran).json()).artifact.last.ok).toBe(true)
+  await shown.getByRole('button', { name: 'Edit' }).click()
+  const edit = page.getByRole('dialog', { name: 'Edit artifact' })
+  await edit.getByLabel('Shown as').selectOption('text')
+  await edit.getByRole('button', { name: 'Save' }).click()
+  await expect(shown.locator('[data-kind="text"]')).toContainText('"usd":4.5')
+  await shown.getByRole('button', { name: 'Edit' }).click()
+  await page.getByRole('dialog', { name: 'Edit artifact' }).getByRole('button', { name: 'Remove' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click()
+  await expect(windowOf(page, 'Spend')).toHaveCount(0)
+  await expect.poll(async () => (await spacesOf(page)).artifacts.length).toBe(0)
+})
+
+test('Spaces: screens by keys and by the overview; a window moved to another screen and dragged into place', async ({ page }) => {
+  await intoSpaces(page)
+  await page.getByRole('button', { name: 'Screens' }).click()
+  const overview = page.getByTestId('all-screens')
+  await overview.getByRole('button', { name: '+ New screen' }).click()
+  await expect(page.getByTestId('screen-thumb')).toHaveCount(2)
+  // The board's chip dragged onto the new screen.
+  await page.getByTestId('window-chip').first().dragTo(page.getByTestId('screen-thumb').nth(1))
+  await expect.poll(async () => (await spacesOf(page)).workspaces[0].screens[1].windows.length).toBe(1)
+  await page.keyboard.press('Escape')
+  await expect(overview).toBeHidden()
+  await expect(page.getByText('Nothing on Screen 1 yet.')).toBeVisible()
+  await page.keyboard.press('Alt+ArrowRight')
+  await expect(page.getByRole('main')).toHaveAttribute('aria-label', 'Screen 2')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await expect(page.getByRole('main')).toHaveAttribute('aria-label', 'Screen 1')
+  await page.getByRole('button', { name: 'Screen 2 (⌥2)' }).click()
+  // Dragged by its title bar: saved once, where it is let go.
+  const bar = windowOf(page, 'Board').locator('.spaces-titlebar')
+  const box = (await bar.boundingBox())!
+  const moved = page.waitForResponse((response) => /\/op$/.test(response.url()) && response.request().postDataJSON().op === 'move_window')
+  await page.mouse.move(box.x + 60, box.y + 10)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 260, box.y + 110, { steps: 6 })
+  await page.mouse.up()
+  const window = (await (await moved).json()).workspace.screens[1].windows[0]
+  expect(window.x).toBeGreaterThan(2)
+  // ⌥↓ shows this screen's windows; a click brings one forward.
+  await page.keyboard.press('Alt+ArrowDown')
+  await expect(page.getByTestId('expose-card')).toHaveCount(1)
+  await page.getByTestId('expose-card').click()
+  await expect(page.getByTestId('expose')).toBeHidden()
+})
+
+test('Spaces: the manager answers and is a session of the workspace; sessions put on screen; stop everything', async ({ page }) => {
+  await intoSpaces(page)
+  const asked = page.waitForResponse((response) => /\/api\/workspace\/[^/]+\/ask$/.test(response.url()))
+  await page.getByLabel('Ask the manager').fill('What is running?')
+  await page.getByLabel('Ask the manager').press('Enter')
+  const { sessionID } = await (await asked).json()
+  const manager = windowOf(page, 'Manager · Main')
+  await expect(manager).toBeVisible()
+  await expect(manager.getByText('manager', { exact: true })).toBeVisible()
+  await expect.poll(async () => (await state(page)).sessions.find((session: any) => session.id === sessionID)?.role).toBe('manager')
+  await expect(manager.locator('textarea')).toBeVisible()
+  // Another session of the project, adopted into the workspace from the bar.
+  await page.getByRole('button', { name: /^Sessions/ }).click()
+  await page.getByRole('menuitem', { name: '+ New session…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New session' })
+  await dialog.getByLabel('Session title').fill('Bench')
+  await dialog.getByLabel('Works in').selectOption('main')
+  const started = page.waitForResponse((response) => /\/api\/workspace\/[^/]+\/session$/.test(response.url()))
+  await dialog.getByRole('button', { name: 'Start' }).click()
+  expect((await (await started).json()).session).toMatchObject({ role: 'worker', title: 'Bench' })
+  await expect(windowOf(page, 'Bench')).toBeVisible()
+  // Full view opens the session with its review; Esc comes back.
+  await windowOf(page, 'Bench').getByRole('button', { name: 'Full view' }).click()
+  await expect(page.getByTestId('map-window')).toBeVisible()
+  await page.getByRole('button', { name: 'Back to the workspace' }).click()
+  await expect(page.getByTestId('map-window')).toBeHidden()
+  const stop = page.getByRole('button', { name: /Stop all/ })
+  await expect(stop).toBeDisabled()   // nothing working
+})
+
+test('Spaces: a second workspace with its own board and screens; the interface switch goes back to Classic', async ({ page }) => {
+  await intoSpaces(page)
+  const created = page.waitForResponse((response) => /\/api\/project\/[^/]+\/workspace$/.test(response.url()))
+  await page.getByRole('button', { name: 'New workspace' }).click()
+  await (await created).json()
+  await page.getByLabel('Workspace name').fill('Infra')
+  await page.getByLabel('Workspace name').press('Enter')
+  await expect(page.getByRole('button', { name: /^Infra/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(async () => (await spacesOf(page)).workspaces.map((workspace: any) => workspace.title)).toEqual(['Main', 'Infra'])
+  await page.getByRole('button', { name: /^Main/ }).click()
+  await expect(page.getByRole('button', { name: /^Main/ })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('dialog', { name: 'Settings' }).getByRole('radio', { name: /^Classic/ }).click()
+  await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByTestId('spaces')).toHaveCount(0)
+  await expect(page.getByTestId('titlebar')).toBeVisible()
+})

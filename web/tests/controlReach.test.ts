@@ -85,10 +85,10 @@ describe('an agent reaching the rest of the app', () => {
     await expect(run('add_project', { path: 'relative/folder' })).rejects.toThrow('absolute path')
     await expect(run('add_project', { path: '/definitely/not/here' })).rejects.toThrow('No such folder')
     expect(await run('get_settings')).toMatchObject({ mapMode: false })
-    expect(await run('update_settings', { mapMode: true, visualAnswers: true, worktreeRoot: '/elsewhere' })).toEqual({ mapMode: true, visualAnswers: true })
+    expect(await run('update_settings', { mapMode: true, visualAnswers: true, worktreeRoot: '/elsewhere' })).toEqual({ mapMode: true, spacesMode: false, visualAnswers: true })
     expect((await run('get_settings')).worktreeRoot).toBeNull()   // only the two switches are an agent's to flip
-    expect(await run('update_settings', { mapMode: false, visualAnswers: false })).toEqual({ mapMode: false, visualAnswers: false })
-    await expect(run('update_settings', { mapMode: 'yes' })).rejects.toThrow('Give mapMode or visualAnswers as true or false.')
+    expect(await run('update_settings', { mapMode: false, visualAnswers: false })).toEqual({ mapMode: false, spacesMode: false, visualAnswers: false })
+    await expect(run('update_settings', { mapMode: 'yes' })).rejects.toThrow('Give mapMode, spacesMode or visualAnswers as true or false.')
   })
 })
 

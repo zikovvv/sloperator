@@ -24,6 +24,22 @@ describe('the two pull-request calls the review panel makes', () => {
     await api.board('p'); await api.changeBoard('p', { op: 'add_region' }); await api.live('p')
     expect(calls.slice(4).map(([url, init]) => `${init?.method ?? 'GET'} ${url}`)).toEqual(['GET /api/project/p/board', 'POST /api/project/p/board', 'GET /api/project/p/live'])
     expect(JSON.parse(calls[5][1].body)).toEqual({ op: 'add_region' })
+    // Spaces.
+    const before = calls.length
+    await api.spaces('p'); await api.createWorkspace('p', 'Infra'); await api.patchWorkspace('ws', { color: '#fff' }); await api.deleteWorkspace('ws')
+    await api.workspaceOp('ws', { op: 'add_screen' }); await api.askWorkspace('ws', 'hi'); await api.askWorkspace('ws', 'hi', 'sc', false)
+    await api.workspaceManager('ws', true, 'sc'); await api.workspaceSession('ws', { title: 't' }); await api.adoptSession('ws', 's'); await api.stopWorkspace('ws')
+    await api.createArtifact('ws', { title: 'a' }); await api.artifact('a'); await api.runArtifact('a'); await api.patchArtifact('a', { every: 0 }); await api.deleteArtifact('a')
+    await api.tryArtifact('echo', null)
+    expect(calls.slice(before).map(([url, init]) => `${init?.method ?? 'GET'} ${url}`)).toEqual([
+      'GET /api/project/p/spaces', 'POST /api/project/p/workspace', 'PATCH /api/workspace/ws', 'DELETE /api/workspace/ws',
+      'POST /api/workspace/ws/op', 'POST /api/workspace/ws/ask', 'POST /api/workspace/ws/ask',
+      'POST /api/workspace/ws/manager', 'POST /api/workspace/ws/session', 'POST /api/workspace/ws/adopt', 'POST /api/workspace/ws/stop',
+      'POST /api/workspace/ws/artifact', 'GET /api/artifact/a', 'POST /api/artifact/a/run', 'PATCH /api/artifact/a', 'DELETE /api/artifact/a', 'POST /api/artifact-try',
+    ])
+    expect(JSON.parse(calls[before + 5][1].body)).toEqual({ text: 'hi', place: true })
+    expect(JSON.parse(calls[before + 6][1].body)).toEqual({ text: 'hi', screenID: 'sc', place: false })
+    expect(JSON.parse(calls[before + 14][1].body)).toEqual({ every: 0 })
     vi.unstubAllGlobals()
   })
 })

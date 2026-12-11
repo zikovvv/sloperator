@@ -736,3 +736,59 @@ describe('the map', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
 })
+
+describe('Spaces', () => {
+  const spacesOn = async () => ({ ...(await tabDefaults.settings()), spacesMode: true, mapMode: true })
+  const workspace = { id: 'ws', projectID: 'p', title: 'Main', color: '#e08a45', managerID: null, createdAt: 1, cards: [],
+                      screens: [{ id: 'sc1', title: 'Screen 1', windows: [{ id: 'win', kind: 'session', ref: 's1', x: 1, y: 1, w: 30, h: 30 }] }] }
+  const spacesStore = () => ({ ...baseStore(), boards: {}, asking: new Set<string>(), workspaces: {}, artifacts: {} })
+
+  it('wins over the map: workspaces, a session in the full window and back, Settings and a new project', async () => {
+    const { calls } = await mountApp(spacesStore(), { settings: spacesOn, spaces: async () => ({ workspaces: [workspace], artifacts: [] }), skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
+    await waitFor(() => expect(screen.getByTestId('spaces')).toBeTruthy())
+    expect(screen.queryByTestId('map')).toBeNull(); expect(screen.queryByTestId('titlebar')).toBeNull()
+    expect(screen.queryByTestId('map-window')).toBeNull()   // nothing opens by itself
+    fireEvent.click(screen.getByRole('button', { name: 'Full view' }))
+    await waitFor(() => expect(screen.getByTestId('map-window').textContent).toContain('acme › acme › First'))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('map-window')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Full view' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to the workspace' }))
+    await waitFor(() => expect(screen.queryByTestId('map-window')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy())
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '+ Add project…' }))
+    expect(screen.getByRole('dialog', { name: 'Add project' })).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'acme' }))
+    expect(JSON.parse(localStorage.getItem('orchestrator.mapProject')!)).toBe('p')
+    expect(calls.some(([name]) => name === 'workspaceOp')).toBe(false)
+    act(() => { window.dispatchEvent(new CustomEvent('orchestrator:settings', { detail: { spacesMode: false } })) })
+    await waitFor(() => expect(screen.getByTestId('titlebar')).toBeTruthy())
+  })
+
+  it('with no project offers to add one, and the folder picked becomes the project shown', async () => {
+    const addProject = vi.fn(async () => ({ id: 'p9' }))
+    const failing = vi.fn(async () => { throw new Error('not a folder') })
+    await mountApp({ ...spacesStore(), projects: [], worktrees: [], sessions: [] }, { settings: spacesOn, addProject })
+    const pick = async (path: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: '+ Add a project' }))
+      const picker = screen.getByRole('dialog', { name: 'Add project' })
+      fireEvent.change(within(picker).getByLabelText('Folder path'), { target: { value: path } })
+      fireEvent.click(within(picker).getByRole('button', { name: /Add this folder|Add and create/ }))
+    }
+    await pick('/home/thing')
+    await waitFor(() => expect(addProject).toHaveBeenCalledWith('/home/thing'))
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('orchestrator.mapProject')!)).toBe('p9'))
+    addProject.mockImplementation(failing)
+    await pick('/nope')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add project' })).toBeNull())
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add a project' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add project' })).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog', { name: 'Add project' })).toBeNull()
+  })
+})
+

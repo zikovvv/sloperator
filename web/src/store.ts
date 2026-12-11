@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { showNotice } from './lib/notice.ts'
 import type { Project, ServerEvent, Session, StackView, TranscriptItem, Worktree } from '../shared/types.ts'
 import type { Board } from '../shared/board.ts'
+import type { Artifact, Workspace } from '../shared/spaces.ts'
 
 export interface Store {
   projects: Project[]
@@ -14,13 +15,16 @@ export interface Store {
   transcripts: Record<string, TranscriptItem[]>
   /** Each project's map, as the server last sent it. */
   boards: Record<string, Board>
+  /** Each project's Spaces workspaces, and every artifact by id, as the server last sent them. */
+  workspaces: Record<string, Workspace[]>
+  artifacts: Record<string, Artifact & { removed?: boolean }>
   connected: boolean
 }
 
 /** One socket for the whole app; the server is the source of truth. */
 export function useStore() {
   const [store, setStore] = useState<Store>({
-    projects: [], worktrees: [], sessions: [], stacks: [], running: new Set(), asking: new Set(), transcripts: {}, boards: {}, connected: false,
+    projects: [], worktrees: [], sessions: [], stacks: [], running: new Set(), asking: new Set(), transcripts: {}, boards: {}, workspaces: {}, artifacts: {}, connected: false,
   })
   const socketRef = useRef<WebSocket | null>(null)
 
@@ -64,6 +68,10 @@ export function useStore() {
               return { ...prev, transcripts: { ...prev.transcripts, [event.sessionID]: event.items } }
             case 'board':
               return { ...prev, boards: { ...prev.boards, [event.projectID]: event.board } }
+            case 'workspaces':
+              return { ...prev, workspaces: { ...prev.workspaces, [event.projectID]: event.workspaces } }
+            case 'artifact':
+              return { ...prev, artifacts: { ...prev.artifacts, [event.artifact.id]: event.artifact } }
             case 'notify': {
               showNotice(event.notice)
               return prev

@@ -34,6 +34,7 @@ import { closeAllTerminals, closeTerminal, getTerminal, listTerminals, openTermi
 import { allowedRoots, fetchSiteIsAllowed, hostIsLocal, isInsideAny, originIsAllowed } from './guard.ts'
 import { approveTool, askUserAnswer, handleMCP, PermissionBroker, PROMPT_SERVER, renameTool, type MCPTool } from './permissions.ts'
 import { CONTROL_OPERATIONS, runControl, type ControlContext } from './control.ts'
+import { mountSpaces, workspacePrompt } from './spaces.ts'
 import { parseScene, type Scene } from '../shared/scene.ts'
 import { projectsDir } from './worktrees.ts'
 import { findClaudeSession, listClaudeSessions, placeForResume, transcriptOf, type ClaudeSession } from './claudeSessions.ts'
@@ -43,7 +44,7 @@ import { bridgePrompt, composePrompt, parseComments } from './compose.ts'
 import { isWatching, notify, setAttention, type Notice } from './notify.ts'
 import { AUTO_TITLE_MESSAGES, DEFAULT_SESSION_TITLE, generateTitle, titleFromMessage, titlePrompt } from './titles.ts'
 import {
-  claudeArgs, codexArgs, killTree, parseClaudeLine, parseCodexLine, spawnAgent, agentEnv, userMessage, interruptRequest,
+  claudeArgs, codexArgs, killTree, parseClaudeLine, parseCodexLine, spawnAgent, agentEnv, userMessage, interruptRequest, VISUAL_ANSWERS_PROMPT,
   type AgentEvent, type Usage,
 } from './engines.ts'
 
@@ -562,7 +563,9 @@ export async function startServer(options: ServerOptions) {
     armIdle(sessionID)
   }
 
-  const settingsOf = (session: Session, worktreePath: string) => JSON.stringify([session.accessMode, session.model, session.effort, worktreePath, state.settings.visualAnswers])
+  /** Visual answers, and for a workspace's session where it is and what it is for. */
+  const appendedPrompt = (session: Session) => [state.settings.visualAnswers ? VISUAL_ANSWERS_PROMPT : '', workspacePrompt(state, session)].filter(Boolean).join('\n\n')
+  const settingsOf = (session: Session, worktreePath: string) => JSON.stringify([session.accessMode, session.model, session.effort, worktreePath, appendedPrompt(session)])
 
   /** The session's Claude process, started if there is none fit for its thread and settings. */
   function claudeEngineFor(session: Session, worktree: Worktree): ClaudeEngine | null {
@@ -579,7 +582,7 @@ export async function startServer(options: ServerOptions) {
     }
     const token = crypto.randomUUID()
     const newID = crypto.randomUUID()
-    const child = spawnAgent(executable, claudeArgs(session, session.claudeSessionID ?? null, newID, `http://127.0.0.1:${PORT}/mcp/${token}`, state.settings.visualAnswers), worktree.path, 'open')
+    const child = spawnAgent(executable, claudeArgs(session, session.claudeSessionID ?? null, newID, `http://127.0.0.1:${PORT}/mcp/${token}`, appendedPrompt(session)), worktree.path, 'open')
     child.on('error', (error) => {
       append(session.id, { role: 'error', text: `Could not start claude: ${error.message}`, canRetry: true })
     })
@@ -1249,6 +1252,9 @@ export async function startServer(options: ServerOptions) {
     const worktrees = state.worktrees.filter((worktree) => worktree.projectID === request.params.id)
     for (const worktree of worktrees) forgetWorktree(worktree.id)
     state.projects = state.projects.filter((project) => project.id !== request.params.id)
+    const gone = new Set(state.workspaces.filter((workspace) => workspace.projectID === request.params.id).map((workspace) => workspace.id))
+    state.workspaces = state.workspaces.filter((workspace) => !gone.has(workspace.id))
+    state.artifacts = state.artifacts.filter((artifact) => !gone.has(artifact.workspaceID))
     saveState(state)
     pushState()
     response.json({ ok: true })
@@ -2093,21 +2099,29 @@ export async function startServer(options: ServerOptions) {
 
   // ---- the sidebar's moves, for agents ---------------------------------------------------------
 
+  /** The app's own API, called the way a click calls it; rejects with the route's error text. */
+  const selfCall = async (method: string, path: string, body?: unknown) => {
+    const reply = await fetch(`http://127.0.0.1:${PORT}${path}`, {
+      method, headers: { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+    })
+    const answer = await reply.json()
+    if (!reply.ok) throw new Error(answer.error)
+    return answer
+  }
+
+  const spaces = mountSpaces(app, {
+    state, save: () => saveState(state), broadcast, call: selfCall, busy: (sessionID) => running.has(sessionID), env: agentEnv, report: reportFailure,
+  })
+
   /** An operation does what the same click does because it goes through the same route. */
   const controlContext = (sessionID: string | null): ControlContext => ({
     sessionID,
     workspace: () => ({
       projects: state.projects, worktrees: state.worktrees, sessions: state.sessions, stacks: state.stacks,
-      running: [...running.keys()],
+      running: [...running.keys()], spaces: state.workspaces, artifacts: state.artifacts,
     }),
-    call: async (method, path, body) => {
-      const reply = await fetch(`http://127.0.0.1:${PORT}${path}`, {
-        method, headers: { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
-      })
-      const answer = await reply.json()
-      if (!reply.ok) throw new Error(answer.error)
-      return answer
-    },
+    call: selfCall,
+    boardText: spaces.boardText,
   })
 
   /** Shows a request in the session's chat and waits for the person's answer to it. */
@@ -2129,11 +2143,12 @@ export async function startServer(options: ServerOptions) {
     name: operation.name, description: operation.description, inputSchema: operation.inputSchema,
     call: async (args) => {
       const session = state.sessions.find((candidate) => candidate.id === sessionID)!
-      if (!operation.readOnly && !operation.mapOnly && session.accessMode !== 'full') {
+      if (!operation.readOnly && !operation.mapOnly && !operation.freeWhen?.((args ?? {}) as Record<string, unknown>) && session.accessMode !== 'full') {
         const decision = await askPerson(sessionID, `mcp__${PROMPT_SERVER}__${operation.name}`, args, crypto.randomUUID())
         if (decision.behavior === 'deny') throw new Error(decision.message)
       }
-      return JSON.stringify(await runControl(operation.name, args, controlContext(sessionID)))
+      const result = await runControl(operation.name, args, controlContext(sessionID))
+      return typeof result === 'string' ? result : JSON.stringify(result)
     },
   }))
 

@@ -49,6 +49,9 @@ export interface Session {
   titleIsManual?: boolean
   /** Started off another Claude Code conversation: the first turn branches from it and leaves it as it was. */
   forkOnResume?: boolean
+  /** The Spaces workspace it works in, and what it is there for. */
+  workspaceID?: string | null
+  role?: import('./spaces.ts').SessionRole | null
   totalCostUSD: number
   inputTokens: number
   cachedInputTokens: number
@@ -148,6 +151,8 @@ export type ServerEvent =
   | { type: 'error'; message: string }
   | { type: 'notify'; notice: Notice }
   | { type: 'board'; projectID: string; board: import('./board.ts').Board }
+  | { type: 'workspaces'; projectID: string; workspaces: import('./spaces.ts').Workspace[] }
+  | { type: 'artifact'; artifact: import('./spaces.ts').Artifact & { removed?: boolean } }
 
 export type DiffLineKind = 'context' | 'addition' | 'deletion' | 'hunkHeader'
 

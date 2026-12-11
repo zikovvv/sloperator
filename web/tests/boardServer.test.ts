@@ -291,7 +291,7 @@ describe('visual answers', () => {
   it('is a system prompt on the Claude command line, switched in Settings, taking effect at the next turn', () => {
     const session = { id: 's', worktreeID: 'w', title: 't', engine: 'claude', accessMode: 'full', steeringMode: 'queue', model: null, effort: null,
       claudeSessionID: null, codexThreadID: null, isPinned: false, isArchived: false, totalCostUSD: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 } as Session
-    const visual = claudeArgs(session, null, 'new', undefined, true)
+    const visual = claudeArgs(session, null, 'new', undefined, VISUAL_ANSWERS_PROMPT)
     expect(visual[visual.indexOf('--append-system-prompt') + 1]).toBe(VISUAL_ANSWERS_PROMPT)
     expect(claudeArgs(session, null, 'new')).not.toContain('--append-system-prompt')
   })
