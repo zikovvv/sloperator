@@ -30,7 +30,7 @@ describe('the two pull-request calls the review panel makes', () => {
     await api.workspaceOp('ws', { op: 'add_screen' }); await api.askWorkspace('ws', 'hi'); await api.askWorkspace('ws', 'hi', 'sc', false)
     await api.workspaceManager('ws', true, 'sc'); await api.workspaceSession('ws', { title: 't' }); await api.adoptSession('ws', 's'); await api.stopWorkspace('ws')
     await api.createArtifact('ws', { title: 'a' }); await api.artifact('a'); await api.runArtifact('a'); await api.patchArtifact('a', { every: 0 }); await api.deleteArtifact('a')
-    await api.tryArtifact('echo', null)
+    await api.tryArtifact('w1', 'echo', null)
     expect(calls.slice(before).map(([url, init]) => `${init?.method ?? 'GET'} ${url}`)).toEqual([
       'GET /api/project/p/spaces', 'POST /api/project/p/workspace', 'PATCH /api/workspace/ws', 'DELETE /api/workspace/ws',
       'POST /api/workspace/ws/op', 'POST /api/workspace/ws/ask', 'POST /api/workspace/ws/ask',

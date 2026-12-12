@@ -45,6 +45,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   const inflight = new Map<string, Promise<void>>()
   /** When a watcher was last asked, per artifact, so one look does not ask twice. */
   const asked = new Map<string, number>()
+  const WATCHER_FLOOR = 15 * 60
 
   const alive = () => ({
     sessions: new Set(state.sessions.filter((session) => !session.isArchived).map((session) => session.id)),
@@ -91,7 +92,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   }
 
   /** The checkout a command runs in: the one asked for, else the project's own, which every project has. */
-  function cwdOf(artifact: Artifact): string {
+  function cwdOf(artifact: Pick<Artifact, 'workspaceID' | 'worktreeID'>): string {
     const projectID = workspaceOf(artifact.workspaceID)!.projectID
     return (state.worktrees.find((entry) => entry.id === artifact.worktreeID)
       ?? state.worktrees.find((entry) => entry.projectID === projectID && entry.isMain))!.path
@@ -105,6 +106,8 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
       inflight.delete(artifactID)
       const current = artifactOf(artifactID)
       if (!current) return   // removed while it ran
+      // Its command changed while it ran: this output is not its, run what it says now.
+      if (current.command !== artifact.command) return current.command ? refresh(artifactID) : undefined
       const value = run.ok ? numberOf(run.output) : null
       artifactChanged({ ...current, last: run, updatedAt: run.at, history: value === null ? current.history : [...current.history, [run.at, value] as [number, number]].slice(-HISTORY_KEPT) })
     })
@@ -117,10 +120,10 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     const watcher = state.sessions.find((session) => session.id === artifact.watcherID && !session.isArchived)
     if (!watcher || deps.busy(watcher.id)) return false
     const since = Math.max(artifact.updatedAt, asked.get(artifact.id) ?? 0)
-    if (!force && (artifact.every <= 0 || Date.now() - since < artifact.every * 1000)) return false
+    if (!force && (artifact.every <= 0 || Date.now() - since < Math.max(artifact.every, WATCHER_FLOOR) * 1000)) return false
     asked.set(artifact.id, Date.now())
     await deps.call('POST', `/api/session/${watcher.id}/send`, {
-      text: `Refresh the artifact "${artifact.title}" (id ${artifact.id}): ${artifact.description || 'bring it up to date'}. Write it with update_artifact.`,
+      text: `Refresh the artifact ${artifact.id}: list_workspaces says what it shows. Write it with update_artifact.`,
     })
     return true
   }
@@ -202,7 +205,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
         case 'close_window': next = removeWindow(workspace, id); break
         case 'window_to_screen': next = moveWindowToScreen(workspace, id, String(body.screenID)); break
         case 'order_windows': next = orderWindows(workspace, String(body.screenID), Array.isArray(body.ids) ? body.ids.map(String) : []); break
-        case 'set_card': next = setCard(workspace, body.card ?? {}, 'person', Date.now(), crypto.randomUUID()).workspace; break
+        case 'set_card': next = setCard(workspace, body.card ?? {}, typeof body.by === 'string' && body.by ? body.by : 'person', Date.now(), crypto.randomUUID()).workspace; break
         case 'move_card': next = moveCard(workspace, id, body.column as CardColumn, Number(body.index) || 0, 'person', Date.now()); break
         case 'remove_card': next = removeCard(workspace, id); break
         default: return fail(response, 400, `Unknown workspace operation: ${body.op}`)
@@ -221,6 +224,8 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   /** A session made by a route of the app, then marked as this workspace's. */
   function adopt(created: { id: string }, workspace: Workspace, role: SessionRole, title: string): Session {
     const session = state.sessions.find((entry) => entry.id === created.id)!
+    const left = state.workspaces.find((entry) => entry.managerID === session.id && entry.id !== workspace.id)
+    if (left) commit({ ...left, managerID: null })
     session.workspaceID = workspace.id
     session.role = role
     if (title) { session.title = title; session.titleIsManual = true }
@@ -246,6 +251,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   async function managerOf(workspace: Workspace, fresh: boolean, screenID?: unknown): Promise<{ session: Session; workspace: Workspace }> {
     const current = state.sessions.find((entry) => entry.id === workspace.managerID && !entry.isArchived)
     if (current && !fresh) return { session: current, workspace }
+    if (current) { current.role = 'worker'; deps.broadcast({ type: 'session', session: current }) }
     const session = await newSession(workspace, 'manager', `Manager · ${workspace.title}`)
     const latest = workspaceOf(workspace.id)!
     return { session, workspace: commit(placeOn({ ...latest, managerID: session.id }, screenID, 'session', session.id)) }
@@ -353,7 +359,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
       if (!fields.command && fields.content === undefined && !fields.watcherID) return fail(response, 400, 'Give a command to run, or content, or a watcher session that writes it.')
       const artifact: Artifact = {
         id: crypto.randomUUID(), workspaceID: workspace.id, title: fields.title, description: '', command: null, worktreeID: null,
-        every: 60, view: 'auto', watcherID: null, content: '', updatedAt: Date.now(), last: null, history: [], ...fields,
+        every: fields.command ? 60 : 0, view: 'auto', watcherID: null, content: '', updatedAt: Date.now(), last: null, history: [], ...fields,
       }
       state.artifacts.push(artifact)
       const next = commit(placeOn(workspace, request.body.screenID, 'artifact', artifact.id))
@@ -413,8 +419,9 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   app.post('/api/artifact-try', guarded(async (request, response) => {
     const command = text(request.body.command)
     if (!command) return fail(response, 400, 'Give a command to try.')
-    const worktree = state.worktrees.find((entry) => entry.id === request.body.worktreeID)
-    response.json({ run: await runCommand(command, worktree?.path ?? process.cwd(), deps.env()) })
+    const workspace = workspaceOf(request.body.workspaceID)
+    if (!workspace) return fail(response, 404, 'No such workspace')
+    response.json({ run: await runCommand(command, cwdOf({ workspaceID: workspace.id, worktreeID: request.body.worktreeID ?? null }), deps.env()) })
   }))
 
   return { spacesOf, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }

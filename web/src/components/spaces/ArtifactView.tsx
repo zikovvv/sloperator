@@ -77,7 +77,8 @@ export function ArtifactWindow({ artifact, onEdit }: { artifact: Artifact; onEdi
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     let active = true
-    const look = () => { setNow(Date.now()); void api.artifact(artifact.id).then((reply) => { if (active) setRunning(reply.refreshing) }).catch(() => {}) }
+    // A hidden page is nobody looking: nothing is run for it.
+    const look = () => { if (document.hidden) return; setNow(Date.now()); void api.artifact(artifact.id).then((reply) => { if (active) setRunning(reply.refreshing) }).catch(() => {}) }
     look()
     const timer = setInterval(look, LOOK_MS)
     return () => { active = false; clearInterval(timer) }

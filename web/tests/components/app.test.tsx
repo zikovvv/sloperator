@@ -750,6 +750,12 @@ describe('Spaces', () => {
     expect(screen.queryByTestId('map-window')).toBeNull()   // nothing opens by itself
     fireEvent.click(screen.getByRole('button', { name: 'Full view' }))
     await waitFor(() => expect(screen.getByTestId('map-window').textContent).toContain('acme › acme › First'))
+    expect(screen.getByText('Open in the full view.')).toBeTruthy()   // one composer for the session, the full one
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('map-window')).toBeNull())
+    // A file named in the window's chat opens in the full view's review, at that file.
+    fireEvent.click(await screen.findByText('the file'))
+    await waitFor(() => expect(screen.getByTestId('open').textContent).toBe('/acme/a.py'))
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByTestId('map-window')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Full view' }))

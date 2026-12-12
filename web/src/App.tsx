@@ -567,8 +567,14 @@ export default function App() {
           <SpacesView key={mapProject.id} project={mapProject} projects={byRecency} worktrees={store.worktrees} sessions={store.sessions}
                       running={store.running} asking={store.asking} transcripts={store.transcripts} connected={store.connected} skills={skills} density={density}
                       storeWorkspaces={store.workspaces[mapProject.id]} storeArtifacts={store.artifacts}
+                      generation={generation} fullSessionID={mapWindow ? session!.id : null}
                       onSwitchProject={(id) => { setMapProjectID(id); closeWindow() }} onAddProject={() => setAddingProject(true)}
-                      onOpenSession={openSession} onSettings={() => setSettingsOpen(true)} onChanged={refresh} />
+                      onOpenSession={openSession}
+                      onOpenFile={(id, reference) => {
+                        const home = store.worktrees.find((entry) => entry.id === store.sessions.find((candidate) => candidate.id === id)!.worktreeID)!
+                        openSession(id); setShowReview(true); setOpenRequest(fileRequest(reference, home))
+                      }}
+                      onSettings={() => setSettingsOpen(true)} onChanged={refresh} />
         ) : (
           <div className="grid h-full place-items-center text-ink-500">
             <button className="btn-primary" onClick={() => setAddingProject(true)}>+ Add a project</button>

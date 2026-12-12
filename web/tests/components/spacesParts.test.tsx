@@ -88,6 +88,12 @@ describe('artifact rendering', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(LOOK_MS) })
     expect(screen.getByText(/s ago · every 60s/)).toBeTruthy()
     expect(calls.filter(([name]) => name === 'artifact').length).toBeGreaterThanOrEqual(2)
+    // A hidden page is nobody looking: nothing is asked for it.
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    const asked = calls.length
+    await act(async () => { await vi.advanceTimersByTimeAsync(LOOK_MS * 3) })
+    expect(calls.length).toBe(asked)
+    hidden.mockRestore()
     expect(screen.getByText('pod-a')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     expect(screen.getByText('running…')).toBeTruthy()
@@ -256,7 +262,7 @@ describe('the artifact dialog', () => {
     expect((screen.getByLabelText('Refresh') as HTMLSelectElement).value).toBe('15')
     fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'echo hi' } })
     fireEvent.click(screen.getByRole('button', { name: 'Try it' }))   // in the project's checkout
-    await waitFor(() => expect(calls.find(([name]) => name === 'tryArtifact')![1]).toEqual(['echo hi', null]))
+    await waitFor(() => expect(calls.find(([name]) => name === 'tryArtifact')![1]).toEqual(['ws', 'echo hi', null]))
     fireEvent.change(screen.getByLabelText('Runs in'), { target: { value: 'w2' } })
     fireEvent.change(screen.getByLabelText('Refresh'), { target: { value: '300' } })
     fireEvent.change(screen.getByLabelText('Shown as'), { target: { value: 'table' } })
@@ -277,13 +283,19 @@ describe('the artifact dialog', () => {
 
     render(<ArtifactDialog workspace={workspaceOf()} worktrees={worktrees} screenID="sc1" onClose={onClose} />)
     fireEvent.click(screen.getByRole('tab', { name: 'Written by an agent' }))
+    // Each refresh is a paid turn: only when asked, or every 15 minutes or more.
+    expect([...(screen.getByLabelText('Refresh') as HTMLSelectElement).options].map((option) => option.textContent)).toEqual(['15 min', '1 h', 'only when asked'])
+    expect((screen.getByLabelText('Refresh') as HTMLSelectElement).value).toBe('0')
+    fireEvent.click(screen.getByRole('tab', { name: 'A command' }))
+    expect((screen.getByLabelText('Refresh') as HTMLSelectElement).value).toBe('60')
+    fireEvent.click(screen.getByRole('tab', { name: 'Written by an agent' }))
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Where we are' } })
     expect(screen.getByRole('button', { name: 'Make it' }).hasAttribute('disabled')).toBe(true)
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'each run in a line' } })
     fireEvent.click(screen.getByRole('button', { name: 'Make it' }))
     await waitFor(() => expect(calls.some(([name]) => name === 'runArtifact')).toBe(true))
     expect(calls.find(([name]) => name === 'workspaceSession')).toEqual(['workspaceSession', ['ws', { title: 'Watcher · Where we are', role: 'watcher' }]])
-    expect(calls.filter(([name]) => name === 'createArtifact').at(-1)![1][1]).toMatchObject({ view: 'markdown', watcherID: 'watch', every: 60 })
+    expect(calls.filter(([name]) => name === 'createArtifact').at(-1)![1][1]).toMatchObject({ view: 'markdown', watcherID: 'watch', every: 0 })
   })
 
   it('changes an artifact, keeps an interval it does not list, and removes it after asking', async () => {
@@ -339,8 +351,10 @@ describe('overviews', () => {
     expect(within(second).getByText('0 windows')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Go to Runs' }))
     expect(handlers.onGo).toHaveBeenCalledWith(1)
+    // Its name renames it, a click that never goes anywhere (a real double-click would have left).
     fireEvent.click(within(second).getByText('2. Runs'))
-    expect(handlers.onGo).toHaveBeenCalledTimes(2)
+    expect(handlers.onGo).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(screen.getByLabelText('Screen name'), { key: 'Escape' })
     // A window chip dragged onto the second screen.
     fireEvent.dragStart(screen.getByTestId('window-chip'))
     fireEvent.dragOver(second)
@@ -356,17 +370,17 @@ describe('overviews', () => {
     fireEvent.drop(first)
     fireEvent.drop(first)   // nothing dragged
     expect(handlers.onMoveScreen).toHaveBeenCalledTimes(1)
-    // Rename by double-click: Enter keeps, Escape drops.
-    fireEvent.doubleClick(within(second).getByText('2. Runs'))
+    // Rename by a click on the name: Enter keeps, Escape drops.
+    fireEvent.click(within(second).getByText('2. Runs'))
     const name = screen.getByLabelText('Screen name')
     fireEvent.change(name, { target: { value: 'Training' } })
     fireEvent.keyDown(name, { key: 'Enter' })
     expect(handlers.onRename).toHaveBeenCalledWith('sc2', 'Training')
-    fireEvent.doubleClick(within(second).getByText('2. Runs'))
+    fireEvent.click(within(second).getByText('2. Runs'))
     fireEvent.keyDown(screen.getByLabelText('Screen name'), { key: 'Escape' })
     fireEvent.keyDown(within(second).getByText('2. Runs'), { key: 'x' })
     expect(screen.queryByLabelText('Screen name')).toBeNull()
-    fireEvent.doubleClick(within(second).getByText('2. Runs'))
+    fireEvent.click(within(second).getByText('2. Runs'))
     fireEvent.keyDown(screen.getByLabelText('Screen name'), { key: 'a' })
     fireEvent.click(screen.getByRole('button', { name: '+ New screen' }))
     expect(handlers.onAddScreen).toHaveBeenCalled()

@@ -135,7 +135,7 @@ export function findWindow(workspace: Workspace, kind: WindowKind, ref: string |
 }
 
 /**
- * Puts a window on a screen, where asked, or a step down and right from the top one. The same thing
+ * Puts a window on a screen, where asked, or where it covers least of what is there. The same thing
  * already on that screen is raised instead of doubled.
  */
 export function placeWindow(workspace: Workspace, screenID: string, window: { id: string; kind: WindowKind; ref: string | null }, rect?: Rect): Workspace {

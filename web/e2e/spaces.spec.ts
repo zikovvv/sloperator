@@ -91,14 +91,19 @@ test('Spaces: screens by keys and by the overview; a window moved to another scr
   // The board's chip dragged onto the new screen.
   await page.getByTestId('window-chip').first().dragTo(page.getByTestId('screen-thumb').nth(1))
   await expect.poll(async () => (await spacesOf(page)).workspaces[0].screens[1].windows.length).toBe(1)
+  // A real click on a screen's name renames it and leaves the overview open.
+  await overview.getByRole('button', { name: '2. Screen 2' }).click()
+  await overview.getByLabel('Screen name').fill('Runs')
+  await overview.getByLabel('Screen name').press('Enter')
+  await expect.poll(async () => (await spacesOf(page)).workspaces[0].screens[1].title).toBe('Runs')
   await page.keyboard.press('Escape')
   await expect(overview).toBeHidden()
   await expect(page.getByText('Nothing on Screen 1 yet.')).toBeVisible()
   await page.keyboard.press('Alt+ArrowRight')
-  await expect(page.getByRole('main')).toHaveAttribute('aria-label', 'Screen 2')
+  await expect(page.getByRole('main')).toHaveAttribute('aria-label', 'Runs')
   await page.keyboard.press('Alt+ArrowLeft')
   await expect(page.getByRole('main')).toHaveAttribute('aria-label', 'Screen 1')
-  await page.getByRole('button', { name: 'Screen 2 (⌥2)' }).click()
+  await page.getByRole('button', { name: 'Runs (⌥2)' }).click()
   // Dragged by its title bar: saved once, where it is let go.
   const bar = windowOf(page, 'Board').locator('.spaces-titlebar')
   const box = (await bar.boundingBox())!

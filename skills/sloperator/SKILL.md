@@ -73,7 +73,8 @@ keep your own card current with `set_card` (column and a one-line status) as you
   because it re-runs every `every` seconds while it is on screen. Put it on the screen the person
   is looking at (their message names it) unless they say otherwise.
 - **A summary only an agent can write** ("where were we"): `add_artifact` with `content` and
-  `watcher: "me"`; you are asked to refresh it later, write it with `update_artifact`.
+  `watcher: "me"`; you are asked to refresh it when the person presses Refresh (or, with `every`,
+  at most every 15 minutes): read what it shows with `list_workspaces`, write it with `update_artifact`.
 - Never rearrange the person's windows unasked; place new ones only.
 
 ## Presentations

@@ -59,7 +59,7 @@ export function ArtifactDialog({ workspace, worktrees, artifact, screenID, onClo
     const made = await api.createArtifact(workspace.id, { ...fields, view: 'markdown', watcherID: watcher.session.id, screenID })
     await api.runArtifact(made.artifact.id)
   })
-  const tryIt = () => { setBusy(true); void api.tryArtifact(command, worktreeID || null).then((reply) => setTrial(reply.run), reportError).finally(() => setBusy(false)) }
+  const tryIt = () => { setBusy(true); void api.tryArtifact(workspace.id, command, worktreeID || null).then((reply) => setTrial(reply.run), reportError).finally(() => setBusy(false)) }
   const ready = title.trim() && (mode === 'agent' ? description.trim() : command.trim())
 
   return (
@@ -69,7 +69,7 @@ export function ArtifactDialog({ workspace, worktrees, artifact, screenID, onClo
         {!artifact && (
           <div className="mb-3 flex rounded-lg bg-ink-850 p-0.5" role="tablist">
             {([['describe', 'Describe it'], ['command', 'A command'], ['agent', 'Written by an agent']] as const).map(([id, label]) => (
-              <button key={id} role="tab" aria-selected={mode === id} onClick={() => setMode(id)}
+              <button key={id} role="tab" aria-selected={mode === id} onClick={() => { setMode(id); setEvery(id === 'agent' ? 0 : 60) }}
                       className={`flex-1 rounded-md px-2 py-1.5 text-[12px] ${mode === id ? 'bg-ink-700 text-white' : 'text-ink-400'}`}>{label}</button>))}
           </div>)}
 
@@ -116,7 +116,7 @@ export function ArtifactDialog({ workspace, worktrees, artifact, screenID, onClo
                   </label>
                 </div>
               </>)}
-            {mode === 'agent' && <div className="mb-2 w-1/3"><EverySelect every={every} onChange={setEvery} /></div>}
+            {mode === 'agent' && <div className="mb-2 w-1/3"><EverySelect every={every} onChange={setEvery} agent /></div>}
             {trial && (
               <div className="spaces-trial" data-testid="trial">
                 <p className={trial.ok ? 'text-ok' : 'text-bad'}>{trial.ok ? `Ran in ${trial.ms} ms` : `Failed${trial.exitCode !== null ? ` (exit ${trial.exitCode})` : ''}`}</p>
@@ -137,13 +137,15 @@ export function ArtifactDialog({ workspace, worktrees, artifact, screenID, onClo
     </div>)
 }
 
-function EverySelect({ every, onChange }: { every: number; onChange: (value: number) => void }) {
-  const known = EVERY.some(([value]) => value === every)
+/** An agent is asked at most every 15 minutes: each refresh is a paid turn. */
+function EverySelect({ every, onChange, agent = false }: { every: number; onChange: (value: number) => void; agent?: boolean }) {
+  const options = agent ? EVERY.filter(([value]) => !value || value >= 900) : EVERY
+  const known = options.some(([value]) => value === every)
   return (
     <label className="text-[11px] text-ink-400">Refresh
       <select className="field mt-1" aria-label="Refresh" value={every} onChange={(event) => onChange(Number(event.target.value))}>
         {!known && <option value={every}>{every} s</option>}
-        {EVERY.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        {options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
     </label>)
 }

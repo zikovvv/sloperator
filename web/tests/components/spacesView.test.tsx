@@ -59,7 +59,7 @@ async function mount(over: Record<string, any> = {}, impl: Record<string, any> =
     <div data-testid="chat">{props.session.title}<button onClick={() => props.onOpenFile('a.py')}>open-file</button><button onClick={props.onContinue}>continue</button>
       <button onClick={() => { props.onRemoveComment('x'); props.onClearComments() }}>comments</button></div>) }))
   vi.doMock('../../src/components/ReviewPanel.tsx', () => ({ ReviewPanel: (props: any) => (
-    <div data-testid="review"><button onClick={() => props.onQuote('> quoted')}>quote</button>
+    <div data-testid="review" data-generation={props.generation}><button onClick={() => props.onQuote('> quoted')}>quote</button><button onClick={() => props.onCompose('> composed')}>compose</button>
       <button onClick={() => props.onAddComment({ id: 'c', file: 'a.py', line: 3, snippet: 'x = 1', body: 'why?' })}>comment</button></div>) }))
   vi.doMock('../../src/components/TerminalDrawer.tsx', () => ({ TerminalDrawer: (props: any) => <div data-testid="terminal"><button onClick={props.onClose}>close-terminal</button></div> }))
   vi.doMock('../../src/components/PullRequests.tsx', () => ({ PullRequestsTab: (props: any) => <div data-testid="prs"><button onClick={() => props.onOpenSession('s3')}>pr-session</button></div> }))
@@ -67,11 +67,11 @@ async function mount(over: Record<string, any> = {}, impl: Record<string, any> =
   vi.doMock('../../src/components/TasksTab.tsx', () => ({ TasksTab: (props: any) => (
     <div data-testid="tasks"><button onClick={() => props.onOpenSession('s1')}>task-session</button><button onClick={() => props.onStopSession('s1')}>task-stop</button></div>) }))
   const { SpacesView } = await import('../../src/components/spaces/SpacesView.tsx')
-  const handlers = { onSwitchProject: vi.fn(), onAddProject: vi.fn(), onOpenSession: vi.fn(), onSettings: vi.fn(), onChanged: vi.fn() }
+  const handlers = { onSwitchProject: vi.fn(), onAddProject: vi.fn(), onOpenSession: vi.fn(), onOpenFile: vi.fn(), onSettings: vi.fn(), onChanged: vi.fn() }
   const props = {
     project, projects: [project, { ...project, id: 'p2', name: 'beta' }], worktrees, sessions, running: new Set(['m', 's2']), asking: new Set(['m']),
     transcripts: { m: [{ id: 't1', role: 'assistant' as const, text: 'the pods are up', timestamp: 1 }] }, connected: true, skills: [], density: 'compact' as const,
-    storeWorkspaces: undefined, storeArtifacts: {}, ...handlers, ...over,
+    storeWorkspaces: undefined, storeArtifacts: {}, generation: 4, fullSessionID: null, ...handlers, ...over,
   }
   const view = render(<SpacesView {...props} />)
   await waitFor(() => expect(screen.getByTestId('spaces').getAttribute('style')).toContain('--space-color'))
@@ -87,7 +87,11 @@ afterEach(() => window.removeEventListener('orchestrator:compose', hear))
 describe('Spaces', () => {
   it('shows the current workspace screen with every kind of window, and says when what a window shows is gone', async () => {
     const { calls, handlers } = await mount()
-    const windows = screen.getAllByTestId('window')
+    // In the page they keep one order, so raising one never moves its node; stacking is by z.
+    const inPage = screen.getAllByTestId('window')
+    expect(inPage.map((element) => element.getAttribute('data-id'))).toEqual([...inPage.map((element) => element.getAttribute('data-id')!)].sort())
+    const windows = [...inPage].sort((a, b) => Number(a.style.zIndex) - Number(b.style.zIndex))
+    expect(windows.at(-1)!.className).toContain('spaces-window-top')
     expect(windows.map((element) => element.getAttribute('data-kind'))).toEqual(['board', 'session', 'artifact', 'artifact', 'terminal', 'review', 'prs', 'usage', 'tasks', 'session', 'artifact', 'terminal', 'review'])
     expect(windows.map((element) => element.querySelector('.spaces-titlebar .font-semibold')!.textContent)).toEqual([
       'Board', 'Manager · Main', 'Art a1', 'Art a2', 'Terminal · Runs', 'Review · Runs', 'Pull requests', 'Usage', 'Tasks', 'Session', 'Artifact', 'Terminal · ', 'Review · '])
@@ -102,7 +106,8 @@ describe('Spaces', () => {
     fireEvent.click(within(session).getByRole('button', { name: 'Stop' }))
     fireEvent.click(within(session).getByRole('button', { name: 'Full view' }))
     fireEvent.click(within(session).getByText('open-file'))
-    expect(handlers.onOpenSession).toHaveBeenCalledTimes(2)
+    expect(handlers.onOpenSession).toHaveBeenCalledTimes(1)
+    expect(handlers.onOpenFile).toHaveBeenCalledWith('m', 'a.py')   // the file asked for, in the full view
     fireEvent.click(within(session).getByText('continue'))
     fireEvent.click(within(session).getByText('comments'))
     expect(calls.filter(([name]) => ['stop', 'retry'].includes(name)).map(([name, args]) => [name, args[0]])).toEqual([['stop', 'm'], ['retry', 'm']])
@@ -124,6 +129,34 @@ describe('Spaces', () => {
     expect(screen.queryByRole('button', { name: 'Start a session' })).toBeNull()
   })
 
+  it('brings a session that needs you here, steps a window aside for the full view, refreshes reviews and refetches on reconnecting', async () => {
+    const { calls, view, props, SpacesView } = await mount({ asking: new Set(['m', 's1', 's2']), running: new Set(['s1']) })
+    // Two here wait for the person; a session of another workspace marks its pill.
+    const needs = screen.getByRole('button', { name: /Needs you \(2\)/ })
+    expect(needs.title).toBe('Waiting for you: Manager · Main, Sweeper')
+    fireEvent.click(needs)
+    await waitFor(() => expect(ops(calls)).toEqual([{ op: 'place', kind: 'session', ref: 'm', screenID: 'sc1' }]))
+    expect(within(screen.getByRole('button', { name: /^Infra/ })).getByTitle('A session here needs you')).toBeTruthy()
+    // A review of a checkout with a turn running waits; once nothing runs there it reads again.
+    expect(screen.getByTestId('review').getAttribute('data-generation')).toBe('4')
+    view.rerender(<SpacesView {...props} running={new Set()} />)
+    expect(screen.getByTestId('review').getAttribute('data-generation')).toBe('5')
+    // The session in the full window is not also a composer here.
+    view.rerender(<SpacesView {...props} running={new Set()} fullSessionID="m" />)
+    expect(screen.getByText('Open in the full view.')).toBeTruthy()
+    expect(screen.queryByText('Manager · Main', { selector: '[data-testid="chat"]' })).toBeNull()
+    // Down and back: fetched again, since nothing came over the socket meanwhile.
+    const fetches = () => calls.filter(([name]) => name === 'spaces').length
+    expect(fetches()).toBe(1)
+    view.rerender(<SpacesView {...props} connected={false} />)
+    expect(fetches()).toBe(1)
+    view.rerender(<SpacesView {...props} connected />)
+    await waitFor(() => expect(fetches()).toBe(2))
+    cleanup(); vi.resetModules()
+    await mount({ asking: new Set(['m']) })
+    expect(screen.getByRole('button', { name: 'Needs you' })).toBeTruthy()
+  })
+
   it('a review quotes into a session of its checkout on the screen, else the manager, else says where to look', async () => {
     const extra = workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('rev', 'review', 'w2'), win('s', 'session', 's1')] }] })
     const first = await mount({ storeWorkspaces: [extra] })
@@ -132,9 +165,13 @@ describe('Spaces', () => {
     expect(quotes).toEqual([{ text: '> quoted', sessionID: 's1' }, { text: '> [a.py:3]\n> x = 1\n\nwhy?\n', sessionID: 's1' }])
     first.view.unmount()
     cleanup(); vi.resetModules(); quotes = []
-    await mount({ storeWorkspaces: [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('rev', 'review', 'w')] }] })] })
-    fireEvent.click(screen.getByText('quote'))
-    expect(quotes).toEqual([{ text: '> quoted', sessionID: 'm' }])
+    const second = await mount({ storeWorkspaces: [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('rev', 'review', 'w')] }] })] },
+      { draft: async () => ({ text: 'earlier words' }) })
+    fireEvent.click(screen.getByText('compose'))
+    // No chat of the manager is on screen to hear it: it goes into the manager's draft, and the manager comes here.
+    await waitFor(() => expect(ops(second.calls)).toEqual([{ op: 'place', kind: 'session', ref: 'm', screenID: 'sc1' }]))
+    expect(second.calls.find(([name]) => name === 'saveDraft')![1]).toEqual(['m', 'earlier words\n\n> composed\n'])
+    expect(quotes).toEqual([])
     cleanup(); vi.resetModules(); quotes = []
     const heard: string[] = []
     window.addEventListener('orchestrator:toast', (event) => heard.push((event as CustomEvent).detail.text))
@@ -188,9 +225,9 @@ describe('Spaces', () => {
     fireEvent.dragStart(screen.getAllByTestId('window-chip')[0])
     fireEvent.drop(screen.getAllByTestId('screen-thumb')[1])
     fireEvent.click(screen.getByRole('button', { name: '+ New screen' }))
-    fireEvent.doubleClick(screen.getByText('2. Runs'))
+    fireEvent.click(screen.getByText('2. Runs'))
     fireEvent.blur(screen.getByLabelText('Screen name'), { target: { value: ' ' } })   // blank: not renamed
-    fireEvent.doubleClick(screen.getByText('2. Runs'))
+    fireEvent.click(screen.getByText('2. Runs'))
     fireEvent.blur(screen.getByLabelText('Screen name'), { target: { value: 'Training' } })
     fireEvent.click(screen.getByRole('button', { name: 'Remove Runs' }))
     fireEvent.dragStart(screen.getByText('2. Runs').parentElement!)

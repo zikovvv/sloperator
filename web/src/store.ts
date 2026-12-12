@@ -35,7 +35,8 @@ export function useStore() {
     const connect = () => {
       socket = new WebSocket(`ws://${location.host}/ws`)
       socketRef.current = socket
-      socket.onopen = () => setStore((prev) => ({ ...prev, connected: true }))
+      // What changed while away is fetched again, not taken from these caches.
+      socket.onopen = () => setStore((prev) => ({ ...prev, connected: true, workspaces: {}, artifacts: {} }))
       socket.onclose = () => {
         setStore((prev) => ({ ...prev, connected: false }))
         if (!closed) setTimeout(connect, 1000)

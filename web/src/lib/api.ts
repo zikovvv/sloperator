@@ -103,7 +103,7 @@ export const api = {
   patchArtifact: (id: string, patch: Record<string, unknown>) =>
     json<{ artifact: Artifact }>(`/api/artifact/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) }),
   deleteArtifact: (id: string) => json(`/api/artifact/${id}`, { method: 'DELETE' }),
-  tryArtifact: (command: string, worktreeID: string | null) => post('/api/artifact-try', { command, worktreeID }) as Promise<{ run: ArtifactRun }>,
+  tryArtifact: (workspaceID: string, command: string, worktreeID: string | null) => post('/api/artifact-try', { workspaceID, command, worktreeID }) as Promise<{ run: ArtifactRun }>,
   /** Ends the agent process and whatever it still runs in the background; the next message resumes the thread. */
   retire: (sessionID: string) => post(`/api/session/${sessionID}/retire`),
   nameSession: (sessionID: string) =>

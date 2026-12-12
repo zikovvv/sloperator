@@ -10,11 +10,13 @@ type Mode = 'move' | 'size'
  * A window on a screen: dragged by its title bar, sized from its corner, raised by a click. It moves
  * on screen as the pointer does and is saved once, where it is let go.
  */
-export function WindowFrame({ window, title, kind, top, screens, currentScreen, children, onPlace, onRaise, onClose, onSend }: {
+export function WindowFrame({ window, title, kind, top, z, screens, currentScreen, children, onPlace, onRaise, onClose, onSend }: {
   window: SpaceWindow
   title: string
   kind: string
   top: boolean
+  /** Stacking is by z, not by order in the page: a raised window keeps its node, its focus and its frame. */
+  z: number
   screens: Screen[]
   currentScreen: string
   children: ReactNode
@@ -51,7 +53,7 @@ export function WindowFrame({ window, title, kind, top, screens, currentScreen, 
   const others = screens.filter((screen) => screen.id !== currentScreen)
   return (
     <div className={`spaces-window ${top ? 'spaces-window-top' : ''}`} data-testid="window" data-kind={window.kind} data-id={window.id}
-         style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%` }}
+         style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%`, zIndex: z }}
          onPointerDownCapture={() => { if (!top) onRaise() }}>
       <div className="spaces-titlebar" onPointerDown={start('move')} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
         <span className="spaces-kind">{kind}</span>

@@ -43,7 +43,7 @@ export function AllScreens({ workspace, current, titleOf, onGo, onMoveWindow, on
                        onBlur={(event) => { onRename(screen.id, event.target.value); setRenaming(null) }}
                        onKeyDown={(event) => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur(); if (event.key === 'Escape') { event.stopPropagation(); setRenaming(null) } }} />
               ) : (
-                <button onDoubleClick={() => setRenaming(screen.id)} onClick={() => onGo(index)} title="Double-click to rename">{index + 1}. {screen.title}</button>)}
+                <button onClick={() => setRenaming(screen.id)} title="Rename">{index + 1}. {screen.title}</button>)}
               <span className="text-ink-500">{screen.windows.length} {screen.windows.length === 1 ? 'window' : 'windows'}</span>
               {workspace.screens.length > 1 && (
                 <button className="spaces-title-button" aria-label={`Remove ${screen.title}`} onClick={() => (screen.windows.length ? setRemoving(screen) : onRemove(screen.id))}>✕</button>)}

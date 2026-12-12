@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Artifact, Card, SpaceWindow, WindowKind, Workspace } from '../../../shared/spaces.ts'
 import type { Project, Session, TranscriptItem, Worktree } from '../../../shared/types.ts'
 import { api } from '../../lib/api.ts'
 import type { LogDensity } from '../../lib/density.ts'
 import { useStoredValue } from '../../lib/resizable.ts'
+import { appendQuote } from '../../lib/quote.ts'
 import { reportError, toast } from '../../lib/toast.ts'
 import { Chat } from '../Chat.tsx'
 import { ConfirmDialog } from '../ConfirmDialog.tsx'
@@ -32,7 +33,7 @@ const editable = (target: EventTarget | null) => {
  * Nothing is placed or ordered by the app; the manager session of a workspace may place things when asked.
  */
 export function SpacesView({ project, projects, worktrees, sessions, running, asking, transcripts, connected, skills, density, storeWorkspaces, storeArtifacts,
-  onSwitchProject, onAddProject, onOpenSession, onSettings, onChanged }: {
+  generation, fullSessionID, onSwitchProject, onAddProject, onOpenSession, onOpenFile, onSettings, onChanged }: {
   project: Project
   projects: Project[]
   worktrees: Worktree[]
@@ -45,10 +46,14 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   density: LogDensity
   storeWorkspaces: Workspace[] | undefined
   storeArtifacts: Record<string, Artifact & { removed?: boolean }>
+  generation: number
+  /** The session open in the full window; its window here steps aside so one composer holds the draft. */
+  fullSessionID: string | null
   onSwitchProject: (id: string) => void
   onAddProject: () => void
   /** The session in the full window, with its review and terminal. */
   onOpenSession: (id: string) => void
+  onOpenFile: (sessionID: string, reference: string) => void
   onSettings: () => void
   onChanged: () => void
 }) {
@@ -63,11 +68,15 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const [renaming, setRenaming] = useState(false)
   const [removing, setRemoving] = useState(false)
 
+  // Fetched for each project, and again on reconnecting: what changed while away came over no socket.
+  const loaded = useRef<string | null>(null)
   useEffect(() => {
+    if (!connected && loaded.current === project.id) return
+    loaded.current = project.id
     let active = true
     void api.spaces(project.id).then((reply) => { if (active) setFetched(reply) }).catch(reportError)
     return () => { active = false }
-  }, [project.id])
+  }, [project.id, connected])
 
   const workspaces = storeWorkspaces ?? fetched?.workspaces ?? []
   const workspace = workspaces.find((entry) => entry.id === remembered.workspaceID) ?? workspaces[0]
@@ -129,23 +138,24 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     if (window.kind === 'board') return `${workspace!.cards.filter((card) => card.column !== 'done').length} open cards`
     return ''
   }
-  /** Who a quote from a review is for: a session of that checkout on this screen, else the manager. */
-  const quoteTarget = (worktreeID: string) => {
-    const onScreen = screen?.windows.filter((window) => window.kind === 'session').map((window) => sessionOf(window.ref)).find((entry) => entry?.worktreeID === worktreeID)
-    return onScreen?.id ?? workspace?.managerID ?? null
-  }
+  /** A quote from a review goes to a session of that checkout on this screen; else into the manager's draft, and the manager comes here. */
   const sendQuote = (worktreeID: string, quote: string) => {
-    const target = quoteTarget(worktreeID)
-    if (!target) { toast('Open a session of this checkout on the screen to send it quotes.'); return }
-    window.dispatchEvent(new CustomEvent('orchestrator:compose', { detail: { text: quote, sessionID: target } }))
+    const onScreen = screen!.windows.filter((window) => window.kind === 'session').map((window) => sessionOf(window.ref)).find((entry) => entry?.worktreeID === worktreeID)
+    if (onScreen) { window.dispatchEvent(new CustomEvent('orchestrator:compose', { detail: { text: quote, sessionID: onScreen.id } })); return }
+    const managerID = workspace!.managerID
+    if (!managerID) { toast('Open a session of this checkout on the screen to send it quotes.'); return }
+    void api.draft(managerID).then((stored) => api.saveDraft(managerID, appendQuote(stored.text, quote)))
+      .then(() => place('session', managerID)).catch(reportError)
   }
 
   const content = (window: SpaceWindow) => {
     switch (window.kind) {
       case 'session': {
         const session = sessionOf(window.ref)
-        return session ? <SessionWindow session={session} live={transcripts[session.id]} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)}
-                                        skills={skills} density={density} onFull={() => onOpenSession(session.id)} /> : <Gone what="This session" />
+        if (!session) return <Gone what="This session" />
+        if (session.id === fullSessionID) return <p className="p-4 text-ink-500">Open in the full view.</p>
+        return <SessionWindow session={session} live={transcripts[session.id]} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)}
+                              skills={skills} density={density} onFull={() => onOpenSession(session.id)} onOpenFile={(reference) => onOpenFile(session.id, reference)} />
       }
       case 'artifact': {
         const artifact = artifactOf(window.ref)
@@ -160,7 +170,8 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         const worktree = worktreeOf(window.ref)
         return worktree ? (
           <ReviewPanel key={worktree.id} worktreeID={worktree.id} worktreePath={worktree.path} branch={worktree.branch} baseBranch={worktree.baseBranch} isMain={worktree.isMain}
-                       generation={0} onQuote={(text) => sendQuote(worktree.id, text)}
+                       generation={generation + (sessions.some((session) => session.worktreeID === worktree.id && running.has(session.id)) ? 0 : 1)}
+                       onQuote={(text) => sendQuote(worktree.id, text)} onCompose={(text) => sendQuote(worktree.id, text)}
                        onAddComment={(comment) => sendQuote(worktree.id, `> [${comment.file}:${comment.line}]\n> ${comment.snippet}\n\n${comment.body}\n`)} />) : <Gone what="This worktree" />
       }
       case 'prs': return <PullRequestsTab projects={projects} worktrees={worktrees} sessions={sessions} defaultProjectID={project.id} onOpenSession={(id) => place('session', id)} onChanged={onChanged} />
@@ -173,6 +184,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
 
   const mine = sessions.filter((session) => session.workspaceID === workspace.id && !session.isArchived)
   const busy = mine.filter((session) => running.has(session.id))
+  const waiting = mine.filter((session) => asking.has(session.id))
   const manager = sessionOf(workspace.managerID)
   const live = worktrees.filter((worktree) => worktree.projectID === project.id && !worktree.isArchived)
   const projectSessions = sessions.filter((session) => !session.isArchived && live.some((worktree) => worktree.id === session.worktreeID))
@@ -209,6 +221,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                       onClick={() => (entry.id === workspace.id ? setMenu(menu === 'workspace' ? null : 'workspace') : choose(entry.id))} onDoubleClick={() => setRenaming(true)}>
                 <i />{entry.title}
                 {sessions.some((session) => session.workspaceID === entry.id && running.has(session.id)) && <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />}
+                {entry.id !== workspace.id && sessions.some((session) => session.workspaceID === entry.id && asking.has(session.id)) && <span className="text-accent" title="A session here needs you">!</span>}
               </button>)))}
           <button className="spaces-ws text-ink-400" aria-label="New workspace" title="A new workspace: its own board, screens and manager"
                   onClick={() => void api.createWorkspace(project.id, `Workspace ${workspaces.length + 1}`).then((reply) => { choose(reply.workspace.id); setRenaming(true) }).catch(reportError)}>+</button>
@@ -233,6 +246,10 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         </div>
         <button className="spaces-pill" aria-pressed={overview === 'expose'} title="This screen's windows (⌥↓)" onClick={() => setOverview(overview === 'expose' ? null : 'expose')}>Windows</button>
         <button className="spaces-pill" aria-pressed={overview === 'all'} title="All screens (⌥↑)" onClick={() => setOverview(overview === 'all' ? null : 'all')}>Screens</button>
+        {waiting.length > 0 && (
+          <button className="spaces-pill text-accent" title={`Waiting for you: ${waiting.map((session) => session.title).join(', ')}`} onClick={() => place('session', waiting[0].id)}>
+            <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />Needs you{waiting.length > 1 ? ` (${waiting.length})` : ''}
+          </button>)}
         <button className={`spaces-pill ${busy.length ? 'text-bad' : 'text-ink-500'}`} disabled={!busy.length} title="Stop every turn in this workspace"
                 onClick={() => void api.stopWorkspace(workspace.id).then((reply) => toast(`Stopped ${reply.stopped.length} ${reply.stopped.length === 1 ? 'session' : 'sessions'}.`, 'info')).catch(reportError)}>
           ■ Stop all{busy.length ? ` (${busy.length})` : ''}
@@ -307,8 +324,8 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
             <p>Put a session, an artifact, the board or a worktree's review here from the bar above, or ask the manager.</p>
             <p className="text-ink-500">⌥←/→ screens · ⌥↑ all screens · ⌥↓ this screen's windows</p>
           </div>)}
-        {screen.windows.map((window, at) => (
-          <WindowFrame key={window.id} window={window} title={titleOf(window)} kind={window.kind} top={at === screen.windows.length - 1}
+        {[...screen.windows].sort((a, b) => a.id.localeCompare(b.id)).map((window) => (
+          <WindowFrame key={window.id} window={window} title={titleOf(window)} kind={window.kind} top={window === screen.windows.at(-1)} z={screen.windows.indexOf(window) + 1}
                        screens={workspace.screens} currentScreen={screen.id}
                        onPlace={(rect) => void op({ op: 'move_window', id: window.id, ...rect })}
                        onRaise={() => void op({ op: 'raise_window', id: window.id })}
@@ -344,9 +361,9 @@ function Gone({ what }: { what: string }) {
 }
 
 /** A session in a window: its conversation and composer, and a way to the full view with review and terminal. */
-function SessionWindow({ session, live, connected, running, asking, skills, density, onFull }: {
+function SessionWindow({ session, live, connected, running, asking, skills, density, onFull, onOpenFile }: {
   session: Session; live: TranscriptItem[] | undefined; connected: boolean; running: boolean; asking: boolean
-  skills: Array<{ name: string; description: string; kind: string }>; density: LogDensity; onFull: () => void
+  skills: Array<{ name: string; description: string; kind: string }>; density: LogDensity; onFull: () => void; onOpenFile: (reference: string) => void
 }) {
   const items = useSessionItems(session, live, connected)
   return (
@@ -361,7 +378,7 @@ function SessionWindow({ session, live, connected, running, asking, skills, dens
         <button className={`chip-button ${running ? '' : 'ml-auto'}`} onClick={onFull} title="Open with its review and terminal">Full view</button>
       </div>
       <Chat session={session} items={items} running={running} skills={skills} comments={[]} onRemoveComment={() => {}} onClearComments={() => {}}
-            onOpenFile={() => onFull()} density={density} onContinue={() => void api.retry(session.id).catch(reportError)} />
+            onOpenFile={onOpenFile} density={density} onContinue={() => void api.retry(session.id).catch(reportError)} />
     </div>)
 }
 

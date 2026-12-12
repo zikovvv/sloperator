@@ -733,6 +733,12 @@ describe('right-click → Quote in chat', () => {
     act(() => { fileMounted(editor) })
     actions['orchestrator.quote'].run()
     expect(seen).toEqual(['> [one.py:2-4]\n> line 2\n> line 3\n> line 4'])
+    // Given where quotes go (one chat of several on screen), the action wired earlier reaches it.
+    const onCompose = vi.fn()
+    rerender(<ReviewPanel {...props} onCompose={onCompose} open={{ path: '/w/one.py', line: 3, nonce: 11 }} />)
+    actions['orchestrator.quote'].run()
+    expect(onCompose).toHaveBeenCalledWith('> [one.py:2-4]\n> line 2\n> line 3\n> line 4')
+    expect(seen).toHaveLength(1)
   })
 
   it('quotes a pull-request comment with who wrote it and where', async () => {

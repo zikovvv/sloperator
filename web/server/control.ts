@@ -591,7 +591,7 @@ const artifactOf = (context: ControlContext, reference: unknown) =>
 
 function describeArtifact(artifact: Artifact) {
   return {
-    id: artifact.id, title: artifact.title, command: artifact.command, every: artifact.every, view: artifact.view,
+    id: artifact.id, title: artifact.title, description: artifact.description, command: artifact.command, every: artifact.every, view: artifact.view,
     watcher: artifact.watcherID, ...(artifact.last ? { last: { ok: artifact.last.ok, at: new Date(artifact.last.at).toISOString() } } : {}),
   }
 }
@@ -642,7 +642,7 @@ CONTROL_OPERATIONS.push(
         ...(given(args.column) ? { column: given(args.column) } : {}),
         ...(owner ? { sessionID: owner.toLowerCase() === 'none' ? null : scope(context).session(owner).id } : {}),
       }
-      const { workspace } = await context.call('POST', `/api/workspace/${space.id}/op`, { op: 'set_card', card: patch })
+      const { workspace } = await context.call('POST', `/api/workspace/${space.id}/op`, { op: 'set_card', card: patch, by: context.sessionID ?? 'agent' })
       const made = card ? (workspace as Space).cards.find((entry) => entry.id === card.id)! : (workspace as Space).cards.at(-1)!
       return { card: made.id, column: made.column, title: made.title }
     },
@@ -660,13 +660,14 @@ CONTROL_OPERATIONS.push(
   },
   {
     name: 'add_artifact',
-    freeWhen: (args) => !given(args.command),
+    // Content is free; a command, or a watcher other than the caller, asks first.
+    freeWhen: (args) => !given(args.command) && (!given(args.watcher) || given(args.watcher)!.toLowerCase() === 'me'),
     description: 'Puts a live artifact in a workspace and on a screen. With command: a shell command the app re-runs every `every` seconds while someone looks at it; print JSON (an array of objects '
       + 'becomes a table, numbers a chart, {"value": n} a number tracked over time) or columns as CLIs print them. Without command: you write it with update_artifact (markdown or html); '
-      + 'watcher "me" makes this session the one asked to refresh it. A command asks the person first unless this session has full access.',
+      + 'watcher "me" makes this session the one asked to refresh it. A command, or another session as watcher, asks the person first unless this session has full access.',
     inputSchema: { type: 'object', required: ['title'], properties: {
       workspace: SPACE, title: text('Short title.'), description: text('What it shows, in a sentence.'), command: text('Shell command; runs in the worktree given, else the project\'s checkout.'),
-      worktree: WORKTREE, every: NUMBER('Seconds between runs while it is on screen; 0 for only when asked. 60 by default.'),
+      worktree: WORKTREE, every: NUMBER('Seconds between runs while it is on screen; 0 for only when asked. 60 by default with a command; without one, only when asked.'),
       view: { type: 'string', enum: ['auto', 'table', 'chart', 'number', 'text', 'markdown', 'html'] }, content: text('Markdown or html, for an artifact without a command.'),
       watcher: text('"me", or a session that refreshes it when asked.'), screen: SCREEN,
     } },
@@ -717,7 +718,7 @@ CONTROL_OPERATIONS.push(
   {
     name: 'place_window',
     mapOnly: true,
-    description: `Puts a window on a workspace screen, a step down and right of the top one; the person moves it from there. kind: ${WINDOW_KINDS.join(', ')}. `
+    description: `Puts a window on a workspace screen, where it covers least of what is there; the person moves it from there. kind: ${WINDOW_KINDS.join(', ')}. `
       + 'item is the session (session), artifact (artifact) or worktree (terminal, review) it shows; board, prs, usage and tasks need none. new_screen makes a screen with that title first.',
     inputSchema: { type: 'object', required: ['kind'], properties: {
       workspace: SPACE, kind: { type: 'string', enum: WINDOW_KINDS }, item: text('What it shows.'), screen: SCREEN, new_screen: text('Title of a new screen to put it on.'),

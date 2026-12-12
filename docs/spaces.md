@@ -23,8 +23,8 @@ short appended system prompt naming its workspace and pointing it at the board t
 
 ## Rules
 
-- Nothing is placed or reordered automatically. A new window lands cascaded from the last one; it
-  stays wherever it is dropped. The only rearranging is what the person does in the overviews.
+- Nothing is placed or reordered automatically. A new window lands where it covers least of what is
+  there; it stays wherever it is dropped. The only rearranging is what the person does in the overviews.
 - Artifacts refresh lazily: a command artifact is re-run only when a client is looking at it and
   its last run is older than its interval. Nobody looking means nothing runs.
 - An agent artifact with a watcher session is refreshed by a message to the watcher, under the same

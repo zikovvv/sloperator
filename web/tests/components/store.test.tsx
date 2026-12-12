@@ -42,6 +42,9 @@ describe('store', () => {
     expect(result.current.boards.p).toEqual({ regions: [], nodes: [], edges: [] })
     send({ type: 'workspaces', projectID: 'p', workspaces: [{ id: 'ws', title: 'Main' }] })
     expect(result.current.workspaces.p).toEqual([{ id: 'ws', title: 'Main' }])
+    // On reconnecting the caches are dropped; the view fetches what changed while away.
+    act(() => { socket.onopen() })
+    expect(result.current.workspaces).toEqual({})
     send({ type: 'artifact', artifact: { id: 'a1', title: 'Pods' } })
     send({ type: 'artifact', artifact: { id: 'a1', title: 'Pods', removed: true } })
     expect(result.current.artifacts.a1).toEqual({ id: 'a1', title: 'Pods', removed: true })

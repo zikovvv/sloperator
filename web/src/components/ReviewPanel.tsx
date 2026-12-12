@@ -66,6 +66,8 @@ interface Props {
   onAddComment: (comment: ReviewComment) => void
   /** Sends a quoted selection to the open session right away, no composer step. */
   onQuote: (text: string) => void
+  /** Where "Quote in chat" goes; the one chat on the page when not given. */
+  onCompose?: (text: string) => void
   /** Present when the panel can be tucked away. */
   onCollapse?: () => void
   /** A file the chat asked to see; a fresh nonce opens the same path again. */
@@ -81,7 +83,7 @@ export function describeScope(scope: string, base: string | null): string {
 }
 
 export function ReviewPanel({
-  worktreeID, worktreePath, branch, baseBranch, isMain, generation, onAddComment, onQuote, onCollapse, open,
+  worktreeID, worktreePath, branch, baseBranch, isMain, generation, onAddComment, onQuote, onCompose = compose, onCollapse, open,
 }: Props) {
   const [state, setState] = useStoredValue<ReviewState>(`orchestrator.review.${worktreeID}`, initialState(isMain))
   const patch = useCallback((changes: Partial<ReviewState>) => setState((current) => ({ ...current, ...changes })), [setState])
@@ -287,6 +289,8 @@ export function ReviewPanel({
     else showFile(path)
   }
 
+  const composeTo = useRef(onCompose)   // the editor's action is wired once and must reach the current target
+  composeTo.current = onCompose
   const wireEditor = (editor: any, mapLine: (line: number) => number, diff?: any) => {
     // ⌥Z, as in VS Code: wrap long lines, or let them run off to the right again.
     editor.addCommand(512 | 56, () => setState((current) => ({ ...current, wrap: !current.wrap })))   // KeyMod.Alt | KeyCode.KeyZ
@@ -306,7 +310,7 @@ export function ReviewPanel({
                       (line) => diff.getOriginalEditor().getModel()?.getLineContent(line) ?? '')
           : Array.from({ length: to - from + 1 }, (_, index) => model.getLineContent(from + index))
         const where = `${shownPath}:${mapLine(from)}${to > from ? `-${mapLine(to)}` : ''}`
-        compose(formatQuote(diff ? `${where}, from the diff` : where, lines.join('\n')))
+        composeTo.current(formatQuote(diff ? `${where}, from the diff` : where, lines.join('\n')))
       },
     })
     editor.onDidChangeCursorSelection((event: any) => {
@@ -547,7 +551,7 @@ export function ReviewPanel({
               </button>
               {conversationsOpen && (
                 <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-1" data-testid="conversations">
-                  <Conversations result={conversations} branch={branch} onOpen={openThread} />
+                  <Conversations result={conversations} branch={branch} onOpen={openThread} onCompose={onCompose} />
                 </div>)}
             </div>
           </div>)}
@@ -602,10 +606,11 @@ function TreeRows({ nodes, depth, folds, current, onFold, onPick }: {
 
 
 /** The pull request's conversations: newest work first, outdated ones keeping their own snippet. */
-function Conversations({ result, branch, onOpen }: {
+function Conversations({ result, branch, onOpen, onCompose }: {
   result: PRConversationResult | null
   branch: string | null
   onOpen: (path: string, line: number | null) => void
+  onCompose: (text: string) => void
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number; text: string; label: string } | null>(null)
   if (!branch) return <p className="px-2 py-2 text-[11px] text-ink-500">This worktree is not on a branch.</p>
@@ -642,7 +647,7 @@ function Conversations({ result, branch, onOpen }: {
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
           { label: 'Copy', run: () => void copyText(menu.text) },
-          { label: 'Quote in chat', run: () => compose(formatQuote(menu.label, menu.text)) },
+          { label: 'Quote in chat', run: () => onCompose(formatQuote(menu.label, menu.text)) },
         ]} />)}
     </div>
   )
