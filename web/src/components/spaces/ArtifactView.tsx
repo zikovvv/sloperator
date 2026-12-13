@@ -72,17 +72,17 @@ export function Rendering({ rendered, history }: { rendered: Rendered; history: 
 }
 
 /** A live artifact: asks the server every few seconds while it is on screen, so a due command runs while someone looks. */
-export function ArtifactWindow({ artifact, onEdit }: { artifact: Artifact; onEdit: () => void }) {
+export function ArtifactWindow({ artifact, onEdit, looking = true }: { artifact: Artifact; onEdit: () => void; looking?: boolean }) {
   const [running, setRunning] = useState(false)
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     let active = true
     // A hidden page is nobody looking: nothing is run for it.
-    const look = () => { if (document.hidden) return; setNow(Date.now()); void api.artifact(artifact.id).then((reply) => { if (active) setRunning(reply.refreshing) }).catch(() => {}) }
+    const look = () => { if (document.hidden || !looking) return; setNow(Date.now()); void api.artifact(artifact.id).then((reply) => { if (active) setRunning(reply.refreshing) }).catch(() => {}) }
     look()
     const timer = setInterval(look, LOOK_MS)
     return () => { active = false; clearInterval(timer) }
-  }, [artifact.id])
+  }, [artifact.id, looking])
   const source = artifact.command ? artifact.last?.output ?? '' : artifact.content
   const rendered = parseOutput(source, artifact.view)
   const runNow = () => { setRunning(true); void api.runArtifact(artifact.id).catch(reportError).finally(() => setRunning(false)) }

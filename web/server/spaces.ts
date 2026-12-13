@@ -46,6 +46,8 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   /** When a watcher was last asked, per artifact, so one look does not ask twice. */
   const asked = new Map<string, number>()
   const WATCHER_FLOOR = 15 * 60
+  /** A manager being made, so two asks at once make one. */
+  const making = new Map<string, Promise<{ session: Session; workspace: Workspace }>>()
 
   const alive = () => ({
     sessions: new Set(state.sessions.filter((session) => !session.isArchived).map((session) => session.id)),
@@ -85,9 +87,12 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   const workspaceOf = (id: string) => state.workspaces.find((entry) => entry.id === id)
   const artifactOf = (id: string) => state.artifacts.find((entry) => entry.id === id)
 
-  function artifactChanged(artifact: Artifact) {
+  // Runs land often and are cheap to lose: their saves are gathered, at most one every 2 s.
+  let saving: NodeJS.Timeout | null = null
+  const saveSoon = () => { saving ??= setTimeout(() => { saving = null; deps.save() }, 2000) }
+  function artifactChanged(artifact: Artifact, ran = false) {
     state.artifacts = state.artifacts.map((entry) => (entry.id === artifact.id ? artifact : entry))
-    deps.save()
+    if (ran) saveSoon(); else deps.save()
     deps.broadcast({ type: 'artifact', artifact })
   }
 
@@ -106,10 +111,10 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
       inflight.delete(artifactID)
       const current = artifactOf(artifactID)
       if (!current) return   // removed while it ran
-      // Its command changed while it ran: this output is not its, run what it says now.
-      if (current.command !== artifact.command) return current.command ? refresh(artifactID) : undefined
+      // Its command or checkout changed while it ran: this output is not its, run what it says now.
+      if (current.command !== artifact.command || current.worktreeID !== artifact.worktreeID) return current.command ? refresh(artifactID) : undefined
       const value = run.ok ? numberOf(run.output) : null
-      artifactChanged({ ...current, last: run, updatedAt: run.at, history: value === null ? current.history : [...current.history, [run.at, value] as [number, number]].slice(-HISTORY_KEPT) })
+      artifactChanged({ ...current, last: run, updatedAt: run.at, history: value === null ? current.history : [...current.history, [run.at, value] as [number, number]].slice(-HISTORY_KEPT) }, true)
     })
     inflight.set(artifactID, job)
     return job
@@ -251,10 +256,15 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   async function managerOf(workspace: Workspace, fresh: boolean, screenID?: unknown): Promise<{ session: Session; workspace: Workspace }> {
     const current = state.sessions.find((entry) => entry.id === workspace.managerID && !entry.isArchived)
     if (current && !fresh) return { session: current, workspace }
-    if (current) { current.role = 'worker'; deps.broadcast({ type: 'session', session: current }) }
-    const session = await newSession(workspace, 'manager', `Manager · ${workspace.title}`)
-    const latest = workspaceOf(workspace.id)!
-    return { session, workspace: commit(placeOn({ ...latest, managerID: session.id }, screenID, 'session', session.id)) }
+    const under = making.get(workspace.id)
+    if (under) return under
+    const job = newSession(workspace, 'manager', `Manager · ${workspace.title}`).then((session) => {
+      if (current) { current.role = 'worker'; deps.broadcast({ type: 'session', session: current }) }
+      const latest = workspaceOf(workspace.id)!
+      return { session, workspace: commit(placeOn({ ...latest, managerID: session.id }, screenID, 'session', session.id)) }
+    }).finally(() => making.delete(workspace.id))
+    making.set(workspace.id, job)
+    return job
   }
 
   app.post('/api/workspace/:id/manager', guarded(async (request, response) => {
@@ -309,7 +319,8 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     const session = state.sessions.find((entry) => entry.id === request.body.sessionID)
     const projectID = state.worktrees.find((entry) => entry.id === session?.worktreeID)?.projectID
     if (!session || projectID !== workspace.projectID) return fail(response, 404, 'No such session in this project')
-    response.json({ session: adopt(session, workspace, ROLES.includes(request.body.role) ? request.body.role : session.role ?? 'worker', '') })
+    const role = ROLES.includes(request.body.role) ? request.body.role : session.role === 'manager' || !session.role ? 'worker' : session.role   // one manager per workspace
+    response.json({ session: adopt(session, workspace, role, '') })
   })
 
   /** Stops every turn in the workspace: the "stop everything" button. */
@@ -395,8 +406,9 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     if (!artifact) return fail(response, 404, 'No such artifact')
     try {
       const fields = artifactFields(request.body, workspaceOf(artifact.workspaceID)!)
-      // A new command's output is not the old one's.
-      const next = { ...artifact, ...fields, ...(fields.command !== undefined && fields.command !== artifact.command ? { last: null, history: [] } : {}), updatedAt: Date.now() }
+      // Output of another command, or of the same one in another checkout, is not this one's.
+      const rerun = (fields.command !== undefined && fields.command !== artifact.command) || (fields.worktreeID !== undefined && fields.worktreeID !== artifact.worktreeID)
+      const next = { ...artifact, ...fields, ...(rerun ? { last: null, history: [] } : {}), updatedAt: Date.now() }
       artifactChanged(next)
       response.json({ artifact: next })
     } catch (error) {
@@ -424,5 +436,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     response.json({ run: await runCommand(command, cwdOf({ workspaceID: workspace.id, worktreeID: request.body.worktreeID ?? null }), deps.env()) })
   }))
 
-  return { spacesOf, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }
+  /** Shutting down saves everything itself: a gathered save must not land after. */
+  const settle = () => { clearTimeout(saving as NodeJS.Timeout); saving = null }
+  return { spacesOf, settle, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }
 }

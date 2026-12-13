@@ -130,10 +130,16 @@ describe('Spaces', () => {
   })
 
   it('brings a session that needs you here, steps a window aside for the full view, refreshes reviews and refetches on reconnecting', async () => {
-    const { calls, view, props, SpacesView } = await mount({ asking: new Set(['m', 's1', 's2']), running: new Set(['s1']) })
-    // Two here wait for the person; a session of another workspace marks its pill.
-    const needs = screen.getByRole('button', { name: /Needs you \(2\)/ })
-    expect(needs.title).toBe('Waiting for you: Manager · Main, Sweeper')
+    const elsewhere = sessionOf('sx', 'Beta work', { worktreeID: 'wx' })
+    const { calls, view, props, SpacesView } = await mount({ asking: new Set(['m', 's1', 's2', 'sx']), running: new Set(['s1']),
+      worktrees: [...worktrees, { ...worktrees[0], id: 'wx', projectID: 'p2', path: '/beta' }], sessions: [...sessions, elsewhere] })
+    // Everything in the project waiting for the person counts, in this workspace or not; another project's shows on the project menu.
+    const needs = screen.getByRole('button', { name: /Needs you \(3\)/ })
+    expect(needs.title).toBe('Waiting for you: Manager · Main, Sweeper, Infra fixer')
+    expect(within(screen.getByRole('button', { name: 'Projects' })).getByTitle('Another project has a session that needs you')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+    expect(screen.getByRole('menuitemradio', { name: /beta/ }).textContent).toContain('needs you')
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
     fireEvent.click(needs)
     await waitFor(() => expect(ops(calls)).toEqual([{ op: 'place', kind: 'session', ref: 'm', screenID: 'sc1' }]))
     expect(within(screen.getByRole('button', { name: /^Infra/ })).getByTitle('A session here needs you')).toBeTruthy()
@@ -145,6 +151,10 @@ describe('Spaces', () => {
     view.rerender(<SpacesView {...props} running={new Set()} fullSessionID="m" />)
     expect(screen.getByText('Open in the full view.')).toBeTruthy()
     expect(screen.queryByText('Manager · Main', { selector: '[data-testid="chat"]' })).toBeNull()
+    // Covered by the full view, artifacts are not looked at: nothing is asked for them.
+    const looks = calls.filter(([name]) => name === 'artifact').length
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(calls.filter(([name]) => name === 'artifact').length).toBe(looks)
     // Down and back: fetched again, since nothing came over the socket meanwhile.
     const fetches = () => calls.filter(([name]) => name === 'spaces').length
     expect(fetches()).toBe(1)
@@ -164,6 +174,10 @@ describe('Spaces', () => {
     fireEvent.click(screen.getByText('comment'))
     expect(quotes).toEqual([{ text: '> quoted', sessionID: 's1' }, { text: '> [a.py:3]\n> x = 1\n\nwhy?\n', sessionID: 's1' }])
     first.view.unmount()
+    cleanup(); vi.resetModules(); quotes = []
+    await mount({ storeWorkspaces: [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('rev', 'review', 'w2'), win('mw', 'session', 'm')] }] })] })
+    fireEvent.click(screen.getByText('compose'))
+    expect(quotes).toEqual([{ text: '> composed', sessionID: 'm' }])   // no session of that checkout here, the manager's chat is: straight into it
     cleanup(); vi.resetModules(); quotes = []
     const second = await mount({ storeWorkspaces: [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('rev', 'review', 'w')] }] })] },
       { draft: async () => ({ text: 'earlier words' }) })
@@ -470,6 +484,12 @@ describe('Spaces', () => {
     await waitFor(() => expect(heard).toContain('Stopped 2 sessions.'))
     expect(calls.find(([name]) => name === 'workspaceManager')![1]).toEqual(['ws', false, 'sc1'])
     expect(calls.find(([name]) => name === 'askWorkspace')![1]).toEqual(['ws', 'hi', 'sc1', true])
+    cleanup(); vi.resetModules()
+    // A failed ask keeps its words in the box.
+    await mount({}, { askWorkspace: async () => { throw new Error('server away') } })
+    fireEvent.change(screen.getByLabelText('Ask the manager'), { target: { value: 'still here?' } })
+    fireEvent.submit(screen.getByLabelText('Ask the manager').closest('form')!)
+    await waitFor(() => expect((screen.getByLabelText('Ask the manager') as HTMLInputElement).value).toBe('still here?'))
     cleanup(); vi.resetModules()
     await mount({ running: new Set(), connected: false })
     expect(screen.getByRole('button', { name: /Stop all/ }).hasAttribute('disabled')).toBe(true)

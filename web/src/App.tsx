@@ -14,6 +14,7 @@ import { readStored, startDrag, useStoredFlag, useStoredNumber, useStoredValue, 
 import { FALLBACK_CATALOG, type ModelCatalog } from '../shared/models.ts'
 import { ModelSelect } from './components/ModelSelect.tsx'
 import { inWorktree, parseFileRef } from './lib/fileRef.ts'
+import { compose } from './lib/quote.ts'
 import { TasksTab } from './components/TasksTab.tsx'
 import { Toasts } from './components/Toasts.tsx'
 import { TerminalDrawer } from './components/TerminalDrawer.tsx'
@@ -153,7 +154,7 @@ export default function App() {
     return () => { active = false; clearInterval(timer) }
   }, [mapMode, mapProject])
   // Spaces shows a session in the full window only; its other views are windows of their own.
-  const mapWindow = spacesMode ? tab === 'sessions' && !!session && !!worktree : mapMode && (tab !== 'sessions' || (!!session && !!worktree))
+  const mapWindow = (spacesMode || mapMode) && (tab !== 'sessions' || (!!session && !!worktree))
   const closeWindow = useCallback(() => { setSessionID(null); setWorktreeID(null); setTab('sessions') }, [])
 
   useEffect(() => {
@@ -522,6 +523,7 @@ export default function App() {
                       generation={generation + (isRunning ? 0 : 1)}
                       onAddComment={(comment) => setComments((current) => [...current, comment])}
                       onQuote={(text) => void api.send(session.id, text, [])}
+                      onCompose={(text) => compose(text, session.id)}
                       onCollapse={() => setShowReview(false)}
                       open={openRequest}
                     />
@@ -567,7 +569,7 @@ export default function App() {
           <SpacesView key={mapProject.id} project={mapProject} projects={byRecency} worktrees={store.worktrees} sessions={store.sessions}
                       running={store.running} asking={store.asking} transcripts={store.transcripts} connected={store.connected} skills={skills} density={density}
                       storeWorkspaces={store.workspaces[mapProject.id]} storeArtifacts={store.artifacts}
-                      generation={generation} fullSessionID={mapWindow ? session!.id : null}
+                      generation={generation} fullSessionID={mapWindow && tab === 'sessions' ? session!.id : null}
                       onSwitchProject={(id) => { setMapProjectID(id); closeWindow() }} onAddProject={() => setAddingProject(true)}
                       onOpenSession={openSession}
                       onOpenFile={(id, reference) => {

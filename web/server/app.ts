@@ -2338,6 +2338,7 @@ export async function startServer(options: ServerOptions) {
 
   /** Ends everything that would otherwise outlive the process: agents, shells, language servers. */
   function windDown() {
+    spaces.settle()
     closeAllTerminals()
     for (const [, active] of running) killTree(active.pid, 'SIGKILL')
     for (const [, engine] of engines) killTree(engine.pid, 'SIGKILL')

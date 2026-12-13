@@ -689,8 +689,9 @@ CONTROL_OPERATIONS.push(
   },
   {
     name: 'update_artifact',
-    freeWhen: (args) => !given(args.command),
-    description: 'Changes an artifact: its content (markdown or html, for one without a command), title, description, view, interval or command. A new command asks the person first unless this session has full access.',
+    // Title and description are what a watcher is told to write: changing them asks, like a command.
+    freeWhen: (args) => !given(args.command) && args.title === undefined && args.description === undefined,
+    description: 'Changes an artifact: its content (markdown or html, for one without a command), title, description, view, interval or command. A new command, title or description asks the person first unless this session has full access.',
     inputSchema: { type: 'object', required: ['artifact'], properties: {
       artifact: text('Artifact id, start of one, or its title.'), content: text('Markdown or html.'), title: text('Title.'), description: text('What it shows.'),
       view: { type: 'string', enum: ['auto', 'table', 'chart', 'number', 'text', 'markdown', 'html'] }, every: NUMBER('Seconds between runs.'), command: text('Shell command.'),

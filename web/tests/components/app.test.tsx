@@ -36,7 +36,7 @@ async function mountApp(store: any, impl: Record<string, any> = {}, transcript?:
   }))
   vi.doMock('../../src/components/ReviewPanel.tsx', () => ({ ReviewPanel: (props: any) => (
     <div data-testid="review"><button onClick={() => props.onAddComment({ id: 'c', file: 'a', line: 1, body: 'b' })}>add-comment</button>
-      <button onClick={() => props.onQuote('quoted')}>quote</button><span data-testid="open">{props.open?.path ?? ''}</span><span data-testid="open-line">{props.open?.line ?? ''}</span>
+      <button onClick={() => props.onQuote('quoted')}>quote</button><button onClick={() => props.onCompose('composed')}>compose</button><span data-testid="open">{props.open?.path ?? ''}</span><span data-testid="open-line">{props.open?.line ?? ''}</span>
       <button onClick={props.onCollapse}>collapse-review</button></div>) }))
   vi.doMock('../../src/components/TerminalDrawer.tsx', () => ({ TerminalDrawer: (props: any) => <div data-testid="terminal"><button onClick={props.onClose}>hide</button><span data-testid="sign-in">{props.signIn?.engine ?? ''}</span></div> }))
   vi.doMock('../../src/lib/monaco.ts', () => ({}))
@@ -74,6 +74,13 @@ describe('App', () => {
     await waitFor(() => expect(calls.some(([n, args]) => n === 'send' && args[1] === 'quoted')).toBe(true))
     fireEvent.click(screen.getByText('the file'))
     expect(screen.getByTestId('open').textContent).toBe('/acme/a.py')
+    // Quote in chat from the review names this session: other chats on screen do not take it.
+    const composed: any[] = []
+    const hear = (event: Event) => composed.push((event as CustomEvent).detail)
+    window.addEventListener('orchestrator:compose', hear)
+    fireEvent.click(screen.getByText('compose'))
+    window.removeEventListener('orchestrator:compose', hear)
+    expect(composed).toEqual([{ text: 'composed', sessionID: 's1' }])
     expect((screen.getByAltText('shot') as HTMLImageElement).src).toContain('/api/file/raw?path=%2Facme%2Fout%2Fshot.png')
     // The chat column tucks away and the review takes the room; both come back.
     fireEvent.click(screen.getByRole('button', { name: 'Hide chat' }))
@@ -751,6 +758,10 @@ describe('Spaces', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Full view' }))
     await waitFor(() => expect(screen.getByTestId('map-window').textContent).toContain('acme › acme › First'))
     expect(screen.getByText('Open in the full view.')).toBeTruthy()   // one composer for the session, the full one
+    // A tab asked for from there (⌘4, pull requests) shows in the same window; the session's own window is back.
+    fireEvent.keyDown(window, { key: '4', metaKey: true })
+    await waitFor(() => expect(screen.queryByText('Open in the full view.')).toBeNull())
+    expect(screen.getByTestId('map-window')).toBeTruthy()
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByTestId('map-window')).toBeNull())
     // A file named in the window's chat opens in the full view's review, at that file.

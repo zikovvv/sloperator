@@ -22,8 +22,8 @@ export function appendQuote(draft: string, quote: string): string {
 }
 
 /** Asks the open chat to put this into its composer. */
-export function compose(text: string) {
-  window.dispatchEvent(new CustomEvent('orchestrator:compose', { detail: { text } }))
+export function compose(text: string, sessionID?: string) {
+  window.dispatchEvent(new CustomEvent('orchestrator:compose', { detail: { text, sessionID } }))
 }
 
 /** Monaco's line change: a range on each side, where 0 as the end means that side has no lines. */

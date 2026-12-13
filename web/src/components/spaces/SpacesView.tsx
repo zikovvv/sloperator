@@ -4,7 +4,7 @@ import type { Project, Session, TranscriptItem, Worktree } from '../../../shared
 import { api } from '../../lib/api.ts'
 import type { LogDensity } from '../../lib/density.ts'
 import { useStoredValue } from '../../lib/resizable.ts'
-import { appendQuote } from '../../lib/quote.ts'
+import { appendQuote, compose } from '../../lib/quote.ts'
 import { reportError, toast } from '../../lib/toast.ts'
 import { Chat } from '../Chat.tsx'
 import { ConfirmDialog } from '../ConfirmDialog.tsx'
@@ -140,9 +140,10 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   }
   /** A quote from a review goes to a session of that checkout on this screen; else into the manager's draft, and the manager comes here. */
   const sendQuote = (worktreeID: string, quote: string) => {
-    const onScreen = screen!.windows.filter((window) => window.kind === 'session').map((window) => sessionOf(window.ref)).find((entry) => entry?.worktreeID === worktreeID)
-    if (onScreen) { window.dispatchEvent(new CustomEvent('orchestrator:compose', { detail: { text: quote, sessionID: onScreen.id } })); return }
+    const here = screen!.windows.filter((window) => window.kind === 'session').map((window) => sessionOf(window.ref))
     const managerID = workspace!.managerID
+    const mounted = here.find((entry) => entry?.worktreeID === worktreeID) ?? here.find((entry) => entry?.id === managerID)
+    if (mounted) { compose(quote, mounted.id); return }
     if (!managerID) { toast('Open a session of this checkout on the screen to send it quotes.'); return }
     void api.draft(managerID).then((stored) => api.saveDraft(managerID, appendQuote(stored.text, quote)))
       .then(() => place('session', managerID)).catch(reportError)
@@ -159,7 +160,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       }
       case 'artifact': {
         const artifact = artifactOf(window.ref)
-        return artifact ? <ArtifactWindow artifact={artifact} onEdit={() => setDialog({ artifact })} /> : <Gone what="This artifact" />
+        return artifact ? <ArtifactWindow artifact={artifact} looking={!fullSessionID} onEdit={() => setDialog({ artifact })} /> : <Gone what="This artifact" />
       }
       case 'board': return <BoardWindow workspace={workspace!} sessions={sessions} running={running} onShowSession={(id) => place('session', id)} onStartSession={(card) => setStarting({ card })} />
       case 'terminal': {
@@ -184,16 +185,18 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
 
   const mine = sessions.filter((session) => session.workspaceID === workspace.id && !session.isArchived)
   const busy = mine.filter((session) => running.has(session.id))
-  const waiting = mine.filter((session) => asking.has(session.id))
   const manager = sessionOf(workspace.managerID)
   const live = worktrees.filter((worktree) => worktree.projectID === project.id && !worktree.isArchived)
   const projectSessions = sessions.filter((session) => !session.isArchived && live.some((worktree) => worktree.id === session.worktreeID))
+  // Anything in the project waiting for an approval shows, in a workspace or not.
+  const waiting = projectSessions.filter((session) => asking.has(session.id))
+  const waitingIn = (projectID: string) => sessions.some((session) => asking.has(session.id) && worktreeOf(session.worktreeID)?.projectID === projectID)
   const shownHere = new Set(screen.windows.map((window) => `${window.kind}:${window.ref}`))
   const askManager = () => {
     const words = ask.trim()
     if (!words) return
     setAsk('')
-    void api.askWorkspace(workspace.id, words, screen.id, !manager).catch(reportError)   // a manager made now shows here; one that exists stays where it is
+    void api.askWorkspace(workspace.id, words, screen.id, !manager).catch((error) => { setAsk(words); reportError(error) })   // a failed ask keeps its words   // a manager made now shows here; one that exists stays where it is
   }
 
   return (
@@ -201,16 +204,20 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       <header className="spaces-top titlebar">
         <div className="relative">
           <button className="spaces-pill" aria-label="Projects" aria-expanded={menu === 'project'} onClick={() => setMenu(menu === 'project' ? null : 'project')}>
-            <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-ok' : 'bg-bad'}`} />{project.name}<span className="text-ink-500">▾</span>
+            <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-ok' : 'bg-bad'}`} />{project.name}
+            {projects.some((candidate) => candidate.id !== project.id && waitingIn(candidate.id)) && <span className="text-accent" title="Another project has a session that needs you">!</span>}
+            <span className="text-ink-500">▾</span>
           </button>
           {menu === 'project' && (
             <div className="spaces-menu left-0" role="menu">
               {projects.map((candidate) => (
-                <button key={candidate.id} role="menuitemradio" aria-checked={candidate.id === project.id} onClick={() => { setMenu(null); onSwitchProject(candidate.id) }}>{candidate.name}</button>))}
+                <button key={candidate.id} role="menuitemradio" aria-checked={candidate.id === project.id} onClick={() => { setMenu(null); onSwitchProject(candidate.id) }}>
+                  {candidate.name}{waitingIn(candidate.id) && <small className="text-accent">needs you</small>}
+                </button>))}
               <button role="menuitem" className="text-ink-400" onClick={() => { setMenu(null); onAddProject() }}>+ Add project…</button>
             </div>)}
         </div>
-        <nav className="flex min-w-0 items-center gap-1" aria-label="Workspaces">
+        <nav className="relative flex min-w-0 items-center gap-1" aria-label="Workspaces">
           {workspaces.map((entry) => (
             entry.id === workspace.id && renaming ? (
               <input key={entry.id} autoFocus className="map-rename" aria-label="Workspace name" defaultValue={entry.title}

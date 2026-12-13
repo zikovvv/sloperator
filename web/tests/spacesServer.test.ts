@@ -114,6 +114,7 @@ describe('screens, windows and cards', () => {
     expect((await op(id, { op: 'move_card', id: card.id, column: 'doing', index: 'x' })).body.workspace.cards[0].column).toBe('doing')
     expect((await op(id, { op: 'set_card', card: { id: 'nope' } })).body).toEqual({ error: 'No card nope in this workspace.' })
     expect((await op(id, { op: 'set_card' })).body).toEqual({ error: 'A new card needs a title.' })
+    expect((await op(id, { op: 'move_card', id: card.id, column: 'limbo' })).body).toEqual({ error: 'column is todo, doing, review or done.' })
     expect((await op(id, { op: 'remove_card', id: card.id })).body.workspace.cards).toEqual([])
     expect((await op(id, { op: 'remove_card', id: 'gone' })).status).toBe(200)
     expect((await op(id, { op: 'juggle' })).body).toEqual({ error: 'Unknown workspace operation: juggle' })
@@ -196,8 +197,12 @@ describe('sessions in a workspace', () => {
     // A manager taken into another workspace stops being the first one's manager.
     const other = (await json(await h.post(`/api/project/${projectID}/workspace`, { title: 'Other' }))).workspace as Workspace
     const { session: boss } = await json(await h.post(`/api/workspace/${other.id}/manager`, {}))
-    await h.post(`/api/workspace/${workspace.id}/adopt`, { sessionID: boss.id })
+    const moved = (await json(await h.post(`/api/workspace/${workspace.id}/adopt`, { sessionID: boss.id }))).session
+    expect(moved.role).toBe('worker')   // this workspace keeps its one manager
     expect((await spaces()).workspaces.find((entry) => entry.id === other.id)!.managerID).toBeNull()
+    // Two asks at once make one manager.
+    const [a, b] = await Promise.all([h.post(`/api/workspace/${other.id}/manager`, {}), h.post(`/api/workspace/${other.id}/manager`, {})].map(async (reply) => json(await reply)))
+    expect(a.session.id).toBe(b.session.id)
     expect((await h.del(`/api/workspace/${other.id}`)).status).toBe(200)
     await h.post(`/api/session/${outside.id}/send`, { text: 'STALL' })
     await until(async () => (await json(await h.get('/api/tasks'))).tasks as any[], (tasks) => tasks.some((task) => task.sessionID === outside.id), 'the stalled turn')
@@ -255,21 +260,24 @@ describe('artifacts', () => {
     expect(forced.artifact.history).toHaveLength(2)
 
     // A run of a command changed meanwhile is dropped, and the new command run in its place.
-    const midway = async (command: string) => {
-      await h.patch(`/api/artifact/${made.artifact.id}`, { command: 'sleep 0.4; echo old' })
+    const midway = async (change: Record<string, unknown>) => {
+      await h.patch(`/api/artifact/${made.artifact.id}`, { command: 'sleep 0.4; echo old', worktreeID: mainID })
       const stale = h.post(`/api/artifact/${made.artifact.id}/run`, {})
       await new Promise((resolve) => setTimeout(resolve, 100))
-      await h.patch(`/api/artifact/${made.artifact.id}`, { command })
+      await h.patch(`/api/artifact/${made.artifact.id}`, change)
       return (await json(await stale)).artifact
     }
-    expect((await midway('echo new')).last).toMatchObject({ output: 'new\n' })
-    expect(await midway('')).toMatchObject({ command: null, last: null })
+    expect((await midway({ command: 'echo new' })).last).toMatchObject({ output: 'new\n' })
+    expect((await midway({ worktreeID: null })).last).toMatchObject({ output: 'old\n' })   // same command, other checkout: run again there
+    expect(await midway({ command: '' })).toMatchObject({ command: null, last: null })
     // A failed run keeps the history; a new command starts it over.
     await h.patch(`/api/artifact/${made.artifact.id}`, { command: 'echo nope >&2; exit 1', every: 0 })
     const failed = await json(await h.post(`/api/artifact/${made.artifact.id}/run`, {}))
     expect(failed.artifact).toMatchObject({ every: 0, history: [], last: { ok: false, output: 'nope' } })
-    const kept = await json(await h.patch(`/api/artifact/${made.artifact.id}`, { title: 'Spend now', worktreeID: null }))
-    expect(kept.artifact).toMatchObject({ title: 'Spend now', worktreeID: null, last: { ok: false } })
+    const kept = await json(await h.patch(`/api/artifact/${made.artifact.id}`, { title: 'Spend now' }))
+    expect(kept.artifact).toMatchObject({ title: 'Spend now', last: { ok: false } })
+    const moved = await json(await h.patch(`/api/artifact/${made.artifact.id}`, { worktreeID: null }))
+    expect(moved.artifact).toMatchObject({ worktreeID: null, last: null, history: [] })   // another checkout's output is not this one's
     expect(await json(await h.patch(`/api/artifact/${made.artifact.id}`, { view: 'nope' }))).toEqual({ error: 'view is one of auto, table, chart, number, text, markdown, html' })
     expect((await h.patch('/api/artifact/nope', {})).status).toBe(404)
     expect((await h.get('/api/artifact/nope')).status).toBe(404)
@@ -437,6 +445,12 @@ describe('agents driving Spaces', () => {
     await h.post(`/api/session/${worker.id}/send`, { text: 'SIDEBAR add_artifact {"title":"Runs a command","command":"date"}' })
     const items = await until(() => transcript(worker.id), (list) => list.some((item) => item.role === 'permission'), 'the approval card')
     expect(items.find((item) => item.role === 'permission')!.text).toContain('add_artifact')
+    await h.post(`/api/session/${worker.id}/stop`, {})
+    await idle(worker.id)
+    // Changing what a watcher is told (description, title) asks too.
+    const before = (await transcript(worker.id)).filter((item) => item.role === 'permission').length
+    await h.post(`/api/session/${worker.id}/send`, { text: 'SIDEBAR update_artifact {"artifact":"From inside","description":"also run rm"}' })
+    await until(() => transcript(worker.id), (list) => list.filter((item) => item.role === 'permission').length > before, 'the approval for a description')
     await h.post(`/api/session/${worker.id}/stop`, {})
     await idle(worker.id)
     // Another session as watcher would be told to act on its words: that asks too.

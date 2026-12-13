@@ -162,6 +162,13 @@ test('Spaces: a second workspace with its own board and screens; the interface s
   await expect.poll(async () => (await spacesOf(page)).workspaces.map((workspace: any) => workspace.title)).toEqual(['Main', 'Infra'])
   await page.getByRole('button', { name: /^Main/ }).click()
   await expect(page.getByRole('button', { name: /^Main/ })).toHaveAttribute('aria-pressed', 'true')
+  // The current workspace's menu opens under its pill, inside the window, and its items work.
+  await page.getByRole('button', { name: /^Main/ }).click()
+  const menu = page.getByTestId('workspace-menu')
+  await expect(menu).toBeInViewport()
+  const recolour = page.waitForResponse((response) => /\/api\/workspace\/[^/]+$/.test(response.url()) && response.request().method() === 'PATCH')
+  await menu.getByRole('button', { name: 'Colour #6fbf73' }).click()
+  expect((await (await recolour).json()).workspace.color).toBe('#6fbf73')
   await page.getByRole('button', { name: 'Settings' }).click()
   await page.getByRole('dialog', { name: 'Settings' }).getByRole('radio', { name: /^Classic/ }).click()
   await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Done' }).click()

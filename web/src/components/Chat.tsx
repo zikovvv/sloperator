@@ -349,11 +349,13 @@ export function Chat({
   }, [session.id])
 
   useEffect(() => {
-    const dictate = () => voice.toggle()
+    // Several chats on screen: the one with the focus takes it.
+    const dictate = () => { if (document.querySelectorAll('[data-chat]').length < 2 || rootRef.current!.contains(document.activeElement)) voice.toggle() }
     window.addEventListener('orchestrator:dictate', dictate)
     return () => window.removeEventListener('orchestrator:dictate', dictate)
   }, [voice])
 
+  const rootRef = useRef<HTMLDivElement>(null)
   const latestDraft = useRef(draft)
   latestDraft.current = draft
   useEffect(() => {
@@ -435,7 +437,7 @@ export function Chat({
   const pending = items.filter((item) => item.role === 'permission' && item.permission?.status === 'pending')
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col" ref={rootRef} data-chat>
       <div
         ref={logRef}
         className="min-h-0 flex-1 overflow-y-auto px-4 py-3"

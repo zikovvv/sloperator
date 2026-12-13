@@ -122,3 +122,21 @@ describe('right-click in the chat', () => {
     expect(quoteLabel(item('error', 'x'), null)).toBe('from this session')
   })
 })
+
+describe('several chats on screen', () => {
+  it('dictation goes to the one with the focus, and to none when no chat has it', async () => {
+    const toggles: Array<ReturnType<typeof vi.fn>> = []
+    vi.doMock('../../src/lib/useVoice.ts', () => ({ useVoice: () => { const toggle = vi.fn(); toggles.push(toggle); return { state: 'idle', hint: null, toggle, stop: vi.fn() } } }))
+    const { Chat } = await import('../../src/components/Chat.tsx')
+    const chat = (id: string) => <Chat session={{ ...session, id }} items={[]} running={false} skills={[]} comments={[]} onRemoveComment={() => {}}
+                                       onClearComments={() => {}} onOpenFile={() => {}} density="normal" onContinue={() => {}} />
+    render(<>{chat('a')}{chat('b')}</>)
+    const called = () => [...new Set(toggles)].map((toggle) => toggle.mock.calls.length)
+    ;(document.activeElement as HTMLElement).blur()
+    window.dispatchEvent(new CustomEvent('orchestrator:dictate'))
+    expect(called().reduce((sum, count) => sum + count, 0)).toBe(0)
+    screen.getAllByLabelText('Message')[1].focus()
+    window.dispatchEvent(new CustomEvent('orchestrator:dictate'))
+    expect(called().reduce((sum, count) => sum + count, 0)).toBe(1)
+  })
+})

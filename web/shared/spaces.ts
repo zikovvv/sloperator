@@ -226,6 +226,7 @@ export function setCard(workspace: Workspace, patch: CardPatch, by: string, now:
 export function moveCard(workspace: Workspace, cardID: string, column: CardColumn, index: number, by: string, now: number): Workspace {
   const card = workspace.cards.find((entry) => entry.id === cardID)
   if (!card) return workspace
+  if (!COLUMNS.some(([known]) => known === column)) throw new Error('column is todo, doing, review or done.')
   const rest = workspace.cards.filter((entry) => entry.id !== cardID)
   const inColumn = rest.filter((entry) => entry.column === column)
   const before = inColumn[Math.max(0, Math.trunc(index))]
