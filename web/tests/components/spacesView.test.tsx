@@ -51,12 +51,13 @@ async function mount(over: Record<string, any> = {}, impl: Record<string, any> =
     createWorkspace: async () => ({ workspace: { id: 'ws3' } }),
     stopWorkspace: async () => ({ stopped: ['m'] }),
     artifact: async () => ({ refreshing: false }),
+    rawFileURL: (path: string) => `raw:${path}`,
   }
   const api = new Proxy({}, { get: (_t, key: string) => (...args: any[]) => { calls.push([key, args]); return (impl[key] ?? defaults[key])?.(...args) ?? Promise.resolve({}) } })
   vi.doMock('../../src/lib/api.ts', () => ({ api }))
   vi.doMock('../../src/store.ts', () => ({ loadTranscript: async () => [] }))
   vi.doMock('../../src/components/Chat.tsx', () => ({ Chat: (props: any) => (
-    <div data-testid="chat">{props.session.title}<button onClick={() => props.onOpenFile('a.py')}>open-file</button><button onClick={props.onContinue}>continue</button>
+    <div data-testid="chat">{props.session.title}<span data-testid="pictures">{props.resolveImage('shot.png')} {props.resolveImage('/abs.png')}</span><button onClick={() => props.onOpenFile('a.py')}>open-file</button><button onClick={props.onContinue}>continue</button>
       <button onClick={() => { props.onRemoveComment('x'); props.onClearComments() }}>comments</button></div>) }))
   vi.doMock('../../src/components/ReviewPanel.tsx', () => ({ ReviewPanel: (props: any) => (
     <div data-testid="review" data-generation={props.generation}><button onClick={() => props.onQuote('> quoted')}>quote</button><button onClick={() => props.onCompose('> composed')}>compose</button>
@@ -103,6 +104,7 @@ describe('Spaces', () => {
     expect(within(session).getByText('manager')).toBeTruthy()
     expect(within(session).getByText('$1.25')).toBeTruthy()
     expect(within(session).getByText('needs you')).toBeTruthy()
+    expect(within(session).getByTestId('pictures').textContent).toBe('raw:/acme/shot.png raw:/abs.png')   // its pictures, from its checkout
     fireEvent.click(within(session).getByRole('button', { name: 'Stop' }))
     fireEvent.click(within(session).getByRole('button', { name: 'Full view' }))
     fireEvent.click(within(session).getByText('open-file'))

@@ -27,10 +27,12 @@ short appended system prompt naming its workspace and pointing it at the board t
   there; it stays wherever it is dropped. The only rearranging is what the person does in the overviews.
 - Artifacts refresh lazily: a command artifact is re-run only when a client is looking at it and
   its last run is older than its interval. Nobody looking means nothing runs.
-- An agent artifact with a watcher session is refreshed by a message to the watcher, under the same
-  rule, and never while the watcher is busy.
-- An artifact with a command is code: making one from an agent asks the person unless the session
-  has full access. Board, screen and content changes are free.
+- An agent artifact with a watcher session is refreshed by a message to the watcher: on Refresh by
+  default, at most every 15 minutes otherwise (each is a paid turn), never while the watcher is
+  busy. The message names only the artifact; its description reaches the watcher as data.
+- An artifact with a command is code: an agent setting one asks the person unless the session has
+  full access. So does an agent setting a title or description, or another session as watcher,
+  since those become what a watcher is told. Board, screen and content changes are free.
 - The board is the memory. "Fresh manager" starts a new manager session that reads the board,
   leaving the old one in the sessions list.
 

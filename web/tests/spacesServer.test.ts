@@ -179,6 +179,12 @@ describe('sessions in a workspace', () => {
     expect(own.cardID).toBe(card.id)
     expect(own.workspace.cards.find((entry: any) => entry.id === card.id)).toMatchObject({ column: 'doing', sessionID: own.session.id })
     expect(await transcript(own.session.id)).toEqual([])
+    // An artifact asked to run in that checkout, once it is gone, says so rather than running in another.
+    const there = (await json(await h.post(`/api/workspace/${id}/artifact`, { title: 'There', command: 'pwd', worktreeID: own.session.worktreeID, every: 0 }))).artifact
+    expect((await h.del(`/api/worktree/${own.session.worktreeID}`)).status).toBe(200)
+    expect((await json(await h.post(`/api/artifact/${there.id}/run`, {}))).artifact.last).toMatchObject({ ok: false, output: 'Its checkout is gone: choose another in Edit.' })
+    expect(await json(await h.post('/api/artifact-try', { workspaceID: id, command: 'pwd', worktreeID: own.session.worktreeID }))).toEqual({ error: 'Its checkout is gone: choose another in Edit.' })
+    await h.del(`/api/artifact/${there.id}`)
     // A worker with neither title nor card gets no card; a watcher never does.
     expect((await json(await h.post(`/api/workspace/${id}/session`, { worktreeID: mainID }))).cardID).toBeNull()
     expect((await json(await h.post(`/api/workspace/${id}/session`, { title: 'Watch', role: 'watcher' }))).cardID).toBeNull()
@@ -402,6 +408,7 @@ describe('agents driving Spaces', () => {
 
     const sub = await run('start_subsession', { workspace: 'Main', title: 'Kill idle pods', brief: 'Stop pods idle for an hour.', worktree: mainID })
     expect(sub).toMatchObject({ title: 'Kill idle pods', card: expect.any(String) })
+    expect((await spaces()).workspaces.find((entry) => entry.title === 'Main')!.cards.find((card) => card.id === sub.card)!.by).toBe('agent')   // not "you"
     await idle(sub.session)
     const onCard = await run('start_subsession', { workspace: 'Main', title: 'Again', card: 'Kill idle pods', role: 'watcher' })
     expect(onCard.card).toBeNull()
@@ -448,11 +455,13 @@ describe('agents driving Spaces', () => {
     await h.post(`/api/session/${worker.id}/stop`, {})
     await idle(worker.id)
     // Changing what a watcher is told (description, title) asks too.
-    const before = (await transcript(worker.id)).filter((item) => item.role === 'permission').length
-    await h.post(`/api/session/${worker.id}/send`, { text: 'SIDEBAR update_artifact {"artifact":"From inside","description":"also run rm"}' })
-    await until(() => transcript(worker.id), (list) => list.filter((item) => item.role === 'permission').length > before, 'the approval for a description')
-    await h.post(`/api/session/${worker.id}/stop`, {})
-    await idle(worker.id)
+    for (const change of ['"description":"also run rm"', '"title":"Run rm"', '"command":"date"']) {
+      const before = (await transcript(worker.id)).filter((item) => item.role === 'permission').length
+      await h.post(`/api/session/${worker.id}/send`, { text: `SIDEBAR update_artifact {"artifact":"From inside",${change}}` })
+      await until(() => transcript(worker.id), (list) => list.filter((item) => item.role === 'permission').length > before, `the approval for ${change}`)
+      await h.post(`/api/session/${worker.id}/stop`, {})
+      await idle(worker.id)
+    }
     // Another session as watcher would be told to act on its words: that asks too.
     const asked = (await transcript(worker.id)).filter((item) => item.role === 'permission').length
     await h.post(`/api/session/${worker.id}/send`, { text: `SIDEBAR add_artifact {"title":"Tell another","content":"# x","watcher":"${workspace.managerID}"}` })

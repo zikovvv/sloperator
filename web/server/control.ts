@@ -754,7 +754,7 @@ CONTROL_OPERATIONS.push(
       const space = spaceOf(context, args.workspace)
       const card = given(args.card) ? pick('card', args.card, space.cards, (entry) => [entry.title]) : null
       const made = await context.call('POST', `/api/workspace/${space.id}/session`, {
-        title: given(args.title), brief: given(args.brief), newWorktree: !!args.new_worktree, role: given(args.role) ?? 'worker',
+        title: given(args.title), brief: given(args.brief), newWorktree: !!args.new_worktree, role: given(args.role) ?? 'worker', by: context.sessionID ?? 'agent',
         ...(given(args.worktree) ? { worktreeID: scope(context).worktree(args.worktree).id } : {}),
         ...(card ? { cardID: card.id } : {}), screenID: screenOf(space, args.screen).id,
       })

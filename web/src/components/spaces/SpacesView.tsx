@@ -155,7 +155,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         const session = sessionOf(window.ref)
         if (!session) return <Gone what="This session" />
         if (session.id === fullSessionID) return <p className="p-4 text-ink-500">Open in the full view.</p>
-        return <SessionWindow session={session} live={transcripts[session.id]} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)}
+        return <SessionWindow session={session} home={worktreeOf(session.worktreeID)!.path} live={transcripts[session.id]} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)}
                               skills={skills} density={density} onFull={() => onOpenSession(session.id)} onOpenFile={(reference) => onOpenFile(session.id, reference)} />
       }
       case 'artifact': {
@@ -368,10 +368,12 @@ function Gone({ what }: { what: string }) {
 }
 
 /** A session in a window: its conversation and composer, and a way to the full view with review and terminal. */
-function SessionWindow({ session, live, connected, running, asking, skills, density, onFull, onOpenFile }: {
-  session: Session; live: TranscriptItem[] | undefined; connected: boolean; running: boolean; asking: boolean
+function SessionWindow({ session, home, live, connected, running, asking, skills, density, onFull, onOpenFile }: {
+  session: Session; home: string; live: TranscriptItem[] | undefined; connected: boolean; running: boolean; asking: boolean
   skills: Array<{ name: string; description: string; kind: string }>; density: LogDensity; onFull: () => void; onOpenFile: (reference: string) => void
 }) {
+  // Pictures it shows from its checkout, as in the full view.
+  const resolveImage = (src: string) => api.rawFileURL(src.startsWith('/') ? src : `${home}/${src}`)
   const items = useSessionItems(session, live, connected)
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -385,7 +387,7 @@ function SessionWindow({ session, live, connected, running, asking, skills, dens
         <button className={`chip-button ${running ? '' : 'ml-auto'}`} onClick={onFull} title="Open with its review and terminal">Full view</button>
       </div>
       <Chat session={session} items={items} running={running} skills={skills} comments={[]} onRemoveComment={() => {}} onClearComments={() => {}}
-            onOpenFile={onOpenFile} density={density} onContinue={() => void api.retry(session.id).catch(reportError)} />
+            onOpenFile={onOpenFile} density={density} resolveImage={resolveImage} onContinue={() => void api.retry(session.id).catch(reportError)} />
     </div>)
 }
 

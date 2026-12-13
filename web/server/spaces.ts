@@ -3,7 +3,7 @@ import type { ServerEvent, Session } from '../shared/types.ts'
 import {
   addScreen, ARTIFACT_VIEWS, boardText, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow, pruneWorkspace,
   raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, setCard, setWindowRect, WINDOW_KINDS, WORKSPACE_COLORS,
-  type Artifact, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
+  type Artifact, type ArtifactRun, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
 } from '../shared/spaces.ts'
 import { numberOf } from '../shared/artifactView.ts'
 import { isDue, runCommand } from './artifacts.ts'
@@ -96,18 +96,20 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     deps.broadcast({ type: 'artifact', artifact })
   }
 
-  /** The checkout a command runs in: the one asked for, else the project's own, which every project has. */
+  /** The checkout a command runs in: the one asked for, else the project's own. One asked for that is gone is never swapped for another. */
   function cwdOf(artifact: Pick<Artifact, 'workspaceID' | 'worktreeID'>): string {
     const projectID = workspaceOf(artifact.workspaceID)!.projectID
-    return (state.worktrees.find((entry) => entry.id === artifact.worktreeID)
-      ?? state.worktrees.find((entry) => entry.projectID === projectID && entry.isMain))!.path
+    const asked = artifact.worktreeID ? state.worktrees.find((entry) => entry.id === artifact.worktreeID) : state.worktrees.find((entry) => entry.projectID === projectID && entry.isMain)
+    if (!asked) throw new Error('Its checkout is gone: choose another in Edit.')
+    return asked.path
   }
 
   function refresh(artifactID: string): Promise<void> {
     const under = inflight.get(artifactID)
     if (under) return under
     const artifact = artifactOf(artifactID)!
-    const job = runCommand(artifact.command!, cwdOf(artifact), deps.env()).then((run) => {
+    const job = Promise.resolve().then(() => runCommand(artifact.command!, cwdOf(artifact), deps.env()))
+      .catch((error: Error): ArtifactRun => ({ at: Date.now(), ok: false, output: error.message, exitCode: null, ms: 0 })).then((run) => {
       inflight.delete(artifactID)
       const current = artifactOf(artifactID)
       if (!current) return   // removed while it ran
@@ -302,7 +304,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     let next = workspaceOf(workspace.id)!
     let cardID: string | null = null
     if (role === 'worker' && (body.cardID || title)) {
-      const made = setCard(next, body.cardID ? { id: body.cardID, sessionID: session.id, column: 'doing' } : { title, sessionID: session.id, column: 'doing' }, 'person', Date.now(), crypto.randomUUID())
+      const made = setCard(next, body.cardID ? { id: body.cardID, sessionID: session.id, column: 'doing' } : { title, sessionID: session.id, column: 'doing' }, typeof body.by === 'string' && body.by ? body.by : 'person', Date.now(), crypto.randomUUID())
       next = made.workspace
       cardID = made.card.id
     }

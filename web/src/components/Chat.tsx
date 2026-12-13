@@ -349,8 +349,8 @@ export function Chat({
   }, [session.id])
 
   useEffect(() => {
-    // Several chats on screen: the one with the focus takes it.
-    const dictate = () => { if (document.querySelectorAll('[data-chat]').length < 2 || rootRef.current!.contains(document.activeElement)) voice.toggle() }
+    // Several chats on screen: the one recording, else the one with the focus, takes it.
+    const dictate = () => { if (voice.state === 'recording' || document.querySelectorAll('[data-chat]').length < 2 || rootRef.current!.contains(document.activeElement)) voice.toggle() }
     window.addEventListener('orchestrator:dictate', dictate)
     return () => window.removeEventListener('orchestrator:dictate', dictate)
   }, [voice])

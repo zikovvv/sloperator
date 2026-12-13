@@ -139,4 +139,16 @@ describe('several chats on screen', () => {
     window.dispatchEvent(new CustomEvent('orchestrator:dictate'))
     expect(called().reduce((sum, count) => sum + count, 0)).toBe(1)
   })
+
+  it('a chat that is recording takes the toggle wherever the focus went', async () => {
+    const toggle = vi.fn()
+    vi.doMock('../../src/lib/useVoice.ts', () => ({ useVoice: () => ({ state: 'recording', hint: null, toggle, stop: vi.fn() }) }))
+    const { Chat } = await import('../../src/components/Chat.tsx')
+    const chat = (id: string) => <Chat session={{ ...session, id }} items={[]} running={false} skills={[]} comments={[]} onRemoveComment={() => {}}
+                                       onClearComments={() => {}} onOpenFile={() => {}} density="normal" onContinue={() => {}} />
+    render(<>{chat('a')}{chat('b')}</>)
+    ;(document.activeElement as HTMLElement).blur()
+    window.dispatchEvent(new CustomEvent('orchestrator:dictate'))
+    expect(toggle).toHaveBeenCalled()
+  })
 })
