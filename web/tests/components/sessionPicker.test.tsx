@@ -8,7 +8,7 @@ const workspaces: any[] = [{ id: 'ws', title: 'Main', managerID: 'm' }, { id: 'w
 const sessions = [
   session('a', 'Older', { workspaceID: 'ws' }), session('b', 'Newer', { workspaceID: 'ws', role: 'watcher' }), session('m', 'Manager · Main', { workspaceID: 'ws', role: 'manager' }),
   session('m2', 'Manager · Infra', { workspaceID: 'ws2', role: 'manager' }), session('c', 'Fixer', { workspaceID: 'ws2' }),
-  session('d1', 'Limits analysis', { fromClaude: 'x1' }), session('d2', 'limits analysis ', { fromClaude: 'x2', worktreeID: 'gone' }), session('e', 'Waits'),
+  session('d1', 'Limits analysis', { fromClaude: 'x1' }), session('d2', 'limits analysis (fork)', { fromClaude: 'x2', worktreeID: 'gone' }), session('e', 'Waits', { worktreeID: 'w3' }),
 ]
 const now = Date.now()
 const activity = { a: { at: now - 5 * HOUR, messages: 3 }, b: { at: now - HOUR, messages: 1 }, m: { at: null, messages: 0 }, m2: { at: now, messages: 2 }, d1: { at: now - 50 * HOUR, messages: 9 }, d2: { at: now - 2 * HOUR, messages: 9 } }
@@ -18,7 +18,7 @@ async function mount(projectActivity: () => Promise<unknown> = async () => ({ se
   vi.doMock('../../src/lib/api.ts', () => ({ api: { projectActivity } }))
   const { SessionPicker } = await import('../../src/components/spaces/SessionPicker.tsx')
   const handlers = { onShow: vi.fn(), onMove: vi.fn(), onNew: vi.fn(), onImport: vi.fn() }
-  const view = render(<SessionPicker projectID="p" sessions={sessions} workspace={workspaces[0]} workspaces={workspaces} worktreeOf={(id) => (id === 'w' ? { name: 'acme' } as any : undefined)}
+  const view = render(<SessionPicker projectID="p" sessions={sessions} workspace={workspaces[0]} workspaces={workspaces} worktreeOf={(id) => ({ w: { name: 'acme' }, w3: { name: 'Waits' } } as any)[id]}
                                      running={new Set(['c'])} asking={new Set(['e'])} {...handlers} />)
   return { handlers, view }
 }
@@ -37,9 +37,9 @@ describe('the list of sessions', () => {
     const fold = screen.getByRole('button', { name: /Not in a workspace \(3\) needs you/ })
     fireEvent.click(fold)
     expect(rows('Not in a workspace')).toEqual([
-      'limits analysis 2h agofrom Claude Code · newest of 2 with this nameMove here',
+      'limits analysis (fork)2h agofork · from Claude Code · newest of 2 with this nameMove here',
       'Limits analysis2d agofrom Claude Code · older of 2 with this name · acmeMove here',
-      'WaitsacmeMove here'])
+      'WaitsMove here'])
     expect(screen.getByTitle('Needs you')).toBeTruthy()
     // Clicking shows; moving is its own button, and a manager has none.
     fireEvent.click(screen.getByTitle('Show Manager · Infra on this screen'))

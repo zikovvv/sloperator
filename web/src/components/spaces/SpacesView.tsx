@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Artifact, Card, SpaceWindow, WindowKind, Workspace } from '../../../shared/spaces.ts'
-import type { Project, Session, TranscriptItem, Worktree } from '../../../shared/types.ts'
+import type { Project, Session, Worktree } from '../../../shared/types.ts'
 import { api } from '../../lib/api.ts'
 import type { LogDensity } from '../../lib/density.ts'
 import { useKeptValue, useStoredValue } from '../../lib/resizable.ts'
 import { appendQuote, compose } from '../../lib/quote.ts'
+import { steady } from '../../lib/steady.tsx'
 import { reportError, toast } from '../../lib/toast.ts'
+import { streamedOf } from '../../lib/transcript.ts'
 import { Chat } from '../Chat.tsx'
 import { ConfirmDialog } from '../ConfirmDialog.tsx'
 import { PullRequestsTab } from '../PullRequests.tsx'
@@ -25,6 +27,10 @@ import { useSessionItems, WindowFrame } from './WindowFrame.tsx'
 type Picker = 'sessions' | 'artifacts' | 'worktrees' | 'more'
 interface Remembered { workspaceID: string | null; screen: Record<string, number> }
 
+// What fills a window is drawn again for its own news only, not for everything that moves around it.
+const Reviews = steady(ReviewPanel), Terminals = steady(TerminalDrawer), PullRequests = steady(PullRequestsTab), Tasks = steady(TasksTab)
+const BoardView = steady(BoardWindow), ArtifactPane = steady(ArtifactWindow), UsageView = steady(UsageTab)
+
 const ACCESS: Array<[Session['accessMode'], string]> = [['safe', 'Read only'], ['edits', 'Auto edits'], ['full', 'Full access']]
 const count = (n: number) => (n ? ` ${n}` : '')
 const editable = (target: EventTarget | null) => {
@@ -36,7 +42,7 @@ const editable = (target: EventTarget | null) => {
  * Spaces: a project's work as workspaces, each with screens of windows put where you left them.
  * Nothing is placed or ordered by the app; the manager session of a workspace may place things when asked.
  */
-export function SpacesView({ project, projects, worktrees, sessions, running, asking, transcripts, connected, skills, density, storeWorkspaces, storeArtifacts,
+export function SpacesView({ project, projects, worktrees, sessions, running, asking, connected, skills, density, storeWorkspaces, storeArtifacts,
   generation, fullSessionID, globalManager, onSwitchProject, onAddProject, onOpenSession, onOpenFile, onSettings, onChanged }: {
   project: Project
   projects: Project[]
@@ -44,7 +50,6 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   sessions: Session[]
   running: Set<string>
   asking: Set<string>
-  transcripts: Record<string, TranscriptItem[]>
   connected: boolean
   skills: Array<{ name: string; description: string; kind: string }>
   density: LogDensity
@@ -142,7 +147,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   }
   const previewOf = (window: SpaceWindow): string => {
     if (window.kind === 'session') {
-      const said = [...(transcripts[window.ref!] ?? [])].reverse().find((item) => item.role === 'assistant')
+      const said = streamedOf(window.ref).findLast((item) => item.role === 'assistant')
       return running.has(window.ref!) ? 'working…' : said?.text.slice(0, 160) ?? ''
     }
     if (window.kind === 'artifact') {
@@ -171,30 +176,30 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         if (!session) return <Gone what="This session" />
         const manages = workspaces.find((entry) => entry.managerID === session.id)
         if (session.id === fullSessionID) return <p className="p-4 text-ink-500">Open in the full view.</p>
-        return <SessionWindow session={session} home={worktreeOf(session.worktreeID)!.path} live={transcripts[session.id]} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)} away={away}
+        return <SessionWindow session={session} home={worktreeOf(session.worktreeID)!.path} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)} away={away}
                               empty={manages ? `Manager of ${manages.title}. Nothing asked yet: type below.` : 'No messages yet.'}
                               skills={skills} density={density} onFull={() => onOpenSession(session.id)} onOpenFile={(reference) => onOpenFile(session.id, reference)} />
       }
       case 'artifact': {
         const artifact = artifactOf(window.ref)
-        return artifact ? <ArtifactWindow artifact={artifact} looking={!fullSessionID} onEdit={() => setDialog({ artifact })} /> : <Gone what="This artifact" />
+        return artifact ? <ArtifactPane artifact={artifact} looking={!fullSessionID} onEdit={() => setDialog({ artifact })} /> : <Gone what="This artifact" />
       }
-      case 'board': return <BoardWindow workspace={workspace!} sessions={sessions} running={running} onShowSession={(id) => place('session', id)} onStartSession={(card) => setStarting({ card })} />
+      case 'board': return <BoardView workspace={workspace!} sessions={sessions} running={running} onShowSession={(id) => place('session', id)} onStartSession={(card) => setStarting({ card })} />
       case 'terminal': {
         const worktree = worktreeOf(window.ref)
-        return worktree ? <TerminalDrawer worktreeID={worktree.id} worktreeName={worktree.name} onClose={() => void op({ op: 'close_window', id: window.id })} /> : <Gone what="This worktree" />
+        return worktree ? <Terminals worktreeID={worktree.id} worktreeName={worktree.name} onClose={() => void op({ op: 'close_window', id: window.id })} /> : <Gone what="This worktree" />
       }
       case 'review': {
         const worktree = worktreeOf(window.ref)
         return worktree ? (
-          <ReviewPanel key={worktree.id} worktreeID={worktree.id} worktreePath={worktree.path} branch={worktree.branch} baseBranch={worktree.baseBranch} isMain={worktree.isMain}
+          <Reviews key={worktree.id} worktreeID={worktree.id} worktreePath={worktree.path} branch={worktree.branch} baseBranch={worktree.baseBranch} isMain={worktree.isMain}
                        generation={generation + (sessions.some((session) => session.worktreeID === worktree.id && running.has(session.id)) ? 0 : 1)}
                        onQuote={(text) => sendQuote(worktree.id, text)} onCompose={(text) => sendQuote(worktree.id, text)}
                        onAddComment={(comment) => sendQuote(worktree.id, `> [${comment.file}:${comment.line}]\n> ${comment.snippet}\n\n${comment.body}\n`)} />) : <Gone what="This worktree" />
       }
-      case 'prs': return <PullRequestsTab projects={projects} worktrees={worktrees} sessions={sessions} defaultProjectID={project.id} onOpenSession={(id) => place('session', id)} onChanged={onChanged} />
-      case 'usage': return <div className="h-full overflow-auto" data-scroll><UsageTab /></div>
-      default: return <div className="h-full overflow-auto" data-scroll><TasksTab onOpenSession={(id) => place('session', id)} onStopSession={(id) => void api.stop(id).catch(reportError)} /></div>
+      case 'prs': return <PullRequests projects={projects} worktrees={worktrees} sessions={sessions} defaultProjectID={project.id} onOpenSession={(id) => place('session', id)} onChanged={onChanged} />
+      case 'usage': return <div className="h-full overflow-auto" data-scroll><UsageView /></div>
+      default: return <div className="h-full overflow-auto" data-scroll><Tasks onOpenSession={(id) => place('session', id)} onStopSession={(id) => void api.stop(id).catch(reportError)} /></div>
     }
   }
 
@@ -382,13 +387,13 @@ function Gone({ what }: { what: string }) {
 }
 
 /** A session in a window: its conversation and composer, and a way to the full view with review and terminal. */
-function SessionWindow({ session, home, live, connected, running, asking, away, empty, skills, density, onFull, onOpenFile }: {
-  session: Session; home: string; live: TranscriptItem[] | undefined; connected: boolean; running: boolean; asking: boolean; away: boolean; empty: string
+const SessionWindow = steady(function SessionWindow({ session, home, connected, running, asking, away, empty, skills, density, onFull, onOpenFile }: {
+  session: Session; home: string; connected: boolean; running: boolean; asking: boolean; away: boolean; empty: string
   skills: Array<{ name: string; description: string; kind: string }>; density: LogDensity; onFull: () => void; onOpenFile: (reference: string) => void
 }) {
   // Pictures it shows from its checkout, as in the full view.
   const resolveImage = (src: string) => api.rawFileURL(src.startsWith('/') ? src : `${home}/${src}`)
-  const { items, loaded } = useSessionItems(session, live, connected)
+  const { items, loaded } = useSessionItems(session, connected)
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="spaces-artifact-bar">
@@ -406,7 +411,7 @@ function SessionWindow({ session, home, live, connected, running, asking, away, 
       <Chat session={session} items={items} running={running} skills={skills} comments={[]} onRemoveComment={() => {}} onClearComments={() => {}}
             onOpenFile={onOpenFile} density={density} resolveImage={resolveImage} takesFocus={false} away={away} empty={loaded ? empty : null} onContinue={() => void api.retry(session.id).catch(reportError)} />
     </div>)
-}
+})
 
 /** A new session in the workspace: on a card or on its own, in a checkout or a new worktree, with a first message. */
 function NewSessionDialog({ worktrees, card, onClose, onStart }: {

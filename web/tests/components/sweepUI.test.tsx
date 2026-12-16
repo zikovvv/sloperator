@@ -35,7 +35,7 @@ describe('Chat odds and ends', () => {
     const { api, impl } = apiMock({ draft: async () => ({ text: '' }), saveDraft: vi.fn(async () => ({})), voiceStatus: async () => ({ available: false }), activity: async () => idle, ...extra })
     vi.doMock('../../src/lib/api.ts', () => ({ api }))
     vi.doMock('../../src/lib/useVoice.ts', () => ({ useVoice: () => ({ ...voice, toggle: vi.fn(), stop: vi.fn() }) }))
-    vi.doMock('../../src/lib/highlight.ts', () => ({ highlight: async () => null, languageOf: () => null }))
+    vi.doMock('../../src/lib/highlight.ts', () => ({ colouredBefore: () => null, highlight: async () => null, languageOf: () => null }))
     const { Chat, stepSummary } = await import('../../src/components/Chat.tsx')
     const view = render(<Chat session={session} items={items} running={false} skills={skills} comments={[]} onRemoveComment={() => {}}
                               onClearComments={() => {}} onOpenFile={() => {}} density="normal" onContinue={() => {}} {...more} />)

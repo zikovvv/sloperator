@@ -531,14 +531,16 @@ describe('a window frame', () => {
     let loads = 0
     vi.doMock('../../src/store.ts', () => ({ loadTranscript: async () => { loads += 1; return [{ id: 'h', role: 'user', text: `history ${loads}`, timestamp: 1 }] } }))
     const { useSessionItems } = await import('../../src/components/spaces/WindowFrame.tsx')
-    const Probe = ({ connected, live }: { connected: boolean; live?: any[] }) => <p data-testid="items">{(({ items, loaded }) => (loaded ? items.map((item) => item.text).join('|') : 'loading'))(useSessionItems(sessionOf('s1', 'x'), live, connected))}</p>
+    const { changeStreamed } = await import('../../src/lib/transcript.ts')
+    const Probe = ({ connected }: { connected: boolean }) => <p data-testid="items">{(({ items, loaded }) => (loaded ? items.map((item) => item.text).join('|') : 'loading'))(useSessionItems(sessionOf('s1', 'x'), connected))}</p>
     const { rerender, unmount } = render(<Probe connected={false} />)
     expect(screen.getByTestId('items').textContent).toBe('loading')
-    rerender(<Probe connected live={[{ id: 'l', role: 'assistant', text: 'live', timestamp: 2 }]} />)
+    rerender(<Probe connected />)
+    act(() => { changeStreamed('s1', () => [{ id: 'l', role: 'assistant', text: 'live', timestamp: 2 }]); changeStreamed('s2', () => []) })
     await waitFor(() => expect(screen.getByTestId('items').textContent).toBe('history 1|live'))
     rerender(<Probe connected={false} />)
     rerender(<Probe connected />)
-    await waitFor(() => expect(screen.getByTestId('items').textContent).toBe('history 2'))
+    await waitFor(() => expect(screen.getByTestId('items').textContent).toBe('history 2|live'))
     rerender(<Probe connected={false} />)
     rerender(<Probe connected />)
     unmount()   // an answer after the window closed is dropped

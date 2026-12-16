@@ -26,12 +26,18 @@ describe('highlight', () => {
   it('colours through Monaco once loaded, stays plain for languages it lacks or when Monaco fails', async () => {
     const colorize = vi.fn(async (text: string, language: string) => `<span class="${language}">${text}</span>`)
     vi.doMock('../src/lib/monaco.ts', () => ({ monaco: { editor: { colorize }, languages: { getLanguages: () => [{ id: 'shell' }, { id: 'python' }] } } }))
-    const { highlight, languageOf } = await import('../src/lib/highlight.ts')
+    const { colouredBefore, highlight, languageOf } = await import('../src/lib/highlight.ts')
     expect(languageOf('bash')).toBe('shell'); expect(languageOf('PY')).toBe('python'); expect(languageOf(undefined)).toBeNull()
     expect(await highlight('ls', 'sh')).toBe('<span class="shell">ls</span>')
     expect(await highlight('x', 'cobol')).toBeNull()      // Monaco does not know it
     expect(await highlight('x', 'txt')).toBeNull()        // plain text stays plain
     expect(await highlight('x', null)).toBeNull()
+    // What was coloured is at hand the next time, the latest 400 of them.
+    expect([colouredBefore('ls', 'sh'), colouredBefore('x', 'cobol')]).toEqual(['<span class="shell">ls</span>', null])
+    await highlight('x'.repeat(20_001), 'sh')
+    expect(colouredBefore('x'.repeat(20_001), 'sh')).toBeNull()   // too long to keep
+    for (let index = 0; index < 400; index++) await highlight(`echo ${index}`, 'sh')
+    expect([colouredBefore('ls', 'sh'), colouredBefore('echo 0', 'sh')]).toEqual([null, '<span class="shell">echo 0</span>'])
     colorize.mockRejectedValueOnce(new Error('tokenizer died'))
     expect(await highlight('ls', 'shell')).toBeNull()
     vi.resetModules()

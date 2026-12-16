@@ -10,7 +10,7 @@ beforeEach(() => {
   answer = vi.fn(async () => ({ ok: true }))
   again = vi.fn(async () => ({ ok: true }))
   vi.doMock('../../src/lib/api.ts', () => ({ api: { answerPermission: answer, askAgain: again } }))
-  vi.doMock('../../src/lib/highlight.ts', () => ({ highlight: async () => null, languageOf: () => null }))
+  vi.doMock('../../src/lib/highlight.ts', () => ({ colouredBefore: () => null, highlight: async () => null, languageOf: () => null }))
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { highlight } from '../lib/highlight.ts'
+import { memo, useEffect, useMemo, useState } from 'react'
+import { colouredBefore, highlight } from '../lib/highlight.ts'
 
 /**
  * Block-level Markdown. Agent output is mostly headings, lists and fenced code, and rendering
@@ -222,8 +222,10 @@ export function Mermaid({ text }: { text: string }) {
 
 export function CodeBlock({ text, language, wrap = false }: { text: string; language: string | null; wrap?: boolean }) {
   // Monaco colours it once it is loaded; until then (and for languages it lacks) the text stands as is.
-  const [html, setHtml] = useState<string | null>(null)
+  const [html, setHtml] = useState(() => colouredBefore(text, language))
   useEffect(() => {
+    const before = colouredBefore(text, language)
+    if (before) { setHtml(before); return }
     let live = true
     void highlight(text, language).then((result) => { if (live) setHtml(result) })
     return () => { live = false }
@@ -243,7 +245,7 @@ export function CodeBlock({ text, language, wrap = false }: { text: string; lang
   )
 }
 
-export function Markdown({ text, onOpenFile, resolveImage }: {
+export const Markdown = memo(function Markdown({ text, onOpenFile, resolveImage }: {
   text: string
   onOpenFile?: (path: string) => void
   /** Turns a path the agent wrote into a URL the browser can load; absent, only web images show. */
@@ -321,4 +323,4 @@ export function Markdown({ text, onOpenFile, resolveImage }: {
       })}
     </div>
   )
-}
+})

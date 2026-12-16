@@ -68,11 +68,13 @@ async function mount(over: Record<string, any> = {}, impl: Record<string, any> =
   vi.doMock('../../src/components/Tabs.tsx', () => ({ UsageTab: () => <div data-testid="usage" /> }))
   vi.doMock('../../src/components/TasksTab.tsx', () => ({ TasksTab: (props: any) => (
     <div data-testid="tasks"><button onClick={() => props.onOpenSession('s1')}>task-session</button><button onClick={() => props.onStopSession('s1')}>task-stop</button></div>) }))
+  const { changeStreamed } = await import('../../src/lib/transcript.ts')
+  changeStreamed('m', () => [{ id: 't1', role: 'assistant', text: 'the pods are up', timestamp: 1 }])
   const { SpacesView } = await import('../../src/components/spaces/SpacesView.tsx')
   const handlers = { onSwitchProject: vi.fn(), onAddProject: vi.fn(), onOpenSession: vi.fn(), onOpenFile: vi.fn(), onSettings: vi.fn(), onChanged: vi.fn() }
   const props = {
     project, projects: [project, { ...project, id: 'p2', name: 'beta' }], worktrees, sessions, running: new Set(['m', 's2']), asking: new Set(['m']),
-    transcripts: { m: [{ id: 't1', role: 'assistant' as const, text: 'the pods are up', timestamp: 1 }] }, connected: true, skills: [], density: 'compact' as const,
+    connected: true, skills: [], density: 'compact' as const,
     storeWorkspaces: undefined, storeArtifacts: {}, generation: 4, fullSessionID: null, globalManager: <button>Global manager</button>, ...handlers, ...over,
   }
   const view = render(<SpacesView {...props} />)

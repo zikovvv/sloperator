@@ -7,7 +7,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('markdown the agents actually write', () => {
   it('task lists, nested bullets, strikethrough, bare links, and images inline or alone', async () => {
-    vi.doMock('../../src/lib/highlight.ts', () => ({ highlight: async () => null }))
+    vi.doMock('../../src/lib/highlight.ts', () => ({ colouredBefore: () => null, highlight: async () => null }))
     const { Markdown, parseBlocks } = await import('../../src/components/Markdown.tsx')
     const blocks = parseBlocks('- [x] done\n- [ ] later\n  - deeper\n- plain\n\n![alone](shots/a.png)\n\n| not a table')
     expect(blocks[0]).toEqual({ kind: 'bullets', items: [
@@ -44,7 +44,7 @@ describe('markdown the agents actually write', () => {
   })
 
   it('code blocks come back coloured once the tokenizer answers, and copy says so for a moment', async () => {
-    vi.doMock('../../src/lib/highlight.ts', () => ({ highlight: async (text: string, tag: string | null) => (tag === 'sh' ? `<span class="tok">${text}</span>` : null) }))
+    vi.doMock('../../src/lib/highlight.ts', () => ({ colouredBefore: () => null, highlight: async (text: string, tag: string | null) => (tag === 'sh' ? `<span class="tok">${text}</span>` : null) }))
     const write = vi.fn(async () => {})
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: write }, configurable: true })
     const { Markdown } = await import('../../src/components/Markdown.tsx')
@@ -65,9 +65,20 @@ describe('markdown the agents actually write', () => {
   })
 })
 
+describe('a code block seen before', () => {
+  it('shows its colours at once', async () => {
+    const highlight = vi.fn(async () => null)
+    vi.doMock('../../src/lib/highlight.ts', () => ({ colouredBefore: (text: string) => `<span class="tok">${text}</span>`, highlight }))
+    const { CodeBlock } = await import('../../src/components/Markdown.tsx')
+    render(<CodeBlock text="ls" language="sh" />)
+    expect(document.querySelector('code[data-highlighted] .tok')?.textContent).toBe('ls')
+    expect(highlight).not.toHaveBeenCalled()
+  })
+})
+
 describe('a picture whose URL does not parse', () => {
   it('is named, not loaded, and never takes the page down', async () => {
-    vi.doMock('../../src/lib/highlight.ts', () => ({ highlight: async () => null }))
+    vi.doMock('../../src/lib/highlight.ts', () => ({ colouredBefore: () => null, highlight: async () => null }))
     const { Markdown } = await import('../../src/components/Markdown.tsx')
     render(<Markdown text={'![diagram](https://)\n\nsee ![shot](http://) here'} resolveImage={(src) => `/raw?p=${src}`} />)
     expect(screen.getByText(/🖼 diagram/)).toBeTruthy()

@@ -40,6 +40,8 @@ async function mountApp(store: any, impl: Record<string, any> = {}, transcript?:
       <button onClick={props.onCollapse}>collapse-review</button></div>) }))
   vi.doMock('../../src/components/TerminalDrawer.tsx', () => ({ TerminalDrawer: (props: any) => <div data-testid="terminal"><button onClick={props.onClose}>hide</button><span data-testid="sign-in">{props.signIn?.engine ?? ''}</span></div> }))
   vi.doMock('../../src/lib/monaco.ts', () => ({}))
+  const { changeStreamed } = await import('../../src/lib/transcript.ts')
+  for (const [id, items] of Object.entries<any[]>(store.transcripts ?? {})) changeStreamed(id, () => items)
   const { default: App } = await import('../../src/App.tsx')
   const view = render(<App />)
   return { calls, ...view }

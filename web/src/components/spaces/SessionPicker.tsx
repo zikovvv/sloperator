@@ -7,6 +7,10 @@ import { reportError } from '../../lib/toast.ts'
 
 type Activity = Record<string, { at: number | null; messages: number }>
 
+const FORK = / \(fork\)\s*$/i
+/** A fork is a namesake of what it was forked from. */
+const nameOf = (session: Session) => session.title.replace(FORK, '').trim().toLowerCase()
+
 /** The project's sessions by where they belong. Clicking one shows it; only "Move here" changes where it belongs. */
 export function SessionPicker({ projectID, sessions, workspace, workspaces, worktreeOf, running, asking, onShow, onMove, onNew, onImport }: {
   projectID: string
@@ -37,13 +41,14 @@ export function SessionPicker({ projectID, sessions, workspace, workspaces, work
   const nowhere = newestFirst.filter((session) => !session.workspaceID || !known.has(session.workspaceID))
 
   const labelsOf = (session: Session): string => {
-    const name = session.title.trim().toLowerCase()
-    const namesakes = newestFirst.filter((entry) => entry.title.trim().toLowerCase() === name)
+    const namesakes = newestFirst.filter((entry) => nameOf(entry) === nameOf(session))
+    const checkout = worktreeOf(session.worktreeID)?.name
     return [
       session.role === 'watcher' && !managers.has(session.id) && 'watcher',
+      FORK.test(session.title) && 'fork',
       session.fromClaude && 'from Claude Code',
       namesakes.length > 1 && `${namesakes.indexOf(session) ? 'older' : 'newest'} of ${namesakes.length} with this name`,
-      worktreeOf(session.worktreeID)?.name,
+      checkout !== session.title && checkout,
     ].filter(Boolean).join(' · ')
   }
   const when = (session: Session) => {

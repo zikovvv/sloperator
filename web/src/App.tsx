@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react'
 import { Sidebar } from './components/Sidebar.tsx'
 import { applyAppearance, DEFAULT_APPEARANCE, type Appearance } from './lib/theme.ts'
 import { CollapsedStrip, PanelToggle } from './components/PanelToggle.tsx'
@@ -24,7 +24,7 @@ import { loadTranscript, useStore } from './store.ts'
 import { api } from './lib/api.ts'
 import { reportError, toast } from './lib/toast.ts'
 import type { PRRow, Session, TranscriptItem, Worktree } from '../shared/types.ts'
-import { mergeTranscript } from './lib/transcript.ts'
+import { mergeTranscript, useSpoke, useStreamed } from './lib/transcript.ts'
 import { quiet } from './lib/quiet.ts'
 import { MapView } from './components/map/MapView.tsx'
 import { SpacesView } from './components/spaces/SpacesView.tsx'
@@ -42,6 +42,13 @@ const DEFAULT_EFFORT: Record<Session['engine'], string> = { claude: 'high', code
 const ACCESS: Array<[Session['accessMode'], string]> = [
   ['safe', 'Read only'], ['edits', 'Auto edits'], ['full', 'Full access'],
 ]
+
+/** The open conversation: what it says as it comes is drawn here, not by the whole app. */
+function OpenChat({ history = NOTHING, ...rest }: { history: TranscriptItem[] | undefined } & Omit<ComponentProps<typeof Chat>, 'items'>) {
+  const streamed = useStreamed(rest.session.id)
+  return <Chat items={useMemo(() => mergeTranscript(history, streamed), [history, streamed])} {...rest} />
+}
+const NOTHING: TranscriptItem[] = []
 
 export default function App() {
   const store = useStore()
@@ -148,11 +155,11 @@ export default function App() {
   // The map shows one project; its board comes once from the server, then by the socket as it changes.
   // Projects by recency: the last one opened first, then the newest added; both menus list them the same way.
   const [recentProjects, setRecentProjects] = useStoredValue<string[]>('orchestrator.recentProjects', [])
-  const byRecency = [...projects].map((candidate, index) => ({ candidate, index })).sort((a, b) => {
+  const byRecency = useMemo(() => [...projects].map((candidate, index) => ({ candidate, index })).sort((a, b) => {
     const ra = recentProjects.indexOf(a.candidate.id), rb = recentProjects.indexOf(b.candidate.id)
     if (ra !== rb) return ra === -1 ? 1 : rb === -1 ? -1 : ra - rb
     return b.index - a.index
-  }).map(({ candidate }) => candidate)
+  }).map(({ candidate }) => candidate), [projects, recentProjects])
   const mapProject = projects.find((candidate) => candidate.id === mapProjectID) ?? byRecency[0] ?? null
   const mapProjectShown = mapProject?.id
   useEffect(() => {
@@ -191,26 +198,21 @@ export default function App() {
   }, [store.connected, sessionID])
 
   // A turn that ends somewhere else earns a dot, so nothing needs polling by eye.
+  const spoke = useSpoke()
   const runningKey = [...store.running].sort().join(',')
   useEffect(() => {
     setAttention((current) => {
       const next = new Set(current)
       for (const candidate of store.sessions) {
         if (!store.running.has(candidate.id) && candidate.id !== sessionID
-            && (store.transcripts[candidate.id]?.length ?? 0) > 0) {
+            && spoke.has(candidate.id)) {
           next.add(candidate.id)
         }
       }
       if (sessionID) next.delete(sessionID)
       return next
     })
-  }, [runningKey, sessionID, store.sessions, store.transcripts])
-
-  const items = useMemo(
-    () => (sessionID
-      ? mergeTranscript(history[sessionID] ?? [], store.transcripts[sessionID] ?? [])
-      : []),
-    [sessionID, history, store.transcripts])
+  }, [runningKey, sessionID, store.sessions, spoke])
 
   // A file asked for in another checkout is not re-opened here.
   const shownWorktreeID = worktree?.id ?? null
@@ -438,10 +440,10 @@ export default function App() {
                       .filter(Boolean)}
                     onChanged={refresh}
                   />)}
-                <Chat
+                <OpenChat
                   key={session.id}
                   session={session}
-                  items={items}
+                  history={history[session.id]}
                   running={isRunning}
                   skills={skills}
                   comments={comments}
@@ -603,7 +605,7 @@ export default function App() {
       <div className="relative h-full w-full overflow-hidden" data-testid="spaces-shell">
         {mapProject ? (
           <SpacesView key={mapProject.id} project={mapProject} projects={byRecency} worktrees={store.worktrees} sessions={store.sessions}
-                      running={store.running} asking={store.asking} transcripts={store.transcripts} connected={store.connected} skills={skills} density={density}
+                      running={store.running} asking={store.asking} connected={store.connected} skills={skills} density={density}
                       storeWorkspaces={store.workspaces[mapProject.id]} storeArtifacts={store.artifacts}
                       globalManager={managerButton('spaces-pill')}
                       generation={generation} fullSessionID={tab === 'sessions' ? session?.id ?? null : null}

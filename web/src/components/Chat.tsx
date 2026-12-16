@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Session, TranscriptItem } from '../../shared/types.ts'
 import { CodeBlock, CopyButton, Markdown } from './Markdown.tsx'
 import { toolLabel } from '../../shared/approvals.ts'
@@ -7,9 +7,12 @@ import { ContextMenu } from './ContextMenu.tsx'
 import { ActivityPanel } from './ActivityPanel.tsx'
 import { appendQuote, formatQuote } from '../lib/quote.ts'
 import { copyText } from '../lib/clipboard.ts'
+import { useTimed } from '../lib/clock.ts'
 import { api } from '../lib/api.ts'
 import { useVoice } from '../lib/useVoice.ts'
 import type { LogDensity } from '../lib/density.ts'
+import { agoText } from '../lib/relativeTime.ts'
+import { steady } from '../lib/steady.tsx'
 import { forgetStored, readStored, useStoredScroll, writeStored } from '../lib/resizable.ts'
 
 export interface ReviewComment {
@@ -48,11 +51,9 @@ interface Props {
 const saving = new Map<string, Promise<void>>()
 const readDraft = async (sessionID: string) => { await saving.get(sessionID); return api.draft(sessionID) }
 
-function relativeTime(timestamp: number): string {
-  const seconds = Math.round((Date.now() - timestamp) / 1000)
-  if (seconds < 60) return `${seconds}s ago`
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`
-  return `${Math.round(seconds / 3600)}h ago`
+/** When something was said; looks at the clock by itself, as nothing around it is drawn again for that. */
+function Ago({ at }: { at: number }) {
+  return <span>{useTimed(() => agoText(new Date(at).toISOString()), at)}</span>
 }
 
 /** How a quote names where it came from. */
@@ -135,7 +136,12 @@ export function stepSummary(step: Step, live: boolean): string {
   return `${tools.length} tool call${tools.length === 1 ? '' : 's'} · ${names.join(', ')}`
 }
 
-function FoldedStep({ step, live, density, onOpenFile, resolveImage }: {
+/** The same items in both: grouping makes new steps and turns each time, of items that did not change. */
+const sameItems = (a: TranscriptItem[], b: TranscriptItem[]) => a.length === b.length && a.every((item, index) => item === b[index])
+const itemsOf = (turn: Turn) => [...(turn.user ? [turn.user] : []), ...[...turn.blocks, ...turn.after].flatMap((block) => (block.kind === 'note' ? [block.item] : [...(block.step.lead ? [block.step.lead] : []), ...block.step.work])), ...(turn.answer ? [turn.answer] : [])]
+const sameBut = <P extends object>(a: P, b: P, skip: keyof P) => (Object.keys(b) as Array<keyof P>).every((key) => key === skip || a[key] === b[key])
+
+const FoldedStep = memo(function FoldedStep({ step, live, density, onOpenFile, resolveImage }: {
   step: Step; live: boolean; density: LogDensity; onOpenFile: (path: string) => void; resolveImage?: (src: string) => string | null
 }) {
   const [open, setOpen] = useState(false)
@@ -161,7 +167,7 @@ function FoldedStep({ step, live, density, onOpenFile, resolveImage }: {
         </div>)}
     </div>
   )
-}
+}, (a, b) => sameBut(a, b, 'step') && a.step.lead === b.step.lead && sameItems(a.step.work, b.step.work))
 
 /** A whole turn's work behind one line, once its answer has arrived. */
 function FoldedTurn({ turn, density, onOpenFile, resolveImage, onContinue, onSignIn, running }: {
@@ -204,7 +210,7 @@ function Blocks({ turn, live, density, onOpenFile, resolveImage, onContinue, onS
   )
 }
 
-function ToolRow({ item, onOpenFile, expanded }: {
+const ToolRow = memo(function ToolRow({ item, onOpenFile, expanded }: {
   item: TranscriptItem; onOpenFile: (path: string) => void; expanded?: boolean
 }) {
   const [open, setOpen] = useState(!!expanded)
@@ -255,7 +261,7 @@ function ToolRow({ item, onOpenFile, expanded }: {
       )}
     </div>
   )
-}
+})
 
 const CONNECTION_FAILURE = new RegExp([
   'fetch failed', 'ECONN\\w*', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'socket hang up',
@@ -302,10 +308,74 @@ function ErrorItem({ item, running, onContinue, onSignIn }: {
   )
 }
 
+interface RowProps { onOpenFile: (path: string) => void; resolveImage?: (src: string) => string | null; onContinue: () => void; onSignIn?: () => void; running: boolean }
+
+function Asked({ item, onOpenFile, resolveImage }: { item: TranscriptItem } & Pick<RowProps, 'onOpenFile' | 'resolveImage'>) {
+  return (
+    <div className="flex justify-end">
+      <div className="min-w-0 max-w-[85%] rounded-lg rounded-br-sm bg-accent/20 px-3 py-2 ring-1 ring-inset ring-accent/30" data-quote-item={item.id}>
+        <Markdown text={item.text} onOpenFile={onOpenFile} resolveImage={resolveImage} />
+      </div>
+    </div>)
+}
+
+function Answered({ item, onOpenFile, resolveImage }: { item: TranscriptItem } & Pick<RowProps, 'onOpenFile' | 'resolveImage'>) {
+  return (
+    <div className="space-y-1" data-quote-item={item.id}>
+      <div className="flex items-center gap-2 text-[10px] text-ink-500">
+        <span className={item.engine === 'claude' ? 'text-orange-400' : 'text-teal-400'}>{item.engine === 'codex' ? 'Codex' : 'Claude'}</span>
+        <Ago at={item.timestamp} />
+      </div>
+      <Markdown text={item.text} onOpenFile={onOpenFile} resolveImage={resolveImage} />
+    </div>)
+}
+
+const TurnView = memo(function TurnView({ turn, live, density, running, ...rest }: { turn: Turn; live: boolean; density: LogDensity } & RowProps) {
+  const waiting = turn.blocks.some((block) => block.kind === 'note' && block.item.permission?.status === 'pending')
+  const foldAll = density === 'ubercompact' && !!turn.answer && stepsOf(turn).length > 0 && !waiting
+  return (
+    <div className="space-y-2">
+      {turn.user && <Asked item={turn.user} onOpenFile={rest.onOpenFile} resolveImage={rest.resolveImage} />}
+      {foldAll ? <FoldedTurn turn={turn} density={density} running={running} {...rest} /> : <Blocks turn={turn} live={live} density={density} running={running} {...rest} />}
+      {turn.answer && <Answered item={turn.answer} onOpenFile={rest.onOpenFile} resolveImage={rest.resolveImage} />}
+      {turn.after.length > 0 && <Blocks turn={{ ...turn, blocks: turn.after }} live={false} density={density} running={running} {...rest} />}
+    </div>)
+}, (a, b) => sameBut(a, b, 'turn') && a.turn.answer === b.turn.answer && a.turn.after.length === b.turn.after.length && sameItems(itemsOf(a.turn), itemsOf(b.turn)))
+
+/** One line of the log where nothing is folded. */
+const ItemRow = memo(function ItemRow({ item, verbose, running, onOpenFile, resolveImage, onContinue, onSignIn }: { item: TranscriptItem; verbose: boolean } & RowProps) {
+  switch (item.role) {
+    case 'user': return <Asked item={item} onOpenFile={onOpenFile} resolveImage={resolveImage} />
+    case 'assistant': return <Answered item={item} onOpenFile={onOpenFile} resolveImage={resolveImage} />
+    case 'tool': return <ToolRow item={item} onOpenFile={onOpenFile} expanded={verbose} />
+    case 'thinking': return (
+      <details className="text-ink-400" data-quote-item={item.id}>
+        <summary className="cursor-pointer text-[11px]">Thinking</summary>
+        <div className="whitespace-pre-wrap pt-1 text-[12px]">{item.text}</div>
+      </details>)
+    case 'error': return <ErrorItem item={item} running={running} onContinue={onContinue} onSignIn={onSignIn} />
+    default: return item.permission ? <PermissionCard item={item} /> : <div className="text-center text-[11px] text-ink-500">{item.text}</div>
+  }
+})
+
+/** How much of a long log is drawn while its end is followed: from a message of yours if one is near, else from a step. */
+const TAIL = 60, TAIL_STEP = 20, TAIL_MAX = 160
+export function tailStart(items: TranscriptItem[], foldsTurns: boolean): number {
+  if (items.length <= TAIL) return 0
+  // In steps, so that a line added does not redraw the top each time.
+  const from = Math.floor((items.length - TAIL) / TAIL_STEP) * TAIL_STEP
+  const asking = items.findIndex((item) => item.permission?.status === 'pending')
+  const until = asking === -1 ? from : Math.min(from, asking)
+  const message = items.slice(0, until + 1).findLastIndex((item) => item.role === 'user')
+  // A turn folded behind one line counts its own steps, and costs little: it is never cut.
+  if (foldsTurns || items.length - message <= TAIL_MAX) return Math.max(0, message)
+  return Math.max(0, items.slice(0, until + 1).findLastIndex((item) => item.role === 'assistant'))
+}
+
 /** How far down the log the reader is, or 0 at its end, where it follows what is said. */
 const readingAt = (log: HTMLElement) => (log.scrollHeight - log.scrollTop - log.clientHeight < 60 ? 0 : Math.max(1, log.scrollTop))
 
-export function Chat({
+export const Chat = steady(function Chat({
   session, items, running, skills, comments, onRemoveComment, onClearComments, onOpenFile, density,
   onContinue, onSignIn, resolveImage, takesFocus = true, away = false, empty = 'Session ready',
 }: Props) {
@@ -505,6 +575,23 @@ export function Chat({
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submit() }
   }
 
+  // Only the end of a long log is drawn until someone reads up: then all of it, so a place in it stays one place.
+  const [whole, setWhole] = useState(!pinned)
+  const showAll = () => startTransition(() => setWhole(true))
+  // The rest comes in above what is read: moved down by just that much, wherever the reader has scrolled to meanwhile.
+  const tail = useRef({ height: 0, drawn: !whole })
+  useLayoutEffect(() => {
+    if (!tail.current.drawn) return
+    const log = logRef.current!
+    if (whole) log.scrollTop += log.scrollHeight - tail.current.height
+    log.style.setProperty('overflow-anchor', whole ? 'auto' : 'none')   // the browser would move it down as well
+    tail.current = { height: log.scrollHeight, drawn: !whole }
+  })
+  const folds = density === 'compact' || density === 'ubercompact'
+  const start = whole ? 0 : tailStart(items, density === 'ubercompact')
+  const shown = useMemo(() => items.slice(start), [items, start])
+  const turns = useMemo(() => (folds ? groupTurns(shown, running) : null), [shown, running, folds])
+
   const quickStarts = skills.slice(0, 12)
   const pending = items.filter((item) => item.role === 'permission' && item.permission?.status === 'pending')
 
@@ -515,7 +602,9 @@ export function Chat({
         className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
         onContextMenu={onContextMenu}
         onScroll={(event) => {
-          setPinned(!readingAt(event.currentTarget))
+          const reading = !!readingAt(event.currentTarget)
+          setPinned(!reading)
+          if (reading && start > 0) showAll()
         }}
       >
         <div className="mx-auto max-w-3xl space-y-3">
@@ -549,69 +638,14 @@ export function Chat({
             </div>
           )}
 
-          {(density === 'compact' || density === 'ubercompact') ? groupTurns(items, running).map((turn, turnIndex, turns) => {
-            const isLast = turnIndex === turns.length - 1
-            const waiting = turn.blocks.some((block) => block.kind === 'note' && block.item.permission?.status === 'pending')
-            const foldAll = density === 'ubercompact' && !!turn.answer && stepsOf(turn).length > 0 && !waiting
-            return (
-              <div key={turn.user?.id ?? turn.answer?.id ?? turnIndex} className="space-y-2">
-                {turn.user && (
-                  <div className="flex justify-end">
-                    <div className="min-w-0 max-w-[85%] rounded-lg rounded-br-sm bg-accent/20 px-3 py-2 ring-1 ring-inset ring-accent/30" data-quote-item={turn.user.id}>
-                      <Markdown text={turn.user.text} onOpenFile={onOpenFile} resolveImage={resolveImage} />
-                    </div>
-                  </div>)}
-                {foldAll
-                  ? <FoldedTurn turn={turn} density={density} onOpenFile={onOpenFile} resolveImage={resolveImage} onContinue={onContinue} onSignIn={onSignIn} running={running} />
-                  : <Blocks turn={turn} live={isLast && running} density={density} onOpenFile={onOpenFile} resolveImage={resolveImage} onContinue={onContinue} onSignIn={onSignIn} running={running} />}
-                {turn.answer && (
-                  <div className="space-y-1" data-quote-item={turn.answer.id}>
-                    <div className="flex items-center gap-2 text-[10px] text-ink-500">
-                      <span className={turn.answer.engine === 'claude' ? 'text-orange-400' : 'text-teal-400'}>
-                        {turn.answer.engine === 'codex' ? 'Codex' : 'Claude'}
-                      </span>
-                      <span>{relativeTime(turn.answer.timestamp)}</span>
-                    </div>
-                    <Markdown text={turn.answer.text} onOpenFile={onOpenFile} resolveImage={resolveImage} />
-                  </div>)}
-                {turn.after.length > 0 && (
-                  <Blocks turn={{ ...turn, blocks: turn.after }} live={false} density={density} onOpenFile={onOpenFile} resolveImage={resolveImage} onContinue={onContinue} onSignIn={onSignIn} running={running} />)}
-              </div>)
-          }) : items.map((item, index) => {
-            if (item.role === 'user') {
-              return (
-                <div key={item.id} className="flex justify-end">
-                  <div className="min-w-0 max-w-[85%] rounded-lg rounded-br-sm bg-accent/20 px-3 py-2 ring-1 ring-inset ring-accent/30" data-quote-item={item.id}>
-                    <Markdown text={item.text} onOpenFile={onOpenFile} resolveImage={resolveImage} />
-                  </div>
-                </div>)
-            }
-            if (item.role === 'assistant') {
-              return (
-                <div key={item.id} className="space-y-1" data-quote-item={item.id}>
-                  <div className="flex items-center gap-2 text-[10px] text-ink-500">
-                    <span className={item.engine === 'claude' ? 'text-orange-400' : 'text-teal-400'}>
-                      {item.engine === 'codex' ? 'Codex' : 'Claude'}
-                    </span>
-                    <span>{relativeTime(item.timestamp)}</span>
-                  </div>
-                  <Markdown text={item.text} onOpenFile={onOpenFile} resolveImage={resolveImage} />
-                </div>)
-            }
-            if (item.role === 'tool') {
-              return <ToolRow key={item.id} item={item} onOpenFile={onOpenFile} expanded={density === 'verbose'} />
-            }
-            if (item.role === 'thinking') {
-              return (
-                <details key={item.id} className="text-ink-400" data-quote-item={item.id}>
-                  <summary className="cursor-pointer text-[11px]">Thinking</summary>
-                  <div className="whitespace-pre-wrap pt-1 text-[12px]">{item.text}</div>
-                </details>)
-            }
-            if (item.role === 'error') return <ErrorItem key={item.id} item={item} running={running} onContinue={onContinue} onSignIn={onSignIn} />
-            if (item.role === 'permission' && item.permission) return <PermissionCard key={item.id} item={item} />
-            return <div key={item.id} className="text-center text-[11px] text-ink-500">{item.text}</div>
-          })}
+          {start > 0 && (
+            <button className="mx-auto block text-[11px] text-ink-500 hover:text-ink-200" onClick={showAll} data-testid="show-earlier">Show {start} earlier</button>)}
+          {turns
+            ? turns.map((turn, index) => (
+              <TurnView key={turn.user?.id ?? turn.answer?.id ?? index} turn={turn} live={running && index === turns.length - 1} running={running} density={density}
+                        onOpenFile={onOpenFile} resolveImage={resolveImage} onContinue={onContinue} onSignIn={onSignIn} />))
+            : shown.map((item) => <ItemRow key={item.id} item={item} running={item.role === 'error' && running} verbose={density === 'verbose'}
+                                           onOpenFile={onOpenFile} resolveImage={resolveImage} onContinue={onContinue} onSignIn={onSignIn} />)}
 
           {running && (
             <div className="flex items-center gap-2 text-[12px] text-ink-400">
@@ -711,4 +745,4 @@ export function Chat({
       </div>
     </div>
   )
-}
+})

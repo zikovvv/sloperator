@@ -3,7 +3,7 @@ import { useStoredScroll } from '../../lib/resizable.ts'
 import { clampRect, type Rect, type Screen, type SpaceWindow } from '../../../shared/spaces.ts'
 import type { Session, TranscriptItem } from '../../../shared/types.ts'
 import { loadTranscript } from '../../store.ts'
-import { mergeTranscript } from '../../lib/transcript.ts'
+import { mergeTranscript, useStreamed } from '../../lib/transcript.ts'
 
 type Mode = 'move' | 'size'
 const same = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
@@ -95,7 +95,7 @@ export function WindowFrame({ window, title, kind, top, z, screens, currentScree
 }
 
 /** A session's whole conversation: what was loaded once, with what the socket brought since. */
-export function useSessionItems(session: Session, live: TranscriptItem[] | undefined, connected: boolean): { items: TranscriptItem[]; loaded: boolean } {
+export function useSessionItems(session: Session, connected: boolean): { items: TranscriptItem[]; loaded: boolean } {
   const [history, setHistory] = useState<TranscriptItem[] | null>(null)
   // A dropped socket misses what happened in the gap: load again when it is back.
   useEffect(() => {
@@ -104,6 +104,7 @@ export function useSessionItems(session: Session, live: TranscriptItem[] | undef
     void loadTranscript(session.id).then((items) => { if (active) setHistory(items) })
     return () => { active = false }
   }, [session.id, connected])
-  const items = useMemo(() => mergeTranscript(history ?? [], live ?? []), [history, live])
+  const streamed = useStreamed(session.id)
+  const items = useMemo(() => mergeTranscript(history ?? [], streamed), [history, streamed])
   return { items, loaded: history !== null }
 }
