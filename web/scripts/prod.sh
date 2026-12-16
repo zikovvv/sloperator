@@ -29,10 +29,9 @@ working() { curl -sf -m 10 "$API/api/tasks" | node -e 'let s="";process.stdin.on
 start() { for _ in 1 2 3 4 5; do launchctl bootstrap "gui/$(id -u)" "$PLIST" && return 0; sleep 2; done; return 1; }
 packages() { (cd "$PROD/web" && npm ci); }
 # The packages that worked are set aside while new ones install, so that going back never needs the network.
-ASIDE="$HOME/.sloperator-prod/node_modules.before"
+ASIDE="$PROD-packages.before"   # beside it, on the same disk: moving is a rename, all or nothing
 new_packages() {
   echo "$CHANGED" | grep -q '^web/package' || return 0
-  mkdir -p "$(dirname "$ASIDE")" || return 1
   [ ! -d "$PROD/web/node_modules" ] || mv "$PROD/web/node_modules" "$ASIDE" || return 1
   packages
 }
