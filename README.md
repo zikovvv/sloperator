@@ -109,7 +109,9 @@ Project  (git repo; git init happens automatically when you add a non-git folder
   artifacts**. An artifact is a shell command the app re-runs while it is on screen (pods running,
   spend, GPU use, a loss curve) drawn as a table, chart or number with its trend, or a page an
   agent keeps written. Make one from a preset, from a command you try first, or by describing it
-  to the manager. ⌥←/→ switch screens, ⌥1–9 jump, ⌥↑ shows all screens, ⌥↓ this screen's windows.
+  to the manager. ⌥←/→ switch screens and add one past the ends, ⌥⌫ removes one
+  (its windows move next door), ⌥1–9 jump, ⌥↑ shows all screens, ⌥↓ this screen's windows. Windows size
+  from every edge; a double click on a title bar fills the screen.
   Nothing is placed or reordered by itself; "Stop all" stops every turn in the workspace.
   Every workspace is born with its manager. "+ From Claude Code…" in the Sessions menu brings in
   conversations you already had in the project's folders. A reload puts back the screen, windows,

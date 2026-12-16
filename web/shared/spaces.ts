@@ -7,7 +7,8 @@ export type WindowKind = 'session' | 'board' | 'artifact' | 'terminal' | 'review
 export const WINDOW_KINDS: WindowKind[] = ['session', 'board', 'artifact', 'terminal', 'review', 'prs', 'usage', 'tasks']
 
 export interface Rect { x: number; y: number; w: number; h: number }
-export interface SpaceWindow extends Rect { id: string; kind: WindowKind; ref: string | null }
+/** `full`: it fills its screen; its own place and size wait underneath. */
+export interface SpaceWindow extends Rect { id: string; kind: WindowKind; ref: string | null; full?: true }
 export interface Screen { id: string; title: string; windows: SpaceWindow[] }
 
 export type CardColumn = 'todo' | 'doing' | 'review' | 'done'
@@ -89,6 +90,19 @@ export function clampRect(rect: Rect): Rect {
   return { x: Math.min(100 - w, Math.max(0, snap(Number(rect.x) || 0))), y: Math.min(100 - h, Math.max(0, snap(Number(rect.y) || 0))), w, h }
 }
 
+export type Edge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
+/** Pulled by an edge or a corner: the side across from it stays where it is. */
+export function resizeRect(from: Rect, edge: Edge, dx: number, dy: number): Rect {
+  const between = (value: number, low: number, high: number) => Math.min(high, Math.max(low, snap(value)))
+  const right = from.x + from.w, bottom = from.y + from.h
+  const left = edge.includes('w') ? between(from.x + dx, 0, right - MIN_W) : from.x
+  const top = edge.includes('n') ? between(from.y + dy, 0, bottom - MIN_H) : from.y
+  return {
+    x: left, w: (edge.includes('e') ? between(right + dx, from.x + MIN_W, 100) : right) - left,
+    y: top, h: (edge.includes('s') ? between(bottom + dy, from.y + MIN_H, 100) : bottom) - top,
+  }
+}
+
 export function newWorkspace(id: string, projectID: string, title: string, color: string, now: number): Workspace {
   const screen: Screen = { id: `${id}:screen:1`, title: 'Screen 1', windows: [] }
   const workspace = { id, projectID, title, color, managerID: null, screens: [screen], cards: [], createdAt: now }
@@ -101,8 +115,13 @@ const mapScreens = (workspace: Workspace, change: (screen: Screen) => Screen): W
   return changed ? { ...workspace, screens } : workspace
 }
 
-export function addScreen(workspace: Workspace, id: string, title?: string): Workspace {
-  return { ...workspace, screens: [...workspace.screens, { id, title: title?.trim() || `Screen ${workspace.screens.length + 1}`, windows: [] }] }
+/** At a place among the others, or at the end. Its name is the first number not taken. */
+export function addScreen(workspace: Workspace, id: string, title?: string, index = workspace.screens.length): Workspace {
+  let number = workspace.screens.length + 1
+  while (workspace.screens.some((screen) => screen.title === `Screen ${number}`)) number++
+  const screens = [...workspace.screens]
+  screens.splice(Math.max(0, Math.trunc(index)), 0, { id, title: title?.trim() || `Screen ${number}`, windows: [] })
+  return { ...workspace, screens }
 }
 
 export function renameScreen(workspace: Workspace, screenID: string, title: string): Workspace {
@@ -110,11 +129,13 @@ export function renameScreen(workspace: Workspace, screenID: string, title: stri
   return name ? mapScreens(workspace, (screen) => (screen.id === screenID ? { ...screen, title: name } : screen)) : workspace
 }
 
-/** The last screen stays: a workspace always has somewhere to put a window. */
+/** Its windows go to the screen on its left, or on its right if it was the first. The last screen stays: a workspace always has somewhere to put a window. */
 export function removeScreen(workspace: Workspace, screenID: string): Workspace {
-  if (workspace.screens.length < 2) return workspace
-  const screens = workspace.screens.filter((screen) => screen.id !== screenID)
-  return screens.length === workspace.screens.length ? workspace : { ...workspace, screens }
+  const index = workspace.screens.findIndex((screen) => screen.id === screenID)
+  if (index === -1 || workspace.screens.length < 2) return workspace
+  const heir = workspace.screens[index === 0 ? 1 : index - 1]
+  const moved = workspace.screens[index].windows.reduce((next, window) => moveWindowToScreen(next, window.id, heir.id), workspace)
+  return { ...moved, screens: moved.screens.filter((screen) => screen.id !== screenID) }
 }
 
 export function moveScreen(workspace: Workspace, screenID: string, index: number): Workspace {
@@ -157,7 +178,12 @@ const changeWindow = (workspace: Workspace, windowID: string, change: (window: S
   })
 
 export function setWindowRect(workspace: Workspace, windowID: string, rect: Rect): Workspace {
-  return changeWindow(workspace, windowID, (window) => [{ ...window, ...clampRect(rect) }])
+  return changeWindow(workspace, windowID, ({ full: _, ...window }) => [{ ...window, ...clampRect(rect) }])
+}
+
+/** Fills its screen, on top of the others, or goes back to its own place and size. */
+export function fillScreen(workspace: Workspace, windowID: string, full: boolean): Workspace {
+  return raiseWindow(changeWindow(workspace, windowID, ({ full: _, ...window }) => [full ? { ...window, full } : window]), windowID)
 }
 
 export function removeWindow(workspace: Workspace, windowID: string): Workspace {

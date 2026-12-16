@@ -58,15 +58,28 @@ good; `useKeptValue` for what only a reload should bring back. After a server re
 
 | Key | Does |
 |---|---|
-| ⌥← / ⌥→ | previous / next screen |
+| ⌥← / ⌥→ | previous / next screen; past the first or last one, a new screen there (not while the key is held down) |
+| ⌥⌫ | remove this screen: its windows go to the one on its left, or on its right if it was the first |
 | ⌥1..9 | screen N |
 | ⌥↑ | all screens; drag a window chip onto another screen |
-| ⌥↓ | this screen's windows side by side; click one to raise it, drag to reorder |
+| ⌥↓ | back from all screens; otherwise this screen's windows side by side |
 | Esc | close an overview |
+
+The same keys work in the all-screens view. The `+` at the left and right edge of a screen adds one there.
 
 Screens slide, however they are switched: to a higher one the row moves left, to a lower one right, in
 280 ms (`ScreenSlide.tsx`, one transform on one row). The screen left behind stays mounted until the slide
 ends. Nothing slides under an overview, from a removed screen, or with the system's reduced motion on.
+An overview zooms out of the screen and back into the one chosen (`OverviewFrame.tsx`, one transform and
+one opacity, 240 ms); its thumbnails have the screen's own shape so the zoom ends exactly on it.
+
+## Windows
+
+A window is moved by its title bar and sized from any edge or corner (`resizeRect` in `shared/spaces.ts`:
+the side across stays). A double click on the title bar, or its button, fills the screen; again, and it
+is back at exactly its own place and size, which were never changed underneath (`full` on the window, in
+state, so a reload keeps it). A full window is not dragged or sized, and Esc is not its key. One menu of
+the bar is open at a time: a click on another opens that one at once.
 
 ## Build order
 

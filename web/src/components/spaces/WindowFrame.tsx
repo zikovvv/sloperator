@@ -1,34 +1,44 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useStoredScroll } from '../../lib/resizable.ts'
-import { clampRect, type Rect, type Screen, type SpaceWindow } from '../../../shared/spaces.ts'
+import { moves } from '../../lib/motion.ts'
+import { clampRect, resizeRect, type Edge, type Rect, type Screen, type SpaceWindow } from '../../../shared/spaces.ts'
 import type { Session, TranscriptItem } from '../../../shared/types.ts'
 import { loadTranscript } from '../../store.ts'
 import { mergeTranscript, useStreamed } from '../../lib/transcript.ts'
+import { WindowIcon, type WindowStatus } from './WindowIcon.tsx'
 
-type Mode = 'move' | 'size'
+type Mode = 'move' | Edge
+/** Each edge and corner that pulls; the bottom right one is drawn. */
+const EDGES: Array<[Edge, string]> = [['n', ' from the top'], ['s', ' from the bottom'], ['w', ' from the left'], ['e', ' from the right'], ['nw', ' from the top left'], ['ne', ' from the top right'], ['sw', ' from the bottom left'], ['se', '']]
+/** A hand is never quite still in a click: less than this is no drag. */
+const STILL_PX = 3
+const WHOLE: Rect = { x: 0, y: 0, w: 100, h: 100 }
+const FILL_MS = 200
 const same = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
 /** After a drop was saved, how long another place the socket brings is taken for an older one still on its way. */
 const DROP_HELD_MS = 1500
 
 /**
- * A window on a screen: dragged by its title bar, sized from its corner, raised by a click. It moves
+ * A window on a screen: dragged by its title bar, sized from any edge or corner, raised by a click, filling the
+ * screen on a double click of the title bar and back to where it was on the next. It moves
  * on screen as the pointer does and is saved once, where it is let go; it stays there until the server's
  * word on it arrives, however late, or goes back if it could not be saved.
  */
-export function WindowFrame({ window, title, kind, top, z, screens, currentScreen, children, asks = false, onPlace, onRaise, onClose, onSend }: {
+export function WindowFrame({ window, title, kind, status = 'idle', top, z, screens, currentScreen, children, onPlace, onFill, onRaise, onClose, onSend }: {
   window: SpaceWindow
   title: string
   kind: string
+  status?: WindowStatus
   top: boolean
   /** Stacking is by z, not by order in the page: a raised window keeps its node, its focus and its frame. */
   z: number
-  /** Something in it waits for the person. */
-  asks?: boolean
   screens: Screen[]
   currentScreen: string
   children: ReactNode
   /** Resolves to whether it was saved. */
   onPlace: (rect: Rect) => Promise<boolean>
+  /** Fill the screen, or go back to its own place and size. */
+  onFill: (full: boolean) => void
   onRaise: () => void
   onClose: () => void
   onSend: (screenID: string) => void
@@ -36,7 +46,8 @@ export function WindowFrame({ window, title, kind, top, z, screens, currentScree
   const [live, setLive] = useState<Rect | null>(null)
   const [menu, setMenu] = useState(false)
   const drag = useRef<{ mode: Mode; x: number; y: number; from: Rect; width: number; height: number; moved: boolean } | null>(null)
-  const rect = live ?? window
+  const full = !!window.full
+  const rect = full ? WHOLE : live ?? window
   const body = useRef<HTMLDivElement>(null)
   useStoredScroll(body, `orchestrator.windowAt.${window.id}`, '[data-scroll]')
   const drop = useRef(0)   // which drop is the newest: an older one's answer must not undo it
@@ -44,8 +55,20 @@ export function WindowFrame({ window, title, kind, top, z, screens, currentScree
   const latest = useRef(window)
   latest.current = window
   useEffect(() => { if (live && !drag.current && (same(live, window) || overdue.current)) { overdue.current = false; setLive(null) } }, [live, window])
+  const frame = useRef<HTMLDivElement>(null)
+  const wasFull = useRef(full)
+  // It is at once where it goes, and drawn on its way there: what is in it is laid out once.
+  useLayoutEffect(() => {
+    if (wasFull.current === full) return
+    wasFull.current = full
+    if (!moves()) return
+    const stage = frame.current!.parentElement!.getBoundingClientRect()
+    const [from, to] = full ? [window, WHOLE] : [WHOLE, window]
+    frame.current!.animate([{ transformOrigin: '0 0', transform: `translate(${((from.x - to.x) / 100) * stage.width}px, ${((from.y - to.y) / 100) * stage.height}px) scale(${from.w / to.w}, ${from.h / to.h})` }, { transformOrigin: '0 0', transform: 'none' }],
+      { duration: FILL_MS, easing: 'cubic-bezier(0.25, 0.8, 0.25, 1)' })
+  }, [full])
   const start = (mode: Mode) => (event: React.PointerEvent) => {
-    if (event.button !== 0 || (event.target as HTMLElement).closest('button')) return
+    if (full || event.button !== 0 || (event.target as HTMLElement).closest('button')) return
     const stage = (event.currentTarget as HTMLElement).closest('[data-testid="screen"]')!.getBoundingClientRect()
     drag.current = { mode, x: event.clientX, y: event.clientY, from: { x: rect.x, y: rect.y, w: rect.w, h: rect.h }, width: Math.max(1, stage.width), height: Math.max(1, stage.height), moved: false }
     ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
@@ -54,10 +77,11 @@ export function WindowFrame({ window, title, kind, top, z, screens, currentScree
   const move = (event: React.PointerEvent) => {
     const state = drag.current
     if (!state) return
+    if (!state.moved && Math.hypot(event.clientX - state.x, event.clientY - state.y) < STILL_PX) return
     const dx = ((event.clientX - state.x) / state.width) * 100
     const dy = ((event.clientY - state.y) / state.height) * 100
     state.moved = true
-    setLive(clampRect(state.mode === 'move' ? { ...state.from, x: state.from.x + dx, y: state.from.y + dy } : { ...state.from, w: state.from.w + dx, h: state.from.h + dy }))
+    setLive(state.mode === 'move' ? clampRect({ ...state.from, x: state.from.x + dx, y: state.from.y + dy }) : resizeRect(state.from, state.mode, dx, dy))
   }
   const end = () => {
     const state = drag.current
@@ -73,15 +97,17 @@ export function WindowFrame({ window, title, kind, top, z, screens, currentScree
   }
   const others = screens.filter((screen) => screen.id !== currentScreen)
   return (
-    <div className={`spaces-window ${top ? 'spaces-window-top' : ''} ${asks ? 'spaces-window-asks' : ''}`} data-testid="window" data-kind={window.kind} data-id={window.id}
+    <div ref={frame} className={`spaces-window ${top ? 'spaces-window-top' : ''} ${status === 'asks' ? 'spaces-window-asks' : ''} ${full ? 'spaces-window-full' : ''}`} data-testid="window" data-kind={window.kind} data-id={window.id}
          style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%`, zIndex: z }}
          onPointerDownCapture={() => { if (!top) onRaise() }}>
-      <div className="spaces-titlebar" onPointerDown={start('move')} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
-        <span className="spaces-kind">{kind}</span>
+      <div className="spaces-titlebar" onPointerDown={start('move')} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
+           onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button')) onFill(!full) }}>
+        <WindowIcon kind={kind} status={status} />
         <span className="truncate font-semibold" title={title}>{title}</span>
         <span className="flex-1" />
         {others.length > 0 && (
           <button className="spaces-title-button" aria-label="Move to another screen" aria-expanded={menu} onClick={() => setMenu((open) => !open)}>⇥</button>)}
+        <button className="spaces-title-button" aria-label={full ? 'Back to its own size' : 'Fill the screen'} aria-pressed={full} title={`${full ? 'Back to its own size' : 'Fill the screen'} (double-click the title bar)`} onClick={() => onFill(!full)}>{full ? '⤡' : '⤢'}</button>
         <button className="spaces-title-button" aria-label={`Close ${title}`} onClick={onClose}>✕</button>
         {menu && (
           <div className="spaces-menu" role="menu">
@@ -90,7 +116,8 @@ export function WindowFrame({ window, title, kind, top, z, screens, currentScree
           </div>)}
       </div>
       <div className="spaces-window-body" ref={body}>{children}</div>
-      <div className="spaces-grip" aria-label="Resize" onPointerDown={start('size')} onPointerMove={move} onPointerUp={end} onPointerCancel={end} />
+      {!full && EDGES.map(([edge, from]) => (
+        <div key={edge} className="spaces-grip" data-edge={edge} aria-label={`Resize${from}`} onPointerDown={start(edge)} onPointerMove={move} onPointerUp={end} onPointerCancel={end} />))}
     </div>)
 }
 

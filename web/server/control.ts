@@ -677,7 +677,7 @@ CONTROL_OPERATIONS.push(
     name: 'arrange_screen',
     mapOnly: true,
     description: 'Changes a workspace\'s screens and the windows on them, when asked to. action: move_window (window, x, y, w, h in percent of the screen; what is left out stays), '
-      + 'close_window (window), send_window (window, screen = where to), add_screen (title), rename_screen (screen, title), remove_screen (screen; its windows go with it). list_workspaces gives window ids and places.',
+      + 'close_window (window), send_window (window, screen = where to), add_screen (title), rename_screen (screen, title), remove_screen (screen; its windows go to the screen beside it). list_workspaces gives window ids and places.',
     inputSchema: { type: 'object', required: ['action'], properties: {
       action: { type: 'string', enum: ['move_window', 'close_window', 'send_window', 'add_screen', 'rename_screen', 'remove_screen'] },
       workspace: SPACE, window: text('A window: its id, or the title of the session or artifact it shows, or its kind when only one is of that kind.'), screen: SCREEN, title: text('A screen\'s title.'),

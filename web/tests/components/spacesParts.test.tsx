@@ -338,20 +338,26 @@ describe('the artifact dialog', () => {
 })
 
 describe('overviews', () => {
-  it('all screens: go to one, move a window, reorder and rename screens, add one, remove one after asking when it has windows', async () => {
+  it('all screens: go to one, move a window, reorder and rename screens, add one, remove one', async () => {
     mockAPI()
     const { AllScreens } = await import('../../src/components/spaces/Overviews.tsx')
     const workspace = workspaceOf({ screens: [
       { id: 'sc1', title: 'Screen 1', windows: [{ id: 'win', kind: 'board', ref: 'ws', x: 1, y: 1, w: 50, h: 50 }] },
-      { id: 'sc2', title: 'Runs', windows: [] },
+      { id: 'sc2', title: 'Runs', windows: [{ id: 'big', kind: 'usage', ref: null, x: 1, y: 1, w: 50, h: 50, full: true }] },
     ] })
-    const handlers = { onGo: vi.fn(), onMoveWindow: vi.fn(), onAddScreen: vi.fn(), onRename: vi.fn(), onRemove: vi.fn(), onMoveScreen: vi.fn() }
-    const { rerender } = render(<AllScreens workspace={workspace} current={0} titleOf={() => 'Board'} asks={(window) => window === workspace.screens[0].windows[0]} {...handlers} />)
-    expect(screen.getAllByTitle('Needs you')).toHaveLength(1)
+    const handlers = { kindOf: () => 'board', leaving: false, onGone: vi.fn(), onGo: vi.fn(), onMoveWindow: vi.fn(), onAddScreen: vi.fn(), onRename: vi.fn(), onRemove: vi.fn(), onMoveScreen: vi.fn() }
+    const stage = document.body.appendChild(Object.assign(document.createElement('div'), { }))
+    stage.dataset.testid = 'screen'
+    Object.defineProperties(stage, { clientWidth: { value: 1000 }, clientHeight: { value: 500 } })
+    const { rerender } = render(<AllScreens workspace={workspace} current={0} titleOf={() => 'Board'} statusOf={() => 'asks'} {...handlers} />)
+    expect(screen.getAllByTitle('Board, needs you')).toHaveLength(2)
     const [first, second] = screen.getAllByTestId('screen-thumb')
+    expect(first.parentElement!.style.getPropertyValue('--screen-shape')).toBe('2')   // a thumbnail has the screen's own shape
+    stage.remove()
     expect(first.className).toContain('spaces-thumb-current')
     expect(within(first).getByText('1 window')).toBeTruthy()
-    expect(within(second).getByText('0 windows')).toBeTruthy()
+    expect(within(second).getByText('1 window')).toBeTruthy()
+    expect((within(second).getByTestId('window-chip') as HTMLElement).style.inset).toBe('0px')   // one that fills its screen fills its picture
     fireEvent.click(screen.getByRole('button', { name: 'Go to Runs' }))
     expect(handlers.onGo).toHaveBeenCalledWith(1)
     // Its name renames it, a click that never goes anywhere (a real double-click would have left).
@@ -359,7 +365,7 @@ describe('overviews', () => {
     expect(handlers.onGo).toHaveBeenCalledTimes(1)
     fireEvent.keyDown(screen.getByLabelText('Screen name'), { key: 'Escape' })
     // A window chip dragged onto the second screen.
-    fireEvent.dragStart(screen.getByTestId('window-chip'))
+    fireEvent.dragStart(within(first).getByTestId('window-chip'))
     fireEvent.dragOver(second)
     expect(second.className).toContain('spaces-thumb-over')
     fireEvent.dragLeave(second)
@@ -387,15 +393,12 @@ describe('overviews', () => {
     fireEvent.keyDown(screen.getByLabelText('Screen name'), { key: 'a' })
     fireEvent.click(screen.getByRole('button', { name: '+ New screen' }))
     expect(handlers.onAddScreen).toHaveBeenCalled()
-    // An empty screen goes at once; one with windows asks first.
+    // One goes at once, with its windows or without: they go to the screen beside it.
     fireEvent.click(screen.getByRole('button', { name: 'Remove Runs' }))
-    expect(handlers.onRemove).toHaveBeenCalledWith('sc2')
+    expect(handlers.onRemove).toHaveBeenCalledWith(workspace.screens[1])
     fireEvent.click(screen.getByRole('button', { name: 'Remove Screen 1' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Remove Screen 1' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Remove screen' }))
-    expect(handlers.onRemove).toHaveBeenLastCalledWith('sc1')
-    rerender(<AllScreens workspace={{ ...workspace, screens: [workspace.screens[0]] }} current={0} titleOf={() => 'Board'} asks={() => false} {...handlers} />)
+    expect(handlers.onRemove).toHaveBeenLastCalledWith(workspace.screens[0])
+    rerender(<AllScreens workspace={{ ...workspace, screens: [workspace.screens[0]] }} current={0} titleOf={() => 'Board'} statusOf={() => 'idle'} {...handlers} />)
     expect(screen.queryByRole('button', { name: 'Remove Screen 1' })).toBeNull()   // never the last
   })
 
@@ -403,10 +406,11 @@ describe('overviews', () => {
     mockAPI()
     const { Expose } = await import('../../src/components/spaces/Overviews.tsx')
     const onPick = vi.fn(), onOrder = vi.fn()
+    const looks = { kindOf: () => 'artifact', statusOf: () => 'idle' as const, leaving: false, onGone: () => {} }
     const windows = ['a', 'b', 'c'].map((id) => ({ id, kind: 'artifact' as const, ref: id, x: 1, y: 1, w: 20, h: 20 }))
-    const { rerender } = render(<Expose screen={{ id: 'sc1', title: 'Screen 1', windows }} titleOf={(window) => `T${window.id}`} previewOf={(window) => `P${window.id}`} onPick={onPick} onOrder={onOrder} />)
+    const { rerender } = render(<Expose screen={{ id: 'sc1', title: 'Screen 1', windows }} titleOf={(window) => `T${window.id}`} previewOf={(window) => `P${window.id}`} onPick={onPick} onOrder={onOrder} {...looks} />)
     const cards = () => screen.getAllByTestId('expose-card')
-    expect(cards().map((card) => card.textContent)).toEqual(['artifactTaPa', 'artifactTbPb', 'artifactTcPc'])
+    expect(cards().map((card) => card.textContent)).toEqual([' TaPa', ' TbPb', ' TcPc'])
     fireEvent.click(cards()[1])
     expect(onPick).toHaveBeenCalledWith('b')
     fireEvent.dragOver(cards()[0])   // nothing dragged
@@ -416,9 +420,9 @@ describe('overviews', () => {
     fireEvent.dragOver(cards()[0])
     fireEvent.dragEnd(cards()[0])
     expect(onOrder).toHaveBeenCalledWith(['c', 'a', 'b'])
-    rerender(<Expose screen={{ id: 'sc1', title: 'Screen 1', windows: windows.slice(0, 1) }} titleOf={() => ''} previewOf={() => ''} onPick={onPick} onOrder={onOrder} />)
+    rerender(<Expose screen={{ id: 'sc1', title: 'Screen 1', windows: windows.slice(0, 1) }} titleOf={() => ''} previewOf={() => ''} onPick={onPick} onOrder={onOrder} {...looks} />)
     expect(cards()).toHaveLength(1)   // a window that went away is not shown
-    rerender(<Expose screen={{ id: 'sc1', title: 'Screen 1', windows: [] }} titleOf={() => ''} previewOf={() => ''} onPick={onPick} onOrder={onOrder} />)
+    rerender(<Expose screen={{ id: 'sc1', title: 'Screen 1', windows: [] }} titleOf={() => ''} previewOf={() => ''} onPick={onPick} onOrder={onOrder} {...looks} />)
     expect(screen.getByText(/No windows here yet/)).toBeTruthy()
   })
 })
@@ -431,7 +435,7 @@ describe('a window frame', () => {
     const answers: Array<(saved: boolean) => void> = []
     const onPlace = vi.fn((_rect: unknown) => new Promise<boolean>((resolve) => answers.push(resolve)))
     const answer = (index: number, saved: boolean) => act(async () => { answers[index](saved) })
-    const handlers = { onPlace, onRaise: vi.fn(), onClose: vi.fn(), onSend: vi.fn() }
+    const handlers = { onPlace, onFill: vi.fn(), onRaise: vi.fn(), onClose: vi.fn(), onSend: vi.fn() }
     const screens = [{ id: 'sc1', title: 'Screen 1', windows: [] }, { id: 'sc2', title: 'Runs', windows: [] }]
     const win = { id: 'x', kind: 'usage' as const, ref: null, x: 10, y: 10, w: 40, h: 40 }
     const { rerender } = render(
@@ -511,6 +515,14 @@ describe('a window frame', () => {
     fireEvent.pointerMove(grip, { clientX: -900, clientY: 100 })
     fireEvent.pointerCancel(grip)
     expect(handlers.onPlace).toHaveBeenLastCalledWith({ x: 10, y: 10, w: 12, h: 60 })
+    // From any edge or corner the side across from it stays; a hand that shakes by a pixel moves nothing.
+    const pull = (from: string, x: number, y: number) => {
+      const edge = screen.getByLabelText(`Resize from the ${from}`)
+      fireEvent.pointerDown(edge, { button: 0, clientX: 0, clientY: 0 }); fireEvent.pointerMove(edge, { clientX: x, clientY: y }); fireEvent.pointerUp(edge)
+    }
+    handlers.onPlace.mockClear()
+    pull('top', 1, 1)
+    expect(handlers.onPlace).not.toHaveBeenCalled()
     // The bar's buttons do not start a drag; the menu sends the window to another screen.
     fireEvent.pointerDown(screen.getByLabelText('Close Usage'), { button: 0 })
     fireEvent.click(screen.getByLabelText('Close Usage'))
@@ -525,6 +537,48 @@ describe('a window frame', () => {
     const raised = handlers.onRaise.mock.calls.length
     fireEvent.pointerDown(frame, { button: 0 })
     expect(handlers.onRaise).toHaveBeenCalledTimes(raised)   // already on top
+  })
+
+  it('fills the screen on a double click of its bar or by its button, zooming there and back, and is not dragged or sized meanwhile', async () => {
+    mockAPI()
+    const { WindowFrame } = await import('../../src/components/spaces/WindowFrame.tsx')
+    const runs: any[] = []
+    ;(Element.prototype as any).animate = function (frames: any[]) { runs.push(frames); return {} }
+    try {
+      const handlers = { onPlace: vi.fn(async () => true), onFill: vi.fn(), onRaise: vi.fn(), onClose: vi.fn(), onSend: vi.fn() }
+      const win = { id: 'x', kind: 'usage' as const, ref: null, x: 10, y: 20, w: 50, h: 40 }
+      const shown = (at: object) => <div data-testid="screen"><WindowFrame window={{ ...win, ...at }} title="Usage" kind="usage" z={0} top screens={[]} currentScreen="sc1" {...handlers}><input aria-label="inside" /></WindowFrame></div>
+      const { rerender } = render(shown({}))
+      screen.getByTestId('screen').getBoundingClientRect = () => ({ width: 1000, height: 500 }) as DOMRect
+      const frame = screen.getByTestId('window'), bar = frame.querySelector('.spaces-titlebar')!, inside = screen.getByLabelText('inside')
+      fireEvent.doubleClick(screen.getByLabelText('Close Usage'))
+      expect(handlers.onFill).not.toHaveBeenCalled()
+      fireEvent.doubleClick(bar)
+      expect(handlers.onFill).toHaveBeenLastCalledWith(true)
+      fireEvent.click(screen.getByLabelText('Fill the screen'))
+      expect(handlers.onFill).toHaveBeenCalledTimes(2)
+      rerender(shown({ full: true }))
+      expect([frame.style.left, frame.style.top, frame.style.width, frame.style.height]).toEqual(['0%', '0%', '100%', '100%'])
+      expect(runs[0][0].transform).toBe('translate(100px, 100px) scale(0.5, 0.4)')
+      expect(screen.queryByLabelText('Resize')).toBeNull()
+      fireEvent.pointerDown(bar, { button: 0, clientX: 0, clientY: 0 }); fireEvent.pointerMove(bar, { clientX: 100, clientY: 50 }); fireEvent.pointerUp(bar)
+      expect(handlers.onPlace).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByLabelText('Back to its own size'))
+      expect(handlers.onFill).toHaveBeenLastCalledWith(false)
+      rerender(shown({}))
+      expect([frame.style.left, frame.style.top, frame.style.width, frame.style.height]).toEqual(['10%', '20%', '50%', '40%'])
+      expect(runs[1][0].transform).toBe('translate(-100px, -100px) scale(2, 2.5)')
+      expect(screen.getByLabelText('inside')).toBe(inside)   // what is in it was never taken down
+      delete (Element.prototype as any).animate
+      rerender(shown({ full: true }))   // where nothing may move it is simply there
+      expect(runs).toHaveLength(2)
+      expect(frame.style.width).toBe('100%')
+    } finally { delete (Element.prototype as any).animate }
+
+    const { WindowIcon } = await import('../../src/components/spaces/WindowIcon.tsx')
+    cleanup()
+    render(<WindowIcon kind="something new" />)
+    expect(screen.getByTitle('Tasks').dataset.status).toBe('idle')   // a kind it does not know looks like a list
   })
 
   it('a session window loads its history, again after the socket comes back, and adds what the socket brings', async () => {

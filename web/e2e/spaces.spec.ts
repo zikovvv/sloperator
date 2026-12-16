@@ -171,7 +171,9 @@ test('Spaces: screens slide left to a higher one and right to a lower one, by ke
   left(await slid(() => page.keyboard.press('Alt+Digit3'), 'Screen 3'))
   right(await slid(() => page.keyboard.press('Alt+ArrowLeft'), 'Screen 2'))
   await page.getByRole('button', { name: 'Screens' }).click()
-  right(await slid(() => page.getByRole('button', { name: 'Go to Screen 1' }).click(), 'Screen 1'))
+  // From the overview nothing slides: it zooms into the one chosen.
+  expect(await slid(() => page.getByRole('button', { name: 'Go to Screen 1' }).click(), 'Screen 1')).toEqual([])
+  await expect(page.getByTestId('all-screens')).toHaveCount(0)
   // There and back before it got there: the same window, still holding the keys.
   expect(await page.evaluate(async () => {
     const box = document.querySelector<HTMLTextAreaElement>('[data-testid="pane"] textarea')!
@@ -198,7 +200,7 @@ test('Spaces: the manager answers and is a session of the workspace; sessions pu
   const { sessionID } = await (await asked).json()
   const manager = windowOf(page, 'Manager · Main')
   await expect(manager).toBeVisible()
-  await expect(manager.getByText('manager', { exact: true })).toBeVisible()
+  await expect(manager.locator('.spaces-titlebar .spaces-icon')).toHaveAttribute('data-kind', 'manager')
   await expect.poll(async () => (await state(page)).sessions.find((session: any) => session.id === sessionID)?.role).toBe('manager')
   await expect(manager.locator('textarea')).toBeVisible()
   // Another session of the project, adopted into the workspace from the bar.

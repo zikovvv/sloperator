@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { Screen } from '../../../shared/spaces.ts'
+import { moves } from '../../lib/motion.ts'
 
 export const SLIDE_MS = 280
-const slides = () => typeof Element.prototype.animate === 'function' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
 /**
  * The screens side by side, sliding to the current one like macOS Spaces: a higher one comes from the right.
@@ -19,7 +19,7 @@ export function ScreenSlide({ screens, current, covered, children }: {
   const [at, setAt] = useState<{ current: string; leaving: string[] }>({ current, leaving: [] })
   let now = at
   if (at.current !== current) {
-    const from = !covered && slides() && screens.some((screen) => screen.id === at.current)   // not from a screen that was removed
+    const from = !covered && moves() && screens.some((screen) => screen.id === at.current)   // not from a screen that was removed
     now = { current, leaving: from ? [...at.leaving, at.current].filter((id) => id !== current) : [] }
     setAt(now)
   }

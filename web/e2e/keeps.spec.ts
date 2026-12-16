@@ -50,7 +50,7 @@ test('every workspace comes with its manager on screen, labelled, at Auto edits,
   await intoSpaces(page)
   const manager = windowOf(page, 'Manager · Main')
   await expect(manager).toBeVisible()
-  await expect(manager.locator('.spaces-kind')).toHaveText('manager')
+  await expect(manager.locator('.spaces-titlebar .spaces-icon')).toHaveAttribute('data-kind', 'manager')
   await expect(manager.getByLabel('Access mode')).toHaveValue('edits')
   const changed = page.waitForResponse((response) => /\/api\/session\/[^/]+$/.test(response.url()) && response.request().method() === 'PATCH')
   await manager.getByLabel('Access mode').selectOption('safe')
@@ -58,7 +58,7 @@ test('every workspace comes with its manager on screen, labelled, at Auto edits,
   await page.getByRole('button', { name: 'New workspace' }).click()
   await page.getByLabel('Workspace name').fill('Infra')
   await page.getByLabel('Workspace name').press('Enter')
-  await expect(windowOf(page, 'Manager · Infra').locator('.spaces-kind')).toHaveText('manager')
+  await expect(windowOf(page, 'Manager · Infra').locator('.spaces-titlebar .spaces-icon')).toHaveAttribute('data-kind', 'manager')
   expect((await state(page)).sessions.filter((session: any) => session.role === 'manager').map((session: any) => session.title).sort()).toEqual(['Manager · Infra', 'Manager · Main'])
 })
 

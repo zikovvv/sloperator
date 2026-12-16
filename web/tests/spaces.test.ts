@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  addScreen, boardText, clampRect, findWindow, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow,
-  pruneWorkspace, raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, setCard, setWindowRect, type Workspace,
+  addScreen, boardText, clampRect, findWindow, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow, pruneWorkspace, raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, setCard, setWindowRect, type Workspace, resizeRect, fillScreen,
 } from '../shared/spaces.ts'
 
 const fresh = () => newWorkspace('w1', 'p1', 'GPU training', '#e08a45', 100)
@@ -41,6 +40,23 @@ describe('screens', () => {
     expect(removeScreen(workspace, 'nope')).toBe(workspace)
     workspace = removeScreen(removeScreen(workspace, 's2'), 's3')
     expect(removeScreen(workspace, screen1)).toBe(workspace)
+  })
+
+  it('a new one goes in anywhere, under the first number that is free', () => {
+    const two = addScreen(fresh(), 's2')
+    expect(addScreen(two, 'a', '', 0).screens.map((screen) => screen.title)).toEqual(['Screen 3', 'Screen 1', 'Screen 2'])
+    expect(addScreen(two, 'a', '', 1).screens[1].id).toBe('a')
+    expect(addScreen(two, 'a', '', -3).screens[0].id).toBe('a')
+    expect(addScreen(removeScreen(two, screen1), 'a').screens.map((screen) => screen.title)).toEqual(['Screen 2', 'Screen 3'])
+  })
+
+  it('one removed leaves its windows on the screen to its left, or to its right when it was the first', () => {
+    const win = (id: string) => ({ id, kind: 'artifact' as const, ref: id, x: 1, y: 1, w: 20, h: 20 })
+    const base = fresh()
+    const three = { ...base, screens: [{ id: 'a', title: 'A', windows: [win('1')] }, { id: 'b', title: 'B', windows: [win('2'), win('3')] }, { id: 'c', title: 'C', windows: [] }] }
+    const held = (workspace: typeof three) => workspace.screens.map((screen) => `${screen.id}:${screen.windows.map((window) => window.id)}`)
+    expect(held(removeScreen(three, 'b') as typeof three)).toEqual(['a:1,2,3', 'c:'])
+    expect(held(removeScreen(three, 'a') as typeof three)).toEqual(['b:2,3,1', 'c:'])
   })
 })
 
@@ -164,5 +180,32 @@ describe('the board as text', () => {
     workspace = setCard(workspace, { title: 'Triage', column: 'done' }, 'p', 1, 'tt').workspace
     expect(boardText(workspace, (id) => (id === 's1' ? 'Fixer' : undefined))).toBe(
       'Workspace "GPU training"\nTo do (1)\n- [zz] Ask about cookie\nDoing (1)\n- [abcdef12] Fix reload — Fixer: patching\nReview (0)\nDone (1)\n- [tt] Triage')
+  })
+})
+
+describe('sizes of a window', () => {
+  const from = { x: 20, y: 20, w: 40, h: 40 }
+  it('each edge and corner moves its own side and leaves the other', () => {
+    expect(resizeRect(from, 'n', 99, -5)).toEqual({ x: 20, y: 15, w: 40, h: 45 })
+    expect(resizeRect(from, 's', 99, -5)).toEqual({ x: 20, y: 20, w: 40, h: 35 })
+    expect(resizeRect(from, 'w', 5, 99)).toEqual({ x: 25, y: 20, w: 35, h: 40 })
+    expect(resizeRect(from, 'e', 5, 99)).toEqual({ x: 20, y: 20, w: 45, h: 40 })
+    expect(resizeRect(from, 'nw', -10, 10)).toEqual({ x: 10, y: 30, w: 50, h: 30 })
+    expect(resizeRect(from, 'ne', 10, -10)).toEqual({ x: 20, y: 10, w: 50, h: 50 })
+    expect(resizeRect(from, 'sw', -10, 10)).toEqual({ x: 10, y: 20, w: 50, h: 50 })
+    expect(resizeRect(from, 'se', 10, 10)).toEqual({ x: 20, y: 20, w: 50, h: 50 })
+  })
+  it('stops at the screen and at the smallest size without pushing the other side', () => {
+    expect(resizeRect(from, 'nw', -99, -99)).toEqual({ x: 0, y: 0, w: 60, h: 60 })
+    expect(resizeRect(from, 'nw', 99, 99)).toMatchObject({ x: 48, w: 12 })
+    expect(resizeRect(from, 'se', 99, 99)).toEqual({ x: 20, y: 20, w: 80, h: 80 })
+  })
+  it('a window fills its screen and goes back to exactly where it was', () => {
+    const base = fresh()
+    const before = { ...base, screens: [{ ...base.screens[0], windows: [{ id: 'a', kind: 'usage' as const, ref: null, x: 7, y: 9, w: 33, h: 44 }, { id: 'b', kind: 'tasks' as const, ref: null, x: 1, y: 1, w: 20, h: 20 }] }] }
+    const filled = fillScreen(before, 'a', true)
+    expect(filled.screens[0].windows.at(-1)).toEqual({ id: 'a', kind: 'usage', ref: null, x: 7, y: 9, w: 33, h: 44, full: true })
+    expect(fillScreen(filled, 'a', false).screens[0].windows.at(-1)).toEqual(before.screens[0].windows[0])
+    expect(setWindowRect(filled, 'a', from).screens[0].windows.at(-1)).toEqual({ id: 'a', kind: 'usage', ref: null, ...from })   // an agent places it: no longer full
   })
 })

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { ServerEvent, Session, Worktree } from '../shared/types.ts'
 import {
-  addScreen, ARTIFACT_VIEWS, boardText, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow, pruneWorkspace,
+  addScreen, fillScreen, ARTIFACT_VIEWS, boardText, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow, pruneWorkspace,
   raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, setCard, setWindowRect, WINDOW_KINDS, WORKSPACE_COLORS,
   type Artifact, type ArtifactRun, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
 } from '../shared/spaces.ts'
@@ -239,7 +239,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     try {
       let next: Workspace
       switch (body.op) {
-        case 'add_screen': next = addScreen(workspace, crypto.randomUUID(), text(body.title)); break
+        case 'add_screen': next = addScreen(workspace, crypto.randomUUID(), text(body.title), body.index === undefined ? undefined : Number(body.index) || 0); break
         case 'rename_screen': next = renameScreen(workspace, id, text(body.title)); break
         case 'remove_screen': next = removeScreen(workspace, id); break
         case 'move_screen': next = moveScreen(workspace, id, Number(body.index) || 0); break
@@ -251,6 +251,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
           break
         }
         case 'move_window': next = setWindowRect(workspace, id, rect()); break
+        case 'fill_screen': next = fillScreen(workspace, id, !!body.full); break
         case 'raise_window': next = raiseWindow(workspace, id); break
         case 'close_window': next = removeWindow(workspace, id); break
         case 'window_to_screen': next = moveWindowToScreen(workspace, id, String(body.screenID)); break
