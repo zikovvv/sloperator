@@ -105,6 +105,17 @@ describe('screens, windows and cards', () => {
     const placed = (await op(id, { op: 'place', kind: 'usage', screenID: runs.id })).body.workspace as Workspace
     const usage = placed.screens.find((screen) => screen.id === runs.id)!.windows[0]
     expect(usage).toMatchObject({ kind: 'usage', ref: null, x: 1, y: 1 })
+    // Browser windows are each their own, on web pages only.
+    const web = (await op(id, { op: 'place', kind: 'browser', url: 'http://localhost:4000', screenID: runs.id })).body.workspace as Workspace
+    const two = (await op(id, { op: 'place', kind: 'browser', url: 'file:///etc/passwd', screenID: runs.id })).body.workspace as Workspace
+    const pages = two.screens.find((screen) => screen.id === runs.id)!.windows.filter((window) => window.kind === 'browser')
+    expect(pages.map((window) => window.url)).toEqual(['http://localhost:4000/', undefined])
+    expect(web.screens.flatMap((screen) => screen.windows).filter((window) => window.kind === 'browser')).toHaveLength(1)
+    expect((await op(id, { op: 'browse', id: pages[1].id, url: 'https://docs.example/a' })).body.workspace.screens.flatMap((screen: any) => screen.windows).find((window: any) => window.id === pages[1].id).url).toBe('https://docs.example/a')
+    expect((await op(id, { op: 'browse', id: usage.id, url: 'https://docs.example/a' })).body.workspace.screens.flatMap((screen: any) => screen.windows).find((window: any) => window.id === usage.id)).not.toHaveProperty('url')
+    expect((await op(id, { op: 'browse', id: pages[1].id, url: 'javascript:alert(1)' })).body).toEqual({ error: 'url is an http or https address.' })
+    expect((await op(id, { op: 'browse', id: pages[1].id, url: 'not an address' })).body).toEqual({ error: 'url is an http or https address.' })
+    for (const page of pages) await op(id, { op: 'close_window', id: page.id })
     const exact = (await op(id, { op: 'place', kind: 'terminal', ref: mainID, screenID: 'unknown', x: 10, y: 20, w: 30, h: 40 })).body.workspace as Workspace
     const terminal = exact.screens[0].windows.find((window) => window.kind === 'terminal')!
     expect(terminal).toMatchObject({ ref: mainID, x: 10, y: 20, w: 30, h: 40 })

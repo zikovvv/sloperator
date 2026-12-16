@@ -123,6 +123,7 @@ describe('through the app', () => {
     const session = (await json(await h.post(`/api/worktree/${main.id}/session`, { fromClaude: 'ldgjlaksjdlkaslk' }))).body
     expect(session).toMatchObject({ engine: 'claude', claudeSessionID: 'base-0001', forkOnResume: true, title: 'ldgjlaksjdlkaslk' })
     expect((await json(await h.get(`/api/transcript/${session.id}`))).body.map((item: any) => item.text)).toEqual(['Remember the codeword: heron', 'Noted.', 'Bash', 'Read'])
+    expect((await json(await h.get(`/api/transcript/${session.id}?tail=2`))).body.map((item: any) => item.text)).toEqual(['Bash', 'Read'])
     const untitled = (await json(await h.post(`/api/worktree/${main.id}/session`, { fromClaude: 'other-0003' }))).body
     expect(untitled.title).toBe('New session')
     expect((await json(await h.post(`/api/worktree/${main.id}/session`, { fromClaude: 'no such thing' }))).status).toBe(400)

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, state } from './helpers.ts'
+import { resetState, collectCoverage, open, state, fromDock } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => { await resetState(page) })
 test.afterEach(async ({ page }) => {
@@ -15,7 +15,7 @@ const windowOf = (page: Page, title: string) => page.getByTestId('window').filte
 
 async function intoSpaces(page: Page) {
   await open(page)
-  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Settings' }).first().click()
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   const saved = page.waitForResponse((response) => response.request().method() === 'PUT' && response.url().endsWith('/api/settings'))
   await dialog.getByRole('radio', { name: /^Spaces/ }).click()
@@ -48,8 +48,7 @@ test('Spaces: the board is the workspace memory; cards are added, moved and kept
 
 test('Spaces: a command artifact from a preset, tried, made, shown live, edited and removed', async ({ page }) => {
   await intoSpaces(page)
-  await page.getByRole('button', { name: /^Artifacts/ }).click()
-  await page.getByRole('menuitem', { name: '+ New artifact…' }).click()
+  await fromDock(page, 'New artifact')
   const dialog = page.getByRole('dialog', { name: 'New artifact' })
   await dialog.getByRole('tab', { name: 'A command' }).click()
   await dialog.getByRole('button', { name: 'Disk' }).click()
@@ -188,7 +187,7 @@ test('Spaces: screens slide left to a higher one and right to a lower one, by ke
   })).toEqual({ panes: 2, same: true, focused: true, left: 1 })
   // Reduced motion: it is simply there.
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.getByRole('button', { name: 'Settings' }).focus()
+  await page.getByRole('button', { name: 'Settings' }).first().focus()
   expect(await slid(() => page.keyboard.press('Alt+ArrowRight'), 'Screen 2')).toEqual([])
 })
 
@@ -203,9 +202,8 @@ test('Spaces: the manager answers and is a session of the workspace; sessions pu
   await expect(manager.locator('.spaces-titlebar .spaces-icon')).toHaveAttribute('data-kind', 'manager')
   await expect.poll(async () => (await state(page)).sessions.find((session: any) => session.id === sessionID)?.role).toBe('manager')
   await expect(manager.locator('textarea')).toBeVisible()
-  // Another session of the project, adopted into the workspace from the bar.
-  await page.getByRole('button', { name: /^Sessions/ }).click()
-  await page.getByRole('menuitem', { name: '+ New session…' }).click()
+  // Another session of the project, made from the dock.
+  await fromDock(page, 'New session')
   const dialog = page.getByRole('dialog', { name: 'New session' })
   await dialog.getByLabel('Session title').fill('Bench')
   await dialog.getByLabel('Works in').selectOption('main')
@@ -240,7 +238,7 @@ test('Spaces: a second workspace with its own board and screens; the interface s
   const recolour = page.waitForResponse((response) => /\/api\/workspace\/[^/]+$/.test(response.url()) && response.request().method() === 'PATCH')
   await menu.getByRole('button', { name: 'Colour #6fbf73' }).click()
   expect((await (await recolour).json()).workspace.color).toBe('#6fbf73')
-  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Settings' }).first().click()
   await page.getByRole('dialog', { name: 'Settings' }).getByRole('radio', { name: /^Classic/ }).click()
   await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Done' }).click()
   await expect(page.getByTestId('spaces')).toHaveCount(0)

@@ -68,7 +68,7 @@ export function quoteLabel(item: TranscriptItem, part: string | null): string {
 }
 
 /** One line per tool call, the way the Claude app shows it: what ran, not the whole command. */
-function toolSummary(item: TranscriptItem): string {
+export function toolSummary(item: TranscriptItem): string {
   const name = item.toolName ?? 'tool'
   const first = (item.toolInput !== undefined ? describeInput(name, item.toolInput).headline : item.text).split('\n')[0]
   // A bare command shows its verb; a described one (or any other tool) shows what it was asked.

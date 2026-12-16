@@ -1,7 +1,7 @@
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, openFreshSession, state } from './helpers.ts'
+import { resetState, collectCoverage, open, openFreshSession, state, fromDock } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => { await resetState(page) })
 test.afterEach(async ({ page }) => {
@@ -95,7 +95,7 @@ test('Claude Code conversations of the project come into the workspace from the 
   }
   try {
     await intoSpaces(page)
-    await page.getByRole('button', { name: /^Sessions/ }).click()
+    await fromDock(page, 'Sessions')
     await page.getByRole('menuitem', { name: '+ From Claude Code…' }).click()
     const dialog = page.getByRole('dialog', { name: 'Claude Code conversations' })
     await dialog.getByRole('checkbox', { name: /Pods last week/ }).check()
@@ -103,7 +103,6 @@ test('Claude Code conversations of the project come into the workspace from the 
     await dialog.getByRole('button', { name: 'Bring in 1' }).click()
     expect((await (await brought).json()).sessions).toMatchObject([{ title: 'Pods last week', role: 'worker' }])
     await expect(dialog).toBeHidden()
-    await page.getByRole('button', { name: /^Sessions/ }).click()
     await page.getByTestId('picker').getByText('Pods last week').click()
     await expect(windowOf(page, 'Pods last week').getByText('Which pods are running?')).toBeVisible()
   } finally { rmSync(folder, { recursive: true, force: true }); rmSync(real, { recursive: true, force: true }) }

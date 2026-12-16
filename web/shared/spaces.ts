@@ -3,12 +3,14 @@
  * Windows are placed in percent of the screen; a screen's window order is its stacking order.
  * Every function returns a new workspace and leaves its argument alone; nothing moves by itself.
  */
-export type WindowKind = 'session' | 'board' | 'artifact' | 'terminal' | 'review' | 'prs' | 'usage' | 'tasks'
-export const WINDOW_KINDS: WindowKind[] = ['session', 'board', 'artifact', 'terminal', 'review', 'prs', 'usage', 'tasks']
+export type WindowKind = 'session' | 'board' | 'artifact' | 'terminal' | 'review' | 'prs' | 'usage' | 'tasks' | 'sessions' | 'worktrees' | 'artifacts' | 'files' | 'browser'
+export const WINDOW_KINDS: WindowKind[] = ['session', 'board', 'artifact', 'terminal', 'review', 'prs', 'usage', 'tasks', 'sessions', 'worktrees', 'artifacts', 'files', 'browser']
+/** Lists to pick from: opened, used and closed again, with Esc too. */
+export const LAUNCHERS: WindowKind[] = ['sessions', 'worktrees', 'artifacts']
 
 export interface Rect { x: number; y: number; w: number; h: number }
 /** `full`: it fills its screen; its own place and size wait underneath. */
-export interface SpaceWindow extends Rect { id: string; kind: WindowKind; ref: string | null; full?: true }
+export interface SpaceWindow extends Rect { id: string; kind: WindowKind; ref: string | null; full?: true; /** The page a browser window shows. */ url?: string }
 export interface Screen { id: string; title: string; windows: SpaceWindow[] }
 
 export type CardColumn = 'todo' | 'doing' | 'review' | 'done'
@@ -79,6 +81,37 @@ function freeSpot(windows: Rect[], size: { w: number; h: number }): Rect {
 export const WINDOW_SIZE: Record<WindowKind, { w: number; h: number }> = {
   session: { w: 34, h: 86 }, board: { w: 56, h: 60 }, artifact: { w: 40, h: 44 }, terminal: { w: 50, h: 40 },
   review: { w: 50, h: 90 }, prs: { w: 42, h: 60 }, usage: { w: 42, h: 60 }, tasks: { w: 42, h: 60 },
+  sessions: { w: 30, h: 70 }, worktrees: { w: 34, h: 44 }, artifacts: { w: 30, h: 50 }, files: { w: 60, h: 80 }, browser: { w: 56, h: 76 },
+}
+
+/** How the dock behaves; kept with the app's settings. */
+export interface DockSettings {
+  side: 'bottom' | 'left' | 'right'
+  /** Behind its edge until the mouse touches it. */
+  autoHide: boolean
+  /** A click on a kind of window: the last one used (again for the one before), or the list of them. */
+  click: 'cycle' | 'thumbs'
+  /** How long the mouse rests on a kind before its windows are listed. */
+  peekMs: number
+  /** Where a window just opened goes: the free part of this screen, a step from the front one, or a screen of its own. */
+  newWindows: 'free' | 'cascade' | 'screen'
+}
+const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): T => (allowed.includes(value as T) ? value as T : allowed[0])
+/** Whatever was stored, as settings that can be relied on. */
+export function dockOf(raw: unknown): DockSettings {
+  const given = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const peek = Number(given.peekMs)
+  return {
+    side: oneOf(given.side, ['bottom', 'left', 'right'] as const), autoHide: given.autoHide !== false, click: oneOf(given.click, ['cycle', 'thumbs'] as const),
+    peekMs: Number.isFinite(peek) && given.peekMs != null ? Math.min(2000, Math.max(0, Math.round(peek))) : 400, newWindows: oneOf(given.newWindows, ['free', 'cascade', 'screen'] as const),
+  }
+}
+/** A page a browser window may show: http and https only. */
+export function pageAddress(value: unknown): string | null {
+  try {
+    const url = new URL(String(value).trim())
+    return /^https?:$/.test(url.protocol) && url.href.length <= 2000 ? url.href : null
+  } catch { return null }
 }
 
 const snap = (value: number) => Math.round(value / STEP) * STEP
@@ -159,12 +192,12 @@ export function findWindow(workspace: Workspace, kind: WindowKind, ref: string |
  * Puts a window on a screen, where asked, or where it covers least of what is there. The same thing
  * already on that screen is raised instead of doubled.
  */
-export function placeWindow(workspace: Workspace, screenID: string, window: { id: string; kind: WindowKind; ref: string | null }, rect?: Rect): Workspace {
+export function placeWindow(workspace: Workspace, screenID: string, window: { id: string; kind: WindowKind; ref: string | null; url?: string }, rect?: Rect): Workspace {
   const screen = workspace.screens.find((entry) => entry.id === screenID)
   if (!screen) return workspace
   const existing = screen.windows.find((entry) => entry.kind === window.kind && entry.ref === window.ref)
   if (existing) return raiseWindow(workspace, existing.id)
-  const placed: SpaceWindow = { id: window.id, kind: window.kind, ref: window.ref, ...clampRect(rect ?? freeSpot(screen.windows, WINDOW_SIZE[window.kind])) }
+  const placed: SpaceWindow = { id: window.id, kind: window.kind, ref: window.ref, ...(window.url ? { url: window.url } : {}), ...clampRect(rect ?? freeSpot(screen.windows, WINDOW_SIZE[window.kind])) }
   return mapScreens(workspace, (entry) => (entry.id === screenID ? { ...entry, windows: [...entry.windows, placed] } : entry))
 }
 
@@ -179,6 +212,11 @@ const changeWindow = (workspace: Workspace, windowID: string, change: (window: S
 
 export function setWindowRect(workspace: Workspace, windowID: string, rect: Rect): Workspace {
   return changeWindow(workspace, windowID, ({ full: _, ...window }) => [{ ...window, ...clampRect(rect) }])
+}
+
+/** A browser window goes to another page. */
+export function browseWindow(workspace: Workspace, windowID: string, url: string): Workspace {
+  return changeWindow(workspace, windowID, (window) => [window.kind === 'browser' ? { ...window, url } : window])
 }
 
 /** Fills its screen, on top of the others, or goes back to its own place and size. */
@@ -274,7 +312,7 @@ export function pruneWorkspace(workspace: Workspace, alive: Alive): Workspace {
     const ref = String(window.ref)
     if (window.kind === 'session') return alive.sessions.has(ref)
     if (window.kind === 'artifact') return alive.artifacts.has(ref)
-    if (window.kind === 'terminal' || window.kind === 'review') return alive.worktrees.has(ref)
+    if (['terminal', 'review', 'files'].includes(window.kind)) return alive.worktrees.has(ref)
     return true
   }
   let next = mapScreens(workspace, (screen) => (screen.windows.every(lives) ? screen : { ...screen, windows: screen.windows.filter(lives) }))
@@ -297,4 +335,29 @@ export function boardText(workspace: Workspace, titleOf: (sessionID: string) => 
     }
   }
   return lines.join('\n')
+}
+
+/** Where a window goes while all of a screen are shown side by side, in pixels of the screen. */
+export interface Spread { x: number; y: number; width: number; height: number; scale: number }
+const SPREAD_TOP = 40, SPREAD_GAP = 24, SPREAD_NAME = 24
+
+/** Every window smaller and none over another, in rows, as big as they can be; a window is never made bigger than it is. */
+export function exposeLayout(windows: SpaceWindow[], width: number, height: number): Map<string, Spread> {
+  const sizes = windows.map((window) => (window.full ? { w: width, h: height } : { w: (window.w / 100) * width, h: (window.h / 100) * height }))
+  let best = { columns: 1, area: -1 }
+  const cell = (columns: number) => ({ w: width / columns, h: (height - SPREAD_TOP) / Math.ceil(windows.length / columns) })
+  const scaleIn = (size: { w: number; h: number }, columns: number) => Math.max(0.05, Math.min(1, (cell(columns).w - SPREAD_GAP) / size.w, (cell(columns).h - SPREAD_GAP - SPREAD_NAME) / size.h))
+  for (let columns = 1; columns <= windows.length; columns++) {
+    const area = sizes.reduce((sum, size) => sum + size.w * size.h * scaleIn(size, columns) ** 2, 0)
+    if (area > best.area) best = { columns, area }
+  }
+  const { w, h } = cell(best.columns)
+  const rows = Math.ceil(windows.length / best.columns)
+  return new Map(windows.map((window, at) => {
+    const row = Math.floor(at / best.columns)
+    const inRow = row === rows - 1 ? windows.length - row * best.columns : best.columns   // a short last row is centred
+    const scale = scaleIn(sizes[at], best.columns)
+    const [wide, high] = [sizes[at].w * scale, sizes[at].h * scale]
+    return [window.id, { x: (width - inRow * w) / 2 + (at % best.columns) * w + (w - wide) / 2, y: SPREAD_TOP + row * h + (h - SPREAD_NAME - high) / 2, width: wide, height: high, scale }]
+  }))
 }

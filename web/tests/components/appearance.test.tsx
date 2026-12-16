@@ -100,6 +100,13 @@ describe('the big switches', () => {
     fireEvent.click(screen.getByRole('radio', { name: /^Spaces/ }))
     expect(heard.at(-1)).toMatchObject({ mapMode: false, spacesMode: true })
     expect(screen.getByRole('radio', { name: /^Spaces/ }).getAttribute('aria-checked')).toBe('true')
+    // Spaces has a dock to set up.
+    fireEvent.change(screen.getByLabelText('Dock side'), { target: { value: 'left' } })
+    fireEvent.change(screen.getByLabelText('A click on a kind of window'), { target: { value: 'thumbs' } })
+    fireEvent.change(screen.getByLabelText('New windows open'), { target: { value: 'cascade' } })
+    fireEvent.change(screen.getByLabelText('Peek delay'), { target: { value: '150' } })
+    fireEvent.click(screen.getByLabelText('Hide the dock until the mouse touches its edge'))
+    expect(heard.at(-1).dock).toEqual({ side: 'left', autoHide: false, click: 'thumbs', peekMs: 150, newWindows: 'cascade' })
     fireEvent.click(map)
     expect(map.getAttribute('aria-checked')).toBe('true')
     expect(heard.at(-1)).toMatchObject({ mapMode: true, spacesMode: false, visualAnswers: true })

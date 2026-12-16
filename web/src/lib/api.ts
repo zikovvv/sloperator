@@ -1,4 +1,4 @@
-import type { EngineKind, PRResult, Session } from '../../shared/types.ts'
+import type { EngineKind, PRResult, Session, TranscriptItem } from '../../shared/types.ts'
 import type { Artifact, ArtifactRun, Workspace } from '../../shared/spaces.ts'
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
@@ -255,6 +255,8 @@ export const api = {
   terminals: (worktreeID: string) => json<{ terminals: TerminalInfo[] }>(`/api/worktree/${worktreeID}/terminals`),
   openTerminal: (worktreeID: string, options: { ifNone?: boolean; login?: 'claude' | 'codex' } = {}) =>
     post(`/api/worktree/${worktreeID}/terminals`, options) as Promise<TerminalInfo>,
+  /** The last messages only, for a small window. */
+  transcriptEnd: (id: string) => json<TranscriptItem[]>(`/api/transcript/${id}?tail=12`),
   closeTerminal: (id: string) => json(`/api/terminal/${id}`, { method: 'DELETE' }),
   attention: (sessionID: string | null, focused: boolean) =>
     post('/api/attention', { sessionID, focused }),

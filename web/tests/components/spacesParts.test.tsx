@@ -349,7 +349,7 @@ describe('overviews', () => {
     const stage = document.body.appendChild(Object.assign(document.createElement('div'), { }))
     stage.dataset.testid = 'screen'
     Object.defineProperties(stage, { clientWidth: { value: 1000 }, clientHeight: { value: 500 } })
-    const { rerender } = render(<AllScreens workspace={workspace} current={0} titleOf={() => 'Board'} statusOf={() => 'asks'} {...handlers} />)
+    const { rerender } = render(<AllScreens workspace={workspace} current={0} titleOf={() => 'Board'} statusOf={() => 'asks'} liveOf={() => null} {...handlers} />)
     expect(screen.getAllByTitle('Board, needs you')).toHaveLength(2)
     const [first, second] = screen.getAllByTestId('screen-thumb')
     expect(first.parentElement!.style.getPropertyValue('--screen-shape')).toBe('2')   // a thumbnail has the screen's own shape
@@ -360,6 +360,9 @@ describe('overviews', () => {
     expect((within(second).getByTestId('window-chip') as HTMLElement).style.inset).toBe('0px')   // one that fills its screen fills its picture
     fireEvent.click(screen.getByRole('button', { name: 'Go to Runs' }))
     expect(handlers.onGo).toHaveBeenCalledWith(1)
+    for (const key of ['Enter', ' ', 'x']) fireEvent.keyDown(screen.getByRole('button', { name: 'Go to Screen 1' }), { key })
+    expect(handlers.onGo.mock.calls).toEqual([[1], [0], [0]])
+    handlers.onGo.mockClear(); handlers.onGo(1)
     // Its name renames it, a click that never goes anywhere (a real double-click would have left).
     fireEvent.click(within(second).getByText('2. Runs'))
     expect(handlers.onGo).toHaveBeenCalledTimes(1)
@@ -375,7 +378,7 @@ describe('overviews', () => {
     fireEvent.dragStart(within(second).getByText('2. Runs').parentElement!)
     fireEvent.drop(first)
     expect(handlers.onMoveScreen).toHaveBeenCalledWith('sc2', 0)
-    fireEvent.dragStart(within(first).getByText('1. Screen 1').parentElement!)
+    fireEvent.dragStart(screen.getByRole('button', { name: 'Go to Screen 1' }))   // or by its picture
     fireEvent.drop(first)
     fireEvent.drop(first)   // nothing dragged
     expect(handlers.onMoveScreen).toHaveBeenCalledTimes(1)
@@ -398,32 +401,34 @@ describe('overviews', () => {
     expect(handlers.onRemove).toHaveBeenCalledWith(workspace.screens[1])
     fireEvent.click(screen.getByRole('button', { name: 'Remove Screen 1' }))
     expect(handlers.onRemove).toHaveBeenLastCalledWith(workspace.screens[0])
-    rerender(<AllScreens workspace={{ ...workspace, screens: [workspace.screens[0]] }} current={0} titleOf={() => 'Board'} statusOf={() => 'idle'} {...handlers} />)
+    rerender(<AllScreens workspace={{ ...workspace, screens: [workspace.screens[0]] }} current={0} titleOf={() => 'Board'} statusOf={() => 'idle'} liveOf={() => null} {...handlers} />)
     expect(screen.queryByRole('button', { name: 'Remove Screen 1' })).toBeNull()   // never the last
   })
 
-  it('this screen: pick a window, drag to reorder, and say when there is nothing', async () => {
-    mockAPI()
-    const { Expose } = await import('../../src/components/spaces/Overviews.tsx')
-    const onPick = vi.fn(), onOrder = vi.fn()
-    const looks = { kindOf: () => 'artifact', statusOf: () => 'idle' as const, leaving: false, onGone: () => {} }
-    const windows = ['a', 'b', 'c'].map((id) => ({ id, kind: 'artifact' as const, ref: id, x: 1, y: 1, w: 20, h: 20 }))
-    const { rerender } = render(<Expose screen={{ id: 'sc1', title: 'Screen 1', windows }} titleOf={(window) => `T${window.id}`} previewOf={(window) => `P${window.id}`} onPick={onPick} onOrder={onOrder} {...looks} />)
-    const cards = () => screen.getAllByTestId('expose-card')
-    expect(cards().map((card) => card.textContent)).toEqual([' TaPa', ' TbPb', ' TcPc'])
-    fireEvent.click(cards()[1])
-    expect(onPick).toHaveBeenCalledWith('b')
-    fireEvent.dragOver(cards()[0])   // nothing dragged
-    fireEvent.dragStart(cards()[2])
-    expect(cards()[2].className).toContain('opacity-40')
-    fireEvent.dragOver(cards()[2])   // over itself
-    fireEvent.dragOver(cards()[0])
-    fireEvent.dragEnd(cards()[0])
-    expect(onOrder).toHaveBeenCalledWith(['c', 'a', 'b'])
-    rerender(<Expose screen={{ id: 'sc1', title: 'Screen 1', windows: windows.slice(0, 1) }} titleOf={() => ''} previewOf={() => ''} onPick={onPick} onOrder={onOrder} {...looks} />)
-    expect(cards()).toHaveLength(1)   // a window that went away is not shown
-    rerender(<Expose screen={{ id: 'sc1', title: 'Screen 1', windows: [] }} titleOf={() => ''} previewOf={() => ''} onPick={onPick} onOrder={onOrder} {...looks} />)
-    expect(screen.getByText(/No windows here yet/)).toBeTruthy()
+  it('fills the thumbnails with live windows one screen after another, the one we are on first', async () => {
+    vi.useFakeTimers()
+    try {
+      const screens = ['a', 'b', 'c'].map((id) => ({ id, title: id, windows: [{ id: `w${id}`, kind: 'usage' as const, ref: null, x: 0, y: 0, w: 50, h: 50 }] }))
+      const stage = document.body.appendChild(document.createElement('div'))
+      stage.dataset.testid = 'screen'
+      Object.defineProperties(stage, { clientWidth: { value: 1000 }, clientHeight: { value: 500 } })
+      const { AllScreens } = await import('../../src/components/spaces/Overviews.tsx')
+      const noop = () => {}
+      const { container, unmount } = render(<AllScreens workspace={{ id: 'ws', title: 'Main', screens } as any} current={1} titleOf={() => ''} kindOf={() => 'usage'} statusOf={() => 'idle'} liveOf={(window) => <i data-testid="live">{window.id}</i>} leaving={false}
+        onGone={noop} onGo={noop} onMoveWindow={noop} onAddScreen={noop} onRename={noop} onRemove={noop} onMoveScreen={noop} />)
+      const live = () => screen.getAllByTestId('live').map((element) => element.textContent)
+      expect(live()).toEqual(['wb'])
+      act(() => { vi.advanceTimersByTime(30) })
+      expect(live()).toHaveLength(2)
+      act(() => { vi.advanceTimersByTime(30) })
+      expect(live()).toEqual(['wa', 'wb', 'wc'])
+      // They are scaled to the thumbnail, also after the page was made wider.
+      const thumbs = container.querySelector<HTMLElement>('.spaces-thumbs')!
+      Object.defineProperty(container.querySelector('.spaces-mini')!, 'clientWidth', { value: 250 })
+      fireEvent(window, new Event('resize'))
+      expect(thumbs.style.getPropertyValue('--mini')).toBe('0.25')
+      unmount(); stage.remove()
+    } finally { vi.useRealTimers() }
   })
 })
 

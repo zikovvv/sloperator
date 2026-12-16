@@ -773,7 +773,7 @@ CONTROL_OPERATIONS.push(
     name: 'place_window',
     mapOnly: true,
     description: `Puts a window on a workspace screen, where it covers least of what is there; the person moves it from there. kind: ${WINDOW_KINDS.join(', ')}. `
-      + 'item is the session (session), artifact (artifact) or worktree (terminal, review) it shows; board, prs, usage and tasks need none. new_screen makes a screen with that title first.',
+      + 'item is the session (session), artifact (artifact) or worktree (terminal, review, files) it shows, or the http(s) address of a page (browser); the others need none: board, prs, usage, tasks, and the lists to pick from (sessions, worktrees, artifacts). new_screen makes a screen with that title first.',
     inputSchema: { type: 'object', required: ['kind'], properties: {
       workspace: SPACE, kind: { type: 'string', enum: WINDOW_KINDS }, item: text('What it shows.'), screen: SCREEN, new_screen: text('Title of a new screen to put it on.'),
     } },
@@ -783,14 +783,14 @@ CONTROL_OPERATIONS.push(
       const within = scope(context)
       const ref = kind === 'session' ? within.session(args.item).id
         : kind === 'artifact' ? artifactOf(context, args.item).id
-          : kind === 'terminal' || kind === 'review' ? within.worktree(args.item).id
+          : kind === 'terminal' || kind === 'review' || kind === 'files' ? within.worktree(args.item).id
             : kind === 'board' ? space.id : null
       let screen = given(args.new_screen) ? null : screenOf(space, args.screen)
       if (!screen) {
         space = (await context.call('POST', `/api/workspace/${space.id}/op`, { op: 'add_screen', title: given(args.new_screen) })).workspace
         screen = space.screens.at(-1)!
       }
-      const { workspace } = await context.call('POST', `/api/workspace/${space.id}/op`, { op: 'place', kind, ref, screenID: screen.id })
+      const { workspace } = await context.call('POST', `/api/workspace/${space.id}/op`, { op: 'place', kind, ref, screenID: screen.id, ...(kind === 'browser' ? { url: given(args.item) } : {}) })
       return { workspace: workspace.id, screen: screen.title, windows: (workspace as Space).screens.find((entry) => entry.id === screen!.id)!.windows.length }
     },
   },

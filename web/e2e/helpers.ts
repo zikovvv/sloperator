@@ -104,3 +104,14 @@ export async function expandMain(page: Page) {
     .getByRole('button', { name: 'Expand worktree' })
   if (await chevron.count()) await chevron.click()
 }
+
+/** A button in the dock of Spaces: the mouse touches the bottom edge, then goes to it. */
+export async function fromDock(page: Page, name: string | RegExp, press: 'left' | 'right' | 'hover' = 'left') {
+  const { width, height } = page.viewportSize()!
+  await page.mouse.move(width / 2, height - 60)
+  await page.mouse.move(width / 2, height - 2, { steps: 4 })
+  await expect(page.getByTestId('dock-edge')).toHaveAttribute('data-shown', 'true')
+  const button = page.getByTestId('dock').getByRole('button', { name, exact: typeof name === 'string' })
+  if (press === 'hover') await button.hover()
+  else await button.click({ button: press })
+}

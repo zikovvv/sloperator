@@ -110,6 +110,7 @@ describe('a project\'s Claude Code conversations', () => {
     const side = (await appState()).worktrees.filter((entry: any) => entry.path === checkout)
     expect(side).toMatchObject([{ id: sessions[1].worktreeID, branch: 'side', isMain: false, group: null }])
     expect((await json(await h.get(`/api/transcript/${sessions[0].id}`))).map((item: any) => item.text)).toEqual(['Which pods are still running?'])
+    expect((await json(await h.get(`/api/transcript/${sessions[0].id}?tail=0`)))).toHaveLength(1)
     expect((await json(await h.get('/api/tasks'))).tasks).toEqual([])
     const listed = (await json(await h.get(`/api/claude-sessions?project=${projectID}`))).sessions
     expect(listed.find((entry: any) => entry.id === here).broughtIn).toBe(true)
@@ -175,7 +176,10 @@ describe('a manager arranging its workspace', () => {
     await arrange({ action: 'send_window', window: 'Manager · Main', screen: 'Training' })
     expect(await windows(1)).toMatchObject([{ kind: 'session', ref: workspace.managerID }])
     await run('place_window', { workspace: workspace.id, kind: 'usage', screen: 'Training' })
+    await run('place_window', { workspace: workspace.id, kind: 'browser', item: 'http://localhost:4000', screen: 'Training' })
     await arrange({ action: 'close_window', window: 'usage' })
+    expect(await windows(1)).toMatchObject([{ kind: 'session' }, { kind: 'browser', url: 'http://localhost:4000/' }])
+    await arrange({ action: 'close_window', window: 'browser' })
     expect(await windows(1)).toHaveLength(1)
     await arrange({ action: 'remove_screen', screen: 2 })
     expect((await spaces())[0].screens).toHaveLength(1)

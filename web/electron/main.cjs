@@ -1,7 +1,7 @@
 // Electron shell: a real .app window whose contents are the React UI.
 // The agent server runs inside this process, so there is one process tree and quitting the
 // window takes every spawned agent with it.
-const { app, BrowserWindow, Notification, shell, Menu } = require('electron')
+const { app, BrowserWindow, Notification, shell, Menu, session } = require('electron')
 const path = require('node:path')
 const net = require('node:net')
 
@@ -54,7 +54,26 @@ async function createWindow() {
     backgroundColor: '#0b0d12',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 14 },
-    webPreferences: { contextIsolation: true, nodeIntegration: false },
+    webPreferences: { contextIsolation: true, nodeIntegration: false, webviewTag: true },
+  })
+
+  // A browser window inside the app: web pages only, with nothing of the app or of Node in them, and cookies of their own.
+  // Electron grants every permission nobody decides on: no microphone, camera or place for a page in there.
+  const pages = session.fromPartition('persist:browser')
+  pages.setPermissionRequestHandler((_page, _permission, decide) => decide(false))
+  pages.setPermissionCheckHandler(() => false)
+  window.webContents.on('will-attach-webview', (event, preferences, params) => {
+    delete preferences.preload
+    Object.assign(preferences, { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true })
+    params.partition = 'persist:browser'
+    if (!/^https?:\/\//i.test(params.src)) event.preventDefault()
+  })
+  window.webContents.on('did-attach-webview', (_event, page) => {
+    page.setWindowOpenHandler(({ url: target }) => {
+      if (/^https?:\/\//.test(target)) shell.openExternal(target)
+      return { action: 'deny' }
+    })
+    page.on('will-navigate', (event, target) => { if (!/^https?:\/\//.test(target)) event.preventDefault() })
   })
 
   // Links to real websites belong in the browser, not in this window.

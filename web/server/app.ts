@@ -35,6 +35,7 @@ import { allowedRoots, fetchSiteIsAllowed, hostIsLocal, isInsideAny, originIsAll
 import { approvalRule, sameRequest } from '../shared/approvals.ts'
 import { approveTool, askUserAnswer, handleMCP, PermissionBroker, PROMPT_SERVER, renameTool, type MCPTool } from './permissions.ts'
 import { CONTROL_OPERATIONS, runControl, type ControlContext } from './control.ts'
+import { dockOf } from '../shared/spaces.ts'
 import { mountSpaces, workspacePrompt } from './spaces.ts'
 import { stopAllRuns } from './artifacts.ts'
 import { parseScene, type Scene } from '../shared/scene.ts'
@@ -770,7 +771,8 @@ export async function startServer(options: ServerOptions) {
   })
 
   app.get('/api/transcript/:id', (request, response) => {
-    response.json(transcripts.get(request.params.id) ?? [])
+    const tail = Number(request.query.tail)
+    response.json((transcripts.get(request.params.id) ?? []).slice(tail > 0 ? -tail : 0))
   })
 
   app.post('/api/session/:id/send', async (request, response) => {
@@ -2381,6 +2383,7 @@ export async function startServer(options: ServerOptions) {
 
   app.put('/api/settings', (request, response) => {
     state.settings = { ...state.settings, ...(request.body) }
+    state.settings.dock = dockOf(state.settings.dock)
     saveState(state)
     pushState()
     response.json(state.settings)
@@ -2398,10 +2401,10 @@ export async function startServer(options: ServerOptions) {
 
   // Each terminal socket attaches to one pty; the shell itself outlives page reloads.
   terminalSockets.on('connection', (socket, request) => {
-    const id = new URL(String(request.url), 'http://localhost').searchParams.get('id') ?? ''
-    const handle = getTerminal(id)
+    const query = new URL(String(request.url), 'http://localhost').searchParams
+    const handle = getTerminal(query.get('id') ?? '')
     if (!handle) { socket.close(4004, 'no such terminal'); return }
-    if (handle.scrollback) socket.send(handle.scrollback)
+    if (handle.scrollback) socket.send(handle.scrollback.slice(query.has('tail') ? -8000 : 0))
     const subscription = handle.process.onData((chunk) => socket.send(chunk, ignoreSendError))
     const exit = handle.process.onExit(({ exitCode }) => {
       socket.send(`\r\n[process exited with code ${exitCode}]\r\n`, ignoreSendError)

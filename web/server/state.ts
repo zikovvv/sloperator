@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Project, Session, Stack, TranscriptItem, Worktree } from '../shared/types.ts'
 import type { Board } from '../shared/board.ts'
-import type { Artifact, Workspace } from '../shared/spaces.ts'
+import { dockOf, type Artifact, type DockSettings, type Workspace } from '../shared/spaces.ts'
 
 /** The same directory the native app used, so existing projects and sessions carry over. */
 function defaultRoot(): string {
@@ -51,6 +51,7 @@ export interface AppSettings {
   spacesMode: boolean
   /** Claude is told to answer in tables, diagrams and one-line elements. */
   visualAnswers: boolean
+  dock: DockSettings
 }
 
 export interface AppState {
@@ -91,6 +92,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   mapMode: false,
   spacesMode: false,
   visualAnswers: false,
+  dock: dockOf(null),
 }
 
 /** Missing keys fall back to defaults — never throw away someone's whole state file. */
@@ -176,6 +178,7 @@ export function loadState(): AppState {
         ...DEFAULT_SETTINGS,
         ...(raw.settings ?? {}),
         sessionDefaults: normalizeDefaults(raw.settings?.sessionDefaults),
+        dock: dockOf(raw.settings?.dock),
         codexPricing: { ...DEFAULT_SETTINGS.codexPricing, ...(raw.settings?.codexPricing ?? {}) },
         claudePricing: Object.fromEntries(Object.entries(DEFAULT_CLAUDE_PRICING).map(([model, rates]) =>
           [model, { ...rates, ...(raw.settings?.claudePricing?.[model] ?? {}) }])),

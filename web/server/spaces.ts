@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { ServerEvent, Session, Worktree } from '../shared/types.ts'
 import {
-  addScreen, fillScreen, ARTIFACT_VIEWS, boardText, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow, pruneWorkspace,
+  addScreen, fillScreen, browseWindow, pageAddress, ARTIFACT_VIEWS, boardText, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow, pruneWorkspace,
   raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, setCard, setWindowRect, WINDOW_KINDS, WORKSPACE_COLORS,
   type Artifact, type ArtifactRun, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
 } from '../shared/spaces.ts'
@@ -247,7 +247,15 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
           const kind = body.kind as WindowKind
           if (!WINDOW_KINDS.includes(kind)) return fail(response, 400, `kind is one of ${WINDOW_KINDS.join(', ')}`)
           const screen = workspace.screens.find((entry) => entry.id === body.screenID) ?? workspace.screens[0]
-          next = placeWindow(workspace, screen.id, { id: crypto.randomUUID(), kind, ref: body.ref == null ? null : String(body.ref) }, body.w ? rect() : undefined)
+          // Every browser window is one of its own; anything else is found again by what it shows.
+          const ref = body.ref == null ? (kind === 'browser' ? crypto.randomUUID() : null) : String(body.ref)
+          next = placeWindow(workspace, screen.id, { id: crypto.randomUUID(), kind, ref, ...(kind === 'browser' && pageAddress(body.url) ? { url: pageAddress(body.url)! } : {}) }, body.w ? rect() : undefined)
+          break
+        }
+        case 'browse': {
+          const url = pageAddress(body.url)
+          if (!url) return fail(response, 400, 'url is an http or https address.')
+          next = browseWindow(workspace, id, url)
           break
         }
         case 'move_window': next = setWindowRect(workspace, id, rect()); break

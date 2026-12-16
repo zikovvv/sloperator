@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { Screen, SpaceWindow, Workspace } from '../../../shared/spaces.ts'
 import { OverviewFrame } from './OverviewFrame.tsx'
 import { WindowIcon, type WindowStatus } from './WindowIcon.tsx'
@@ -6,13 +6,26 @@ import { WindowIcon, type WindowStatus } from './WindowIcon.tsx'
 /** How an overview comes and goes. */
 interface Shown { leaving: boolean; onGone: () => void }
 
-/** Every screen of the workspace as a thumbnail: go to one, drag a window onto another, add, rename, reorder or remove screens. */
-export function AllScreens({ workspace, current, titleOf, kindOf, statusOf, leaving, onGone, onGo, onMoveWindow, onAddScreen, onRename, onRemove, onMoveScreen }: Shown & {
+/** Counts up to `count`, one a moment: many screens are filled one after another, so the page answers in between. */
+function useSteps(count: number): number {
+  const [at, setAt] = useState(1)
+  useEffect(() => {
+    if (at >= count) return
+    const timer = setTimeout(() => setAt(at + 1), 30)
+    return () => clearTimeout(timer)
+  }, [at, count])
+  return at
+}
+
+/** Every screen of the workspace as a thumbnail with its windows live in it: go to one, drag a window onto another, add, rename, reorder or remove screens. */
+export function AllScreens({ workspace, current, titleOf, kindOf, statusOf, liveOf, leaving, onGone, onGo, onMoveWindow, onAddScreen, onRename, onRemove, onMoveScreen }: Shown & {
   workspace: Workspace
   current: number
   titleOf: (window: SpaceWindow) => string
   kindOf: (window: SpaceWindow) => string
   statusOf: (window: SpaceWindow) => WindowStatus
+  /** What a window shows, small. */
+  liveOf: (window: SpaceWindow) => ReactNode
   onGo: (index: number) => void
   onMoveWindow: (windowID: string, screenID: string) => void
   onAddScreen: () => void
@@ -25,10 +38,17 @@ export function AllScreens({ workspace, current, titleOf, kindOf, statusOf, leav
   const [renaming, setRenaming] = useState<string | null>(null)
   // A thumbnail has the shape of the screen, so that zooming into it ends where the screen is.
   const thumbs = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
+  const fit = () => {
     const stage = document.querySelector<HTMLElement>('[data-testid="screen"]')
-    if (stage?.clientHeight) thumbs.current!.style.setProperty('--screen-shape', String(stage.clientWidth / stage.clientHeight))
-  })
+    if (!stage?.clientHeight) return
+    thumbs.current!.style.setProperty('--screen-shape', String(stage.clientWidth / stage.clientHeight))
+    thumbs.current!.style.setProperty('--mini', String(thumbs.current!.querySelector('.spaces-mini')!.clientWidth / stage.clientWidth))
+  }
+  useLayoutEffect(fit)
+  useEffect(() => { window.addEventListener('resize', fit); return () => window.removeEventListener('resize', fit) }, [])
+  // The one we came from first, then its neighbours.
+  const filled = useSteps(workspace.screens.length)
+  const nearest = workspace.screens.map((_, index) => index).sort((a, b) => Math.abs(a - current) - Math.abs(b - current)).slice(0, filled)
   const drop = (screen: Screen, index: number) => {
     setOver(null)
     if (dragging?.kind === 'window') onMoveWindow(dragging.id, screen.id)
@@ -37,16 +57,18 @@ export function AllScreens({ workspace, current, titleOf, kindOf, statusOf, leav
   }
   return (
     <OverviewFrame label="All screens" testID="all-screens" leaving={leaving} onGone={onGone} title={`All screens · ${workspace.title}`}
-                   hint="Click a screen to go there. Drag a window onto another screen to move it, or a screen's name to reorder. ⌥←/→ past the ends adds a screen, ⌥⌫ removes the one outlined, ⌥↓ or Esc closes this.">
-      <div className="spaces-thumbs" ref={thumbs}>
+                   hint="Click a screen to go there. Drag a window onto another screen to move it, or a screen to reorder. ⌥←/→ past the ends adds a screen, ⌥⌫ removes the one outlined, ⌥↑ or Esc closes this.">
+      <div className="spaces-thumbs" ref={thumbs} style={{ gridTemplateColumns: `repeat(${Math.max(3, Math.ceil(Math.sqrt(workspace.screens.length + 1)))}, minmax(0, 1fr))` }}>
         {workspace.screens.map((screen, index) => (
           <div key={screen.id} className={`spaces-thumb ${index === current ? 'spaces-thumb-current' : ''} ${over === screen.id ? 'spaces-thumb-over' : ''}`} data-testid="screen-thumb"
                onDragOver={(event) => { event.preventDefault(); setOver(screen.id) }} onDragLeave={() => setOver(null)} onDrop={() => drop(screen, index)}>
-            <button className="spaces-mini" data-zoom={index === current ? 'here' : undefined} aria-label={`Go to ${screen.title}`} onClick={() => onGo(index)}>
+            {/* Not a button element: a live board in it has buttons of its own. */}
+            <div className="spaces-mini" role="button" tabIndex={0} data-zoom={index === current ? 'here' : undefined} aria-label={`Go to ${screen.title}`} draggable onDragStart={() => setDragging({ kind: 'screen', id: screen.id })} onClick={() => onGo(index)}
+                 onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onGo(index) } }}>
               {screen.windows.map((window) => (
                 <span key={window.id} draggable data-testid="window-chip" className={statusOf(window) === 'asks' ? 'spaces-mini-asks' : undefined} onDragStart={(event) => { event.stopPropagation(); setDragging({ kind: 'window', id: window.id }) }}
-                      style={window.full ? { inset: 0 } : { left: `${window.x}%`, top: `${window.y}%`, width: `${window.w}%`, height: `${window.h}%` }}><WindowIcon kind={kindOf(window)} status={statusOf(window)} size={12} />{titleOf(window)}</span>))}
-            </button>
+                      style={window.full ? { inset: 0 } : { left: `${window.x}%`, top: `${window.y}%`, width: `${window.w}%`, height: `${window.h}%` }}><em><WindowIcon kind={kindOf(window)} status={statusOf(window)} size={12} />{titleOf(window)}</em><span>{nearest.includes(index) && liveOf(window)}</span></span>))}
+            </div>
             <div className="spaces-thumb-name" draggable={renaming !== screen.id} onDragStart={() => setDragging({ kind: 'screen', id: screen.id })}>
               {renaming === screen.id ? (
                 <input autoFocus className="map-rename" aria-label="Screen name" defaultValue={screen.title}
@@ -60,41 +82,6 @@ export function AllScreens({ workspace, current, titleOf, kindOf, statusOf, leav
             </div>
           </div>))}
         <button className="spaces-thumb spaces-thumb-add" onClick={onAddScreen}>+ New screen</button>
-      </div>
-    </OverviewFrame>)
-}
-
-/** This screen's windows side by side, in stacking order: click one to bring it to the front, drag to change the order. */
-export function Expose({ screen, titleOf, kindOf, statusOf, previewOf, leaving, onGone, onPick, onOrder }: Shown & {
-  screen: Screen
-  titleOf: (window: SpaceWindow) => string
-  kindOf: (window: SpaceWindow) => string
-  statusOf: (window: SpaceWindow) => WindowStatus
-  previewOf: (window: SpaceWindow) => string
-  onPick: (windowID: string) => void
-  onOrder: (ids: string[]) => void
-}) {
-  const [order, setOrder] = useState(screen.windows.map((window) => window.id))
-  const [dragging, setDragging] = useState<string | null>(null)
-  const windows = order.map((id) => screen.windows.find((window) => window.id === id)).filter((window): window is SpaceWindow => !!window)
-  const over = (target: string) => {
-    if (!dragging || dragging === target) return
-    const next = order.filter((id) => id !== dragging)
-    next.splice(next.indexOf(target), 0, dragging)
-    setOrder(next)
-  }
-  return (
-    <OverviewFrame label="Windows on this screen" testID="expose" leaving={leaving} onGone={onGone} title={screen.title}
-                   hint="Click a window to bring it to the front. Drag to change which is on top: the last one is.">
-      {!windows.length && <p className="text-ink-500">No windows here yet. Use the tabs above to put something on this screen.</p>}
-      <div className="spaces-expose">
-        {windows.map((window) => (
-          <button key={window.id} className={`spaces-expose-card ${dragging === window.id ? 'opacity-40' : ''}`} draggable data-testid="expose-card"
-                  onDragStart={() => setDragging(window.id)} onDragOver={(event) => { event.preventDefault(); over(window.id) }}
-                  onDragEnd={() => { setDragging(null); onOrder(order) }} onClick={() => onPick(window.id)}>
-            <b><WindowIcon kind={kindOf(window)} status={statusOf(window)} /> {titleOf(window)}</b>
-            <span className="spaces-expose-preview">{previewOf(window)}</span>
-          </button>))}
       </div>
     </OverviewFrame>)
 }

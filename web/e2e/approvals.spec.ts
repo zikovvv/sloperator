@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, state } from './helpers.ts'
+import { resetState, collectCoverage, open, state, fromDock } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => { await resetState(page) })
 test.afterEach(async ({ page }) => {
@@ -95,13 +95,13 @@ test('the Sessions list only shows: clicking another workspace\'s manager moves 
   const before = await belongs()
   const picker = page.getByTestId('picker')
   for (let click = 0; click < 3; click++) {
-    await page.getByRole('button', { name: /^Sessions/ }).click()
+    await fromDock(page, 'Sessions')
     await expect(picker.getByRole('group', { name: 'Infra' }).getByTestId('session-row')).toHaveCount(1)
     const row = picker.getByRole('group', { name: 'Main' }).getByTestId('session-row')
     await expect(row).toContainText('no messages yet')
     await expect(row.getByRole('button', { name: /Move/ })).toHaveCount(0)
     await row.getByRole('menuitem').click()
-    await expect(picker).toHaveCount(0)
+    await expect(picker).toHaveCount(1)   // a window like any other: it stays, behind what was opened
   }
   const shown = windowOf(page, 'Manager · Main')
   await expect(shown).toHaveCount(1)
@@ -114,7 +114,7 @@ test('the Sessions list only shows: clicking another workspace\'s manager moves 
   // Moving is its own button, and only for a session that manages nothing.
   const main = (await state(page)).worktrees.find((entry: any) => entry.isMain)
   const loose = await page.evaluate(async (id) => (await (await fetch(`/api/worktree/${id}/session`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json()).id, main.id)
-  await page.getByRole('button', { name: /^Sessions/ }).click()
+  await fromDock(page, 'Sessions')
   await picker.getByRole('button', { name: /Not in a workspace \(1\)/ }).click()
   await picker.getByRole('button', { name: /^Move .* here$/ }).click()
   await expect(picker.getByRole('group', { name: 'Infra' }).getByTestId('session-row')).toHaveCount(2)

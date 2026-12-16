@@ -16,6 +16,13 @@ const KINDS: Record<string, { color: string; name: string; draw: ReactNode }> = 
   review: { color: '#e5c07b', name: 'Review', draw: <path d="M6 3h8l5 5v13H6zM12.500 9v6M9.500 12h6M9.500 18h6" /> },
   prs: { color: '#56b6c2', name: 'Pull requests', draw: <><circle cx="6" cy="5" r="2.300" /><circle cx="6" cy="19" r="2.300" /><circle cx="18" cy="19" r="2.300" /><path d="M6 7.300v9.400M18 16.700V10a4 4 0 0 0-4-4h-3l2.500-2.500M11 6l2.500 2.500" /></> },
   usage: { color: '#e06c75', name: 'Usage', draw: <path d="M4 18a8.500 8.500 0 1 1 16 0M12 15l4-5" /> },
+  sessions: { color: '#e08a45', name: 'Sessions', draw: <path d="M3 4h12v8H9l-3 3v-3H3zM18 9h3v8h-2v3l-3-3h-5v-2" /> },
+  worktrees: { color: '#6fbf73', name: 'Worktrees', draw: <><circle cx="6" cy="5" r="2.300" /><circle cx="6" cy="19" r="2.300" /><circle cx="18" cy="8" r="2.300" /><path d="M6 7.300v9.400M18 10.300c0 4-6 3-12 5" /></> },
+  artifacts: { color: '#b98be0', name: 'Artifacts', draw: <><rect x="3" y="3" width="8" height="8" rx="1.500" /><rect x="13" y="3" width="8" height="8" rx="1.500" /><rect x="3" y="13" width="8" height="8" rx="1.500" /><rect x="13" y="13" width="8" height="8" rx="1.500" /></> },
+  files: { color: '#e5c07b', name: 'Files', draw: <path d="M3 6h6l2 2.500h10V19H3z" /> },
+  browser: { color: '#6aa2dc', name: 'Browser', draw: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></> },
+  git: { color: '#56b6c2', name: 'Git', draw: <><circle cx="6" cy="5" r="2.300" /><circle cx="6" cy="19" r="2.300" /><circle cx="18" cy="19" r="2.300" /><path d="M6 7.300v9.400M18 16.700V10a4 4 0 0 0-4-4h-3l2.500-2.500M11 6l2.500 2.500" /></> },
+  settings: { color: '#9aa7b8', name: 'Settings', draw: <><circle cx="12" cy="12" r="3" /><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3M5.300 5.300l2.100 2.100M16.600 16.600l2.100 2.100M5.300 18.700l2.100-2.100M16.600 7.400l2.100-2.100" /></> },
   tasks: { color: '#9aa7b8', name: 'Tasks', draw: <path d="M3.500 6l1.500 1.500L8 4.500M3.500 12.500L5 14l3-3M3.500 19L5 20.500l3-3M11 6h10M11 12.500h10M11 19h10" /> },
 }
 

@@ -793,7 +793,7 @@ describe('Spaces', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Full view' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Back to the workspace' }))
     await waitFor(() => expect(screen.queryByTestId('map-window')).toBeNull())
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Settings' })[0])
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy())
     fireEvent.keyDown(window, { key: 'Escape' })
     fireEvent.click(screen.getByRole('button', { name: 'Projects' }))

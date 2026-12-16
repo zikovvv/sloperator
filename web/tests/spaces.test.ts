@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  addScreen, boardText, clampRect, findWindow, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow, pruneWorkspace, raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, setCard, setWindowRect, type Workspace, resizeRect, fillScreen,
+  addScreen, boardText, clampRect, findWindow, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow, pruneWorkspace, raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, setCard, setWindowRect, type Workspace, resizeRect, fillScreen, exposeLayout,
 } from '../shared/spaces.ts'
 
 const fresh = () => newWorkspace('w1', 'p1', 'GPU training', '#e08a45', 100)
@@ -160,7 +160,7 @@ describe('pruning', () => {
   const alive = { sessions: new Set(['s1']), artifacts: new Set(['r1']), worktrees: new Set(['t1']) }
   it('drops windows, the manager and card owners that are gone, and is a no-op otherwise', () => {
     let workspace = fresh()
-    for (const [id, kind, ref] of [['a', 'session', 's1'], ['b', 'session', 's2'], ['c', 'artifact', 'r1'], ['d', 'artifact', null], ['e', 'terminal', 't1'], ['f', 'review', 't2'], ['g', 'prs', null]] as const) {
+    for (const [id, kind, ref] of [['a', 'session', 's1'], ['b', 'session', 's2'], ['c', 'artifact', 'r1'], ['d', 'artifact', null], ['e', 'terminal', 't1'], ['f', 'review', 't2'], ['h', 'files', 't2'], ['g', 'prs', null]] as const) {
       workspace = placeWindow(workspace, screen1, { id, kind, ref })
     }
     workspace = { ...setCard(setCard(workspace, { title: 'x', sessionID: 's2' }, 'p', 1, 'c1').workspace, { title: 'y', sessionID: 's1' }, 'p', 1, 'c2').workspace, managerID: 's2' }
@@ -207,5 +207,20 @@ describe('sizes of a window', () => {
     expect(filled.screens[0].windows.at(-1)).toEqual({ id: 'a', kind: 'usage', ref: null, x: 7, y: 9, w: 33, h: 44, full: true })
     expect(fillScreen(filled, 'a', false).screens[0].windows.at(-1)).toEqual(before.screens[0].windows[0])
     expect(setWindowRect(filled, 'a', from).screens[0].windows.at(-1)).toEqual({ id: 'a', kind: 'usage', ref: null, ...from })   // an agent places it: no longer full
+  })
+  it('side by side every window is whole, none over another, none bigger than it is', () => {
+    const win = (id: string, w: number, h: number, full = false) => ({ id, kind: 'usage' as const, ref: null, x: 0, y: 0, w, h, ...(full && { full }) })
+    expect(exposeLayout([], 1000, 800).size).toBe(0)
+    const one = exposeLayout([win('a', 20, 20)], 1000, 800).get('a')!
+    expect(one).toMatchObject({ scale: 1, width: 200, height: 160, x: 400 })
+    for (const count of [2, 3, 5, 12]) {
+      const windows = Array.from({ length: count }, (_, at) => win(`w${at}`, 30 + at * 5, 40, at === 0))
+      const places = [...exposeLayout(windows, 1400, 800).values()]
+      for (const [at, a] of places.entries()) {
+        expect(a.scale).toBeLessThanOrEqual(1)
+        expect(a.x >= 0 && a.y >= 40 && a.x + a.width <= 1400 && a.y + a.height + 24 <= 800).toBe(true)
+        for (const b of places.slice(at + 1)) expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height + 24 <= b.y || b.y + b.height + 24 <= a.y).toBe(true)
+      }
+    }
   })
 })

@@ -15,7 +15,8 @@ Project
      ├─ cards             (kanban: to do / doing / review / done; each may belong to a session)
      ├─ artifacts         (live panels: a shell command the server re-runs, or content an agent writes)
      └─ screens[]         (ordered; each holds windows)
-          └─ window       (session | board | artifact | terminal | review | prs | usage | tasks)
+          └─ window       (session | board | artifact | terminal | review | files | browser | prs | usage |
+                           tasks, and the lists to pick from: sessions | worktrees | artifacts)
                            placed in % of the screen; array order is stacking order
 ```
 
@@ -61,9 +62,10 @@ good; `useKeptValue` for what only a reload should bring back. After a server re
 | ⌥← / ⌥→ | previous / next screen; past the first or last one, a new screen there (not while the key is held down) |
 | ⌥⌫ | remove this screen: its windows go to the one on its left, or on its right if it was the first |
 | ⌥1..9 | screen N |
-| ⌥↑ | all screens; drag a window chip onto another screen |
-| ⌥↓ | back from all screens; otherwise this screen's windows side by side |
-| Esc | close an overview |
+| ⌥↑ | all screens, again to close; drag a window onto another screen, or a screen to another place |
+| ⌥↓ | this screen's windows side by side, again to put them back |
+| ⌥D | the dock, with the keys in it: Tab walks, Enter opens, Esc puts it away |
+| Esc | close an overview, or a list to pick from (sessions, worktrees, artifacts) that is in front |
 
 The same keys work in the all-screens view. The `+` at the left and right edge of a screen adds one there.
 
@@ -72,6 +74,25 @@ Screens slide, however they are switched: to a higher one the row moves left, to
 ends. Nothing slides under an overview, from a removed screen, or with the system's reduced motion on.
 An overview zooms out of the screen and back into the one chosen (`OverviewFrame.tsx`, one transform and
 one opacity, 240 ms); its thumbnails have the screen's own shape so the zoom ends exactly on it.
+
+## The dock
+
+It waits behind the bottom edge (or the left or right one: Settings) and slides in when the mouse touches it; not
+while something is dragged or typed, and it never takes the keyboard. Left: apps, each opened as a window. Middle:
+new session, terminal, browser window, artifact. Right: the open windows of the workspace by kind, with how many
+and the most pressing status. A click on a kind goes to the one used last, on whatever screen it is; again within
+four seconds, the one before. Resting on it, holding ⌥, or a right click lists them.
+
+A browser window shows web pages: an `<iframe>` in the browser, where a site may refuse to be framed, a `<webview>`
+of its own partition in the desktop app. A page of the app's own origin gets no access to it.
+
+## Windows drawn small
+
+⌥↓ draws nothing: `useExpose` moves and scales the windows themselves, so they stay live. Windows of other
+screens are not mounted; the dock's list and the all-screens view draw them with `WindowThumb`, fed lightly: the
+end of a chat (`/api/transcript/:id?tail=`), the end of a terminal (`/terminal?tail=1`, which never sizes the
+shell), the real board and artifact. Reviews, pull requests, usage, tasks and files are an icon there: each of
+those live would be an editor or a round of requests.
 
 ## Windows
 

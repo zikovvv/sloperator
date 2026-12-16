@@ -92,7 +92,7 @@ describe('api wrappers', () => {
     await api.branches('/r'); await api.file('/f'); await api.infra('skills'); await api.infraFile('/f'); await api.saveInfraFile('/f', 'x', 1)
     await api.skills(); await api.usage('claude'); await api.planUsage('codex'); await api.prs('p'); await api.prComments('p'); await api.reviewPR('p', 1, 't'); await api.autofixPR('p', 1, 't')
     await api.lspStatus('/f.py'); await api.definition('/w', '/f', 0, 0); await api.hover('/w', '/f', 0, 0); await api.settings(); await api.saveSettings({ a: 1 })
-    await api.tasks(); await api.killProcess(1); await api.terminals('w'); await api.openTerminal('w'); await api.openTerminal('w', { ifNone: true }); await api.closeTerminal('t')
+    await api.tasks(); await api.killProcess(1); await api.terminals('w'); await api.openTerminal('w'); await api.openTerminal('w', { ifNone: true }); await api.closeTerminal('t'); await api.transcriptEnd('s')
     await api.attention('s', true); await api.draft('s'); await api.saveDraft('s', 'd'); await api.voiceStatus(); await api.transcribe(new Blob(['x']))
     const methods = calls.map((call) => `${call.init?.method ?? 'GET'} ${call.url.replace(/\?.*/, '')}`)
     expect(methods).toContain('DELETE /api/session/s'); expect(methods).toContain('PATCH /api/worktree/w'); expect(methods).toContain('PUT /api/settings')

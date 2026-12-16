@@ -1,3 +1,4 @@
+import { dockOf, type DockSettings } from '../../shared/spaces.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStoredValue } from '../lib/resizable.ts'
 import { applyAppearance, DEFAULT_APPEARANCE, FONTS, THEMES, type Appearance } from '../lib/theme.ts'
@@ -250,6 +251,34 @@ function AppearanceSettings() {
   )
 }
 
+/** How the dock of Spaces behaves. */
+function DockSettingsRow({ dock, onChange }: { dock: DockSettings; onChange: (change: Partial<DockSettings>) => void }) {
+  const pick = <K extends 'side' | 'click' | 'newWindows'>(key: K, label: string, options: Array<[DockSettings[K], string]>) => (
+    <label className="block">
+      <span className="label">{label}</span>
+      <select className="field mt-1" aria-label={label} value={dock[key]} onChange={(event) => onChange({ [key]: event.target.value } as Partial<DockSettings>)}>
+        {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+      </select>
+    </label>)
+  return (
+    <div className="mb-4">
+      <div className="label">Dock</div>
+      <div className="mt-1 grid grid-cols-2 gap-3">
+        {pick('side', 'Dock side', [['bottom', 'Bottom'], ['left', 'Left'], ['right', 'Right']])}
+        {pick('click', 'A click on a kind of window', [['cycle', 'Goes to the last one used, then the one before'], ['thumbs', 'Lists them with what they show']])}
+        {pick('newWindows', 'New windows open', [['free', 'In the free part of this screen'], ['cascade', 'A step from the window in front'], ['screen', 'On a new screen of their own']])}
+        <label className="block">
+          <span className="label">List a kind's windows after {dock.peekMs} ms on it</span>
+          <input className="mt-2 w-full" type="range" min={0} max={1500} step={50} aria-label="Peek delay" value={dock.peekMs} onChange={(event) => onChange({ peekMs: Number(event.target.value) })} />
+        </label>
+        <label className="col-span-2 flex cursor-pointer items-center gap-2 text-[12px] text-ink-300">
+          <input type="checkbox" aria-label="Hide the dock until the mouse touches its edge" checked={dock.autoHide} onChange={(event) => onChange({ autoHide: event.target.checked })} />
+          Hide the dock until the mouse touches its edge. Holding ⌥ over a kind lists its windows at once.
+        </label>
+      </div>
+    </div>)
+}
+
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   useEscape(onClose)
   const [settings, setSettings] = useState<any>(null)
@@ -303,6 +332,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               <span><span className="block text-[13px] font-semibold">{title}</span><span className="block text-[11px] text-ink-400">{hint}</span></span>
             </label>))}
         </div>
+
+        {settings.spacesMode && <DockSettingsRow dock={dockOf(settings.dock)} onChange={(change) => save({ dock: { ...dockOf(settings.dock), ...change } })} />}
 
         <AppearanceSettings />
 

@@ -29,12 +29,14 @@ test('screens are added at the edges and past the ends, by keys and in the overv
   await page.keyboard.press('Alt+ArrowLeft')
   await expect(main(page)).toHaveAttribute('aria-label', 'Screen 3')
   expect((await screens(page)).map((screen) => screen.title)).toEqual(['Screen 3', 'Screen 1', 'Screen 2'])
-  // In the overview: past the last one, and ⌥↓ goes back to the screen, not into another overview.
+  // In the overview: past the last one. ⌥↓ goes into the windows of the outlined screen, again back to it.
   await page.keyboard.press('Alt+ArrowUp')
   for (const expected of ['Screen 1', 'Screen 2', 'Screen 4']) {
     await page.keyboard.press('Alt+ArrowRight')
     await expect(page.locator('.spaces-thumb-current')).toContainText(expected)
   }
+  await page.keyboard.press('Alt+ArrowDown')
+  await expect(page.getByTestId('expose')).toBeVisible()
   await page.keyboard.press('Alt+ArrowDown')
   await expect(page.getByTestId('all-screens')).toHaveCount(0)
   await expect(page.getByTestId('expose')).toHaveCount(0)
@@ -70,7 +72,7 @@ test('the overview zooms out of the screen and back into it', async ({ page }) =
   expect(widths.every((width, at) => !at || width <= widths[at - 1])).toBe(true)
   expect(widths.at(-1)).toBeLessThan(opening.stage * 0.5)
   expect(opening.open).toBe(true)
-  const closing = await watched('ArrowDown')
+  const closing = await watched('ArrowUp')
   expect(closing.seen.length).toBeGreaterThan(3)
   expect(closing.seen.every((frame, at) => !at || frame.width >= closing.seen[at - 1].width)).toBe(true)
   expect(closing.open).toBe(false)
@@ -130,11 +132,10 @@ test('a window fills the screen on a double click of its title bar, through a re
 
 test('with one menu open a single click opens another, and a click elsewhere closes it', async ({ page }) => {
   await intoSpaces(page)
-  const button = (name: RegExp) => page.getByRole('toolbar', { name: 'Put on this screen' }).getByRole('button', { name })
-  await button(/^Sessions/).click()
-  await button(/^Artifacts/).click()
-  await expect(button(/^Artifacts/)).toHaveAttribute('aria-expanded', 'true')
-  await expect(page.getByTestId('picker')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Projects' }).click()
+  await page.getByRole('button', { name: /^Main/ }).click()
+  await expect(page.getByTestId('workspace-menu')).toBeVisible()
+  await expect(page.getByRole('menu')).toHaveCount(1)
   await page.getByTestId('screen').click({ position: { x: 5, y: 300 } })
-  await expect(page.getByTestId('picker')).toHaveCount(0)
+  await expect(page.getByRole('menu')).toHaveCount(0)
 })

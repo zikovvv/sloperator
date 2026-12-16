@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useStoredScroll } from '../../lib/resizable.ts'
 import { moves } from '../../lib/motion.ts'
-import { clampRect, resizeRect, type Edge, type Rect, type Screen, type SpaceWindow } from '../../../shared/spaces.ts'
+import { clampRect, resizeRect, type Edge, type Rect, type Screen, type SpaceWindow, type Spread } from '../../../shared/spaces.ts'
 import type { Session, TranscriptItem } from '../../../shared/types.ts'
 import { loadTranscript } from '../../store.ts'
 import { mergeTranscript, useStreamed } from '../../lib/transcript.ts'
@@ -24,7 +24,7 @@ const DROP_HELD_MS = 1500
  * on screen as the pointer does and is saved once, where it is let go; it stays there until the server's
  * word on it arrives, however late, or goes back if it could not be saved.
  */
-export function WindowFrame({ window, title, kind, status = 'idle', top, z, screens, currentScreen, children, onPlace, onFill, onRaise, onClose, onSend }: {
+export function WindowFrame({ window, title, kind, status = 'idle', top, z, spread, screens, currentScreen, children, onPlace, onFill, onRaise, onClose, onSend }: {
   window: SpaceWindow
   title: string
   kind: string
@@ -32,6 +32,8 @@ export function WindowFrame({ window, title, kind, status = 'idle', top, z, scre
   top: boolean
   /** Stacking is by z, not by order in the page: a raised window keeps its node, its focus and its frame. */
   z: number
+  /** Where it stands while all windows are shown side by side: itself, smaller. */
+  spread?: Spread
   screens: Screen[]
   currentScreen: string
   children: ReactNode
@@ -98,7 +100,7 @@ export function WindowFrame({ window, title, kind, status = 'idle', top, z, scre
   const others = screens.filter((screen) => screen.id !== currentScreen)
   return (
     <div ref={frame} className={`spaces-window ${top ? 'spaces-window-top' : ''} ${status === 'asks' ? 'spaces-window-asks' : ''} ${full ? 'spaces-window-full' : ''}`} data-testid="window" data-kind={window.kind} data-id={window.id}
-         style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%`, zIndex: z }}
+         style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%`, zIndex: z, ...(spread && { transform: `translate(calc(${spread.x}px - ${(rect.x / rect.w) * 100}%), calc(${spread.y}px - ${(rect.y / rect.h) * 100}%)) scale(${spread.scale})` }) }}
          onPointerDownCapture={() => { if (!top) onRaise() }}>
       <div className="spaces-titlebar" onPointerDown={start('move')} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
            onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button')) onFill(!full) }}>

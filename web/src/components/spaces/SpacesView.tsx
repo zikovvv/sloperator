@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Artifact, Card, Screen, SpaceWindow, WindowKind, Workspace } from '../../../shared/spaces.ts'
+import { LAUNCHERS, WINDOW_KINDS, WINDOW_SIZE, type Artifact, type Card, type Screen, type SpaceWindow, type WindowKind, type Workspace } from '../../../shared/spaces.ts'
 import type { Project, Session, Worktree } from '../../../shared/types.ts'
 import { api } from '../../lib/api.ts'
 import type { LogDensity } from '../../lib/density.ts'
+import { useDock } from '../../lib/dock.ts'
 import { useKeptValue, useStoredValue } from '../../lib/resizable.ts'
 import { appendQuote, compose } from '../../lib/quote.ts'
 import { steady } from '../../lib/steady.tsx'
 import { reportError, toast } from '../../lib/toast.ts'
-import { streamedOf } from '../../lib/transcript.ts'
 import { Chat } from '../Chat.tsx'
 import { ConfirmDialog } from '../ConfirmDialog.tsx'
 import { PullRequestsTab } from '../PullRequests.tsx'
@@ -15,27 +15,47 @@ import { ReviewPanel } from '../ReviewPanel.tsx'
 import { UsageTab } from '../Tabs.tsx'
 import { TasksTab } from '../TasksTab.tsx'
 import { TerminalDrawer } from '../TerminalDrawer.tsx'
+import { ArtifactsApp, BrowserApp, FilesApp, WorktreesApp } from './Apps.tsx'
 import { ArtifactDialog } from './ArtifactDialog.tsx'
 import { ArtifactWindow } from './ArtifactView.tsx'
 import { BoardWindow } from './BoardWindow.tsx'
+import { Dock, type DockGroup } from './Dock.tsx'
 import { ImportDialog } from './ImportDialog.tsx'
 import { useOverview } from './OverviewFrame.tsx'
-import { AllScreens, Expose } from './Overviews.tsx'
+import { AllScreens } from './Overviews.tsx'
 import { ScreenSlide } from './ScreenSlide.tsx'
 import { SessionPicker } from './SessionPicker.tsx'
 import { useSessionItems, WindowFrame } from './WindowFrame.tsx'
 import type { WindowStatus } from './WindowIcon.tsx'
+import { WindowThumb } from './WindowThumb.tsx'
+import { Expose, useExpose } from './Expose.tsx'
 
-type Picker = 'sessions' | 'artifacts' | 'worktrees' | 'more'
 /** The screen looked at in each workspace, by id: one added or removed beside it does not change what is seen. */
 interface Remembered { workspaceID: string | null; screen: Record<string, string | number> }
 
 // What fills a window is drawn again for its own news only, not for everything that moves around it.
 const Reviews = steady(ReviewPanel), Terminals = steady(TerminalDrawer), PullRequests = steady(PullRequestsTab), Tasks = steady(TasksTab)
 const BoardView = steady(BoardWindow), ArtifactPane = steady(ArtifactWindow), UsageView = steady(UsageTab)
+const Files = steady(FilesApp), Browser = steady(BrowserApp)
+
+/** What the dock opens, left to right. `git` is the pull requests window. */
+const APPS: Array<[string, string, string]> = [
+  ['sessions', 'Sessions', 'Every session of the project: click one to put it on this screen'], ['terminal', 'Terminal', 'A terminal in the checkout of the window in front'],
+  ['worktrees', 'Worktrees', 'Every checkout: its review, terminal and files'], ['git', 'Git', 'Branches and pull requests'], ['artifacts', 'Artifacts', 'The live artifacts of this workspace'],
+  ['board', 'Board', 'The board of this workspace'], ['files', 'Files', 'The files of the checkout of the window in front'], ['browser', 'Browser', 'A web page in a window'],
+  ['usage', 'Usage', 'What has been spent'], ['tasks', 'Tasks', 'What runs in the background'], ['settings', 'Settings', 'Settings, and the switch back to Classic or Map'],
+]
+const CREATES: Array<[string, string]> = [['session', 'New session'], ['terminal', 'New terminal'], ['browser', 'New browser window'], ['artifact', 'New artifact']]
+const GROUPS: Record<WindowKind, string> = {
+  session: 'Sessions', terminal: 'Terminals', review: 'Reviews', artifact: 'Artifacts', browser: 'Browsers', files: 'Files', board: 'Boards', prs: 'Git', usage: 'Usage', tasks: 'Tasks',
+  sessions: 'Sessions', worktrees: 'Worktrees', artifacts: 'Artifacts',
+}
+/** The one that most wants looking at speaks for its kind. */
+const WORST: WindowStatus[] = ['asks', 'error', 'working', 'done', 'idle']
+/** Clicks on one kind this close together walk back through its windows; later, they start again at the last one used. */
+const CYCLE_MS = 4000
 
 const ACCESS: Array<[Session['accessMode'], string]> = [['safe', 'Read only'], ['edits', 'Auto edits'], ['full', 'Full access']]
-const count = (n: number) => (n ? ` ${n}` : '')
 const editable = (target: EventTarget | null) => {
   const element = target as HTMLElement | null
   return !!element?.closest?.('input, textarea, select, [contenteditable="true"], .monaco-editor, .xterm')
@@ -74,9 +94,15 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const [fetched, setFetched] = useState<{ workspaces: Workspace[]; artifacts: Artifact[] } | null>(null)
   const [remembered, setRemembered] = useStoredValue<Remembered>(`orchestrator.spaces.${project.id}`, { workspaceID: null, screen: {} })
   const [overview, setOverview] = useKeptValue<'all' | 'expose' | null>(`overview.${project.id}`, null)
-  const zoom = useOverview(overview)
+  const zoom = useOverview(overview === 'all' ? overview : null)
+  const stage = useRef<HTMLElement>(null)
   // One menu at a time: opening another closes this one, with the same click.
-  const [menu, setMenu] = useState<Picker | 'project' | 'workspace' | null>(null)
+  const [menu, setMenu] = useState<'project' | 'workspace' | null>(null)
+  const dock = useDock()
+  // Windows in the order they were last used here, for the dock's "the one before".
+  const recent = useRef<string[]>([])
+  const used = (id: string) => { recent.current = [id, ...recent.current.filter((entry) => entry !== id)].slice(0, 200) }
+  const cycle = useRef<{ kind: string; order: string[]; at: number; time: number } | null>(null)
   const [dialog, setDialog] = useState<{ artifact?: Artifact } | null>(null)
   const [starting, setStarting] = useState<{ card?: Card } | null>(null)
   const [importing, setImporting] = useState(false)
@@ -114,21 +140,24 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const index = found !== -1 ? found : Math.min(typeof wanted === 'number' ? wanted : lastAt.current, (workspace?.screens.length ?? 1) - 1)
   useEffect(() => { lastAt.current = index }, [index])
   const screen = workspace?.screens[index]
+  const spread = useExpose(screen, overview === 'expose', stage)
 
   const look = (screenID: string) => setRemembered((current) => ({ ...current, screen: { ...current.screen, [workspace!.id]: screenID } }))
   const go = (next: number) => look(workspace!.screens[Math.max(0, Math.min(workspace!.screens.length - 1, next))].id)
   const adding = useRef(false)   // a key pressed twice makes one screen
   /** A new screen at a place among the others, and there we go. */
-  const addScreen = (at: number) => {
-    if (adding.current) return
+  const addScreen = (at: number): Promise<string | null> => {
+    if (adding.current) return Promise.resolve(null)
     adding.current = true
     const before = new Set(workspace!.screens.map((entry) => entry.id))   // ours may be behind: the new one is the one we did not have
-    void api.workspaceOp(workspace!.id, { op: 'add_screen', index: at }).then((reply) => look(reply.workspace.screens.find((entry) => !before.has(entry.id))!.id)).catch(reportError).finally(() => { adding.current = false })
+    return api.workspaceOp(workspace!.id, { op: 'add_screen', index: at })
+      .then((reply) => { const id = reply.workspace.screens.find((entry) => !before.has(entry.id))!.id; look(id); return id as string | null }, (error) => { reportError(error); return null })
+      .finally(() => { adding.current = false })
   }
   const step = (by: -1 | 1, held: boolean) => {
     const next = index + by
     if (next >= 0 && next < workspace!.screens.length) go(next)
-    else if (!held) addScreen(next < 0 ? 0 : next)
+    else if (!held) void addScreen(next < 0 ? 0 : next)
   }
   /** Its windows go to the screen beside it, where we go too if we were on it. */
   const removeScreen = (gone: Screen) => {
@@ -142,18 +171,28 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   }
   const choose = (workspaceID: string) => { setRemembered((current) => ({ ...current, workspaceID })); setOverview(null) }
   const op = (change: Record<string, unknown>) => api.workspaceOp(workspace!.id, change).then(() => true, (error) => { reportError(error); return false })   // only reachable with a workspace on screen
-  const place = (kind: WindowKind, ref: string | null) => { setMenu(null); void op({ op: 'place', kind, ref, screenID: screen?.id }) }
+  /** On this screen where the settings say: its free part, a step from the window in front, or a screen of its own. What is here already only comes forward. */
+  const place = (kind: WindowKind, ref: string | null) => {
+    const front = screen!.windows.at(-1)
+    const fresh = !!front && !screen!.windows.some((window) => window.kind === kind && window.ref === ref)
+    // A list to pick from, and what is picked in it, stay here.
+    if (fresh && dock.newWindows === 'screen' && !LAUNCHERS.includes(kind) && !LAUNCHERS.includes(front.kind)) { void addScreen(index + 1).then((screenID) => { if (screenID) void op({ op: 'place', kind, ref, screenID }) }); return }
+    void op({ op: 'place', kind, ref, screenID: screen!.id, ...(fresh && dock.newWindows === 'cascade' ? { x: front.x + 3, y: front.y + 4, ...WINDOW_SIZE[kind] } : {}) })
+  }
 
-  // ⌥←/→ screens, a new one past the ends; ⌥⌫ removes this one; ⌥1–9 a screen by number; ⌥↑ all screens, ⌥↓ back from there, or this screen's windows; Esc closes an overview.
+  // ⌥←/→ screens, a new one past the ends; ⌥⌫ removes this one; ⌥1–9 a screen by number; ⌥↑ all screens, ⌥↓ this screen's windows, each again to close; Esc closes an overview.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && (overview || menu)) { setOverview(null); setMenu(null); return }
+      // A list opened to pick from goes with Esc, when nothing else is open to take it.
+      const front = screen?.windows.at(-1)
+      if (event.key === 'Escape' && front && LAUNCHERS.includes(front.kind) && !fullSessionID && !editable(event.target) && !document.querySelector('[aria-modal="true"]')) { void op({ op: 'close_window', id: front.id }); return }
       if (!workspace || !event.altKey || event.metaKey || event.ctrlKey || editable(event.target)) return
       const digit = /^Digit([1-9])$/.exec(event.code)
       const action = event.key === 'ArrowLeft' ? () => step(-1, event.repeat)
         : event.key === 'ArrowRight' ? () => step(1, event.repeat)
           : event.key === 'ArrowUp' ? () => setOverview((open) => (open === 'all' ? null : 'all'))
-            : event.key === 'ArrowDown' ? () => setOverview((open) => (open ? null : 'expose'))
+            : event.key === 'ArrowDown' ? () => setOverview((open) => (open === 'expose' ? null : 'expose'))
               : event.key === 'Backspace' ? () => { if (!event.repeat && screen) removeScreen(screen) }
               : digit ? () => { go(Number(digit[1]) - 1); setOverview(null) } : null
       if (!action) return
@@ -184,20 +223,11 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       case 'board': return 'Board'
       case 'prs': return 'Pull requests'
       case 'usage': return 'Usage'
-      default: return 'Tasks'
+      case 'tasks': return 'Tasks'
+      case 'files': return `Files · ${worktreeOf(window.ref)?.name ?? ''}`
+      case 'browser': return window.url ? `Browser · ${window.url.replace(/^https?:\/\//, '').split('/')[0]}` : 'Browser'
+      default: return GROUPS[window.kind]
     }
-  }
-  const previewOf = (window: SpaceWindow): string => {
-    if (window.kind === 'session') {
-      const said = streamedOf(window.ref).findLast((item) => item.role === 'assistant')
-      return running.has(window.ref!) ? 'working…' : said?.text.slice(0, 160) ?? ''
-    }
-    if (window.kind === 'artifact') {
-      const artifact = artifactOf(window.ref)
-      return artifact?.command ? (artifact.last?.output ?? '').slice(0, 160) : artifact?.content.slice(0, 160) ?? ''
-    }
-    if (window.kind === 'board') return `${workspace!.cards.filter((card) => card.column !== 'done').length} open cards`
-    return ''
   }
   /** A quote from a review goes to a session of that checkout on this screen; else into the manager's draft, and the manager comes here. */
   const sendQuote = (worktreeID: string, quote: string) => {
@@ -241,17 +271,31 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       }
       case 'prs': return <PullRequests projects={projects} worktrees={worktrees} sessions={sessions} defaultProjectID={project.id} onOpenSession={(id) => place('session', id)} onChanged={onChanged} />
       case 'usage': return <div className="h-full overflow-auto" data-scroll><UsageView /></div>
+      case 'sessions': return (
+        <div className="spaces-app" data-scroll data-testid="picker">
+          <SessionPicker projectID={project.id} sessions={projectSessions} workspace={workspace!} workspaces={workspaces} worktreeOf={worktreeOf} running={running} asking={asking}
+                         onShow={(id) => place('session', id)} onMove={(id) => void api.adoptSession(workspace!.id, id).catch(reportError)}
+                         onNew={() => setStarting({})} onImport={() => setImporting(true)} />
+        </div>)
+      case 'worktrees': return <WorktreesApp worktrees={live} onOpen={place} />
+      case 'artifacts': return <ArtifactsApp artifacts={artifacts.filter((artifact) => artifact.workspaceID === workspace!.id)} onShow={(id) => place('artifact', id)} onNew={() => setDialog({})} />
+      case 'files': {
+        const worktree = worktreeOf(window.ref)
+        return worktree ? <Files key={worktree.id} worktree={worktree} /> : <Gone what="This worktree" />
+      }
+      case 'browser': return <Browser url={window.url ?? ''} onBrowse={(url) => void op({ op: 'browse', id: window.id, url })} />
       default: return <div className="h-full overflow-auto" data-scroll><Tasks onOpenSession={(id) => place('session', id)} onStopSession={(id) => void api.stop(id).catch(reportError)} /></div>
     }
   }
+
+  const live = worktrees.filter((worktree) => worktree.projectID === project.id && !worktree.isArchived)
+  const projectSessions = sessions.filter((session) => !session.isArchived && live.some((worktree) => worktree.id === session.worktreeID))
 
   if (!workspace || !screen) return <div className="grid h-full place-items-center text-ink-500" data-testid="spaces">Loading spaces…</div>
 
   const mine = sessions.filter((session) => session.workspaceID === workspace.id && !session.isArchived)
   const busy = mine.filter((session) => running.has(session.id))
   const manager = sessionOf(workspace.managerID)
-  const live = worktrees.filter((worktree) => worktree.projectID === project.id && !worktree.isArchived)
-  const projectSessions = sessions.filter((session) => !session.isArchived && live.some((worktree) => worktree.id === session.worktreeID))
   // Anything in the project waiting for an approval shows, in a workspace or not.
   const waiting = projectSessions.filter((session) => asking.has(session.id))
   const waitingIn = (projectID: string) => sessions.some((session) => asking.has(session.id) && worktreeOf(session.worktreeID)?.projectID === projectID)
@@ -261,8 +305,58 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     return 'idle'
   }
   const asks = (window: SpaceWindow) => statusOf(window) === 'asks'
+  const liveOf = (window: SpaceWindow) => (
+    <WindowThumb window={window} kind={kindOf(window)} session={window.kind === 'session' ? sessionOf(window.ref) : undefined} artifact={window.kind === 'artifact' ? artifactOf(window.ref) : undefined}
+                 worktree={window.kind === 'terminal' ? worktreeOf(window.ref) : undefined} {...(window.kind === 'board' ? { workspace, sessions, running } : {})} />)
   const kindOf = (window: SpaceWindow) => (window.kind === 'session' ? sessionOf(window.ref)?.role ?? 'session' : window.kind)
-  const shownHere = new Set(screen.windows.map((window) => `${window.kind}:${window.ref}`))
+  const everyWindow = workspace.screens.flatMap((entry, at) => entry.windows.map((window, depth) => ({ window, at, depth })))
+  // Used last comes first; what was never touched follows, this screen's front ones before the rest.
+  const rank = (entry: (typeof everyWindow)[number]) => { const at = recent.current.indexOf(entry.window.id); return at !== -1 ? at : 1000 + (entry.at === index ? 0 : 100) - entry.depth }
+  const byUse = (kind: string) => everyWindow.filter((entry) => entry.window.kind === kind).sort((a, b) => rank(a) - rank(b))
+  /** To a window wherever it is: its screen, and in front there. */
+  const goTo = (windowID: string) => {
+    const home = workspace.screens.find((entry) => entry.windows.some((window) => window.id === windowID))!
+    used(windowID); look(home.id); setOverview(null)
+    if (home.windows.at(-1)!.id !== windowID) void op({ op: 'raise_window', id: windowID })
+  }
+  const cycleKind = (kind: string) => {
+    const order = byUse(kind).map((entry) => entry.window.id)
+    const going = cycle.current?.kind === kind && Date.now() - cycle.current.time < CYCLE_MS && cycle.current.order.length === order.length && cycle.current.order.every((id) => order.includes(id)) ? cycle.current : null
+    // The first click skips the one already in front of you.
+    const at = going ? (going.at + 1) % order.length : order[0] === screen.windows.at(-1)?.id && order.length > 1 ? 1 : 0
+    cycle.current = { kind, order: going?.order ?? order, at, time: Date.now() }
+    goTo(cycle.current.order[at])
+  }
+  /** The checkout of the window in front, or the project's own: a project always has that one. */
+  const homeWorktree = () => {
+    const front = screen.windows.at(-1)
+    const id = front?.kind === 'session' ? sessionOf(front.ref)?.worktreeID : front && ['terminal', 'review', 'files'].includes(front.kind) ? front.ref : null
+    return live.find((worktree) => worktree.id === id) ?? live.find((worktree) => worktree.isMain)!
+  }
+  const launch = (app: string) => {
+    if (app === 'settings') onSettings()
+    else if (app === 'git') place('prs', null)
+    else if (app === 'board') place('board', workspace.id)
+    else if (app === 'terminal' || app === 'files') place(app, homeWorktree().id)
+    else if (app === 'browser' && byUse('browser').length) goTo(byUse('browser')[0].window.id)
+    else place(app as WindowKind, null)
+  }
+  const create = (what: string) => {
+    if (what === 'session') setStarting({})
+    else if (what === 'artifact') setDialog({})
+    else if (what === 'browser') void op({ op: 'place', kind: 'browser', ref: null, screenID: screen.id })
+    else {
+      const home = homeWorktree()
+      // One more shell where its terminal is open already; the window's tabs learn of it as they learn of one that went.
+      void (byUse('terminal').some((entry) => entry.window.ref === home.id) ? api.openTerminal(home.id, {}).then(() => { window.dispatchEvent(new Event('orchestrator:terminal-gone')) }) : Promise.resolve())
+        .then(() => place('terminal', home.id), reportError)
+    }
+  }
+  const groups: DockGroup[] = WINDOW_KINDS.filter((kind) => !LAUNCHERS.includes(kind)).map((kind) => {
+    const windows = byUse(kind).map((entry) => ({ window: entry.window, title: titleOf(entry.window), screen: entry.at + 1, status: statusOf(entry.window) }))
+    return { kind, label: GROUPS[kind], status: WORST.find((status) => windows.some((entry) => entry.status === status))!, windows }
+  }).filter((group) => group.windows.length)
+  const opened = new Set<string>(everyWindow.map((entry) => (entry.window.kind === 'prs' ? 'git' : entry.window.kind)))
   const askManager = () => {
     const words = ask.trim()
     if (!words) return
@@ -316,12 +410,19 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
               {workspaces.length > 1 && <button role="menuitem" className="text-bad" onClick={() => { setMenu(null); setRemoving(true) }}>Delete workspace…</button>}
             </div>)}
         </nav>
-        <span className="flex-1" />
-        <div className="spaces-dots" aria-label="Screens">
+        <nav className="spaces-dots" aria-label="Screens">
           {workspace.screens.map((entry, at) => (
             <button key={entry.id} aria-label={`${entry.title} (⌥${at + 1})`} aria-current={at === index} title={`${entry.title} · ⌥${at + 1}`} onClick={() => go(at)}
-                    className={`${at === index ? 'spaces-dot-current' : ''} ${entry.windows.some(asks) ? 'spaces-dot-asks' : ''}`} />))}
-        </div>
+                    className={`${at === index ? 'spaces-dot-current' : ''} ${entry.windows.some(asks) ? 'spaces-dot-asks' : ''}`}>{at + 1}{at === index && <span>{entry.title}</span>}</button>))}
+        </nav>
+        <form className="spaces-ask" onSubmit={(event) => { event.preventDefault(); askManager() }}>
+          <button type="button" className={`spaces-manager ${manager && running.has(manager.id) ? 'text-accent' : ''}`} title={manager ? 'Show the manager on this screen' : 'Start this workspace\'s manager'}
+                  onClick={() => (manager ? place('session', manager.id) : void api.workspaceManager(workspace.id, false, screen.id).catch(reportError))}>
+            {manager && running.has(manager.id) && <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />}{manager ? 'Manager' : 'Start manager'}
+          </button>
+          <input aria-label="Ask the manager" value={ask} onChange={(event) => setAsk(event.target.value)}
+                 placeholder={`Ask the manager of ${workspace.title}: "put the GPU use on screen 2", "what is left?"`} />
+        </form>
         <button className="spaces-pill" aria-pressed={overview === 'expose'} title="This screen's windows (⌥↓)" onClick={() => setOverview(overview === 'expose' ? null : 'expose')}>Windows</button>
         <button className="spaces-pill" aria-pressed={overview === 'all'} title="All screens (⌥↑)" onClick={() => setOverview(overview === 'all' ? null : 'all')}>Screens</button>
         {waiting.length > 0 && (
@@ -336,92 +437,50 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         <button className="spaces-pill" aria-label="Settings" title="Settings, and the switch back to Classic or Map" onClick={onSettings}>⚙</button>
       </header>
 
-      <div className="spaces-bar">
-        <div className="spaces-tabs" role="toolbar" aria-label="Put on this screen" data-menus>
-          <button aria-label="Board" onClick={() => place('board', workspace.id)} aria-pressed={shownHere.has(`board:${workspace.id}`)}>Board</button>
-          {(['sessions', 'artifacts', 'worktrees', 'more'] as const).map((kind) => (
-            <button key={kind} aria-expanded={menu === kind} onClick={() => setMenu(menu === kind ? null : kind)}>
-              {kind === 'sessions' ? `Sessions${count(mine.length)}` : kind === 'artifacts' ? `Artifacts${count(artifacts.filter((artifact) => artifact.workspaceID === workspace.id).length)}` : kind === 'worktrees' ? 'Worktrees' : 'More'} ▾
-            </button>))}
-        </div>
-        <span className="spaces-screen-name">{screen.title}<span className="text-ink-500"> · {index + 1}/{workspace.screens.length}</span></span>
-        <form className="spaces-ask" onSubmit={(event) => { event.preventDefault(); askManager() }}>
-          <button type="button" className={`spaces-manager ${manager && running.has(manager.id) ? 'text-accent' : ''}`} title={manager ? 'Show the manager on this screen' : 'Start this workspace\'s manager'}
-                  onClick={() => (manager ? place('session', manager.id) : void api.workspaceManager(workspace.id, false, screen.id).catch(reportError))}>
-            {manager && running.has(manager.id) && <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />}{manager ? 'Manager' : 'Start manager'}
-          </button>
-          <input aria-label="Ask the manager" value={ask} onChange={(event) => setAsk(event.target.value)}
-                 placeholder={`Ask the manager of ${workspace.title}: "put the GPU use on screen 2", "what is left?"`} />
-        </form>
-      </div>
-
-      {menu && menu !== 'project' && menu !== 'workspace' && (
-          <div className="spaces-picker" role="menu" data-testid="picker" data-menus>
-            {menu === 'sessions' && (
-              <SessionPicker projectID={project.id} sessions={projectSessions} workspace={workspace} workspaces={workspaces} worktreeOf={worktreeOf} running={running} asking={asking}
-                             onShow={(id) => place('session', id)} onMove={(id) => void api.adoptSession(workspace.id, id).catch(reportError)}
-                             onNew={() => { setMenu(null); setStarting({}) }} onImport={() => { setMenu(null); setImporting(true) }} />)}
-            {menu === 'artifacts' && (
-              <>
-                <button role="menuitem" className="text-accent" onClick={() => { setMenu(null); setDialog({}) }}>+ New artifact…</button>
-                {artifacts.filter((artifact) => artifact.workspaceID === workspace.id).map((artifact) => (
-                  <button key={artifact.id} role="menuitem" onClick={() => place('artifact', artifact.id)}>
-                    {artifact.title}<small>{!artifact.command ? 'agent-written' : artifact.every ? `every ${artifact.every}s` : 'on request'}</small>
-                  </button>))}
-              </>)}
-            {menu === 'worktrees' && live.map((worktree) => (
-              <div key={worktree.id} className="spaces-picker-row">
-                <span className="truncate">{worktree.name}<small>{worktree.branch}</small></span>
-                <button onClick={() => place('review', worktree.id)}>Review</button>
-                <button onClick={() => place('terminal', worktree.id)}>Terminal</button>
-              </div>))}
-            {menu === 'more' && (
-              <>
-                <button role="menuitem" onClick={() => place('prs', null)}>Pull requests</button>
-                <button role="menuitem" onClick={() => place('usage', null)}>Usage</button>
-                <button role="menuitem" onClick={() => place('tasks', null)}>Tasks</button>
-              </>)}
-          </div>)}
-
-      <main className="spaces-screen" data-testid="screen" aria-label={screen.title}>
-        <ScreenSlide key={workspace.id} screens={workspace.screens} current={screen.id} covered={zoom.shown !== null}>{(pane, away) => (
+      <div className="spaces-stage" data-dock={dock.autoHide ? undefined : dock.side}>
+      <main ref={stage} className="spaces-screen" data-testid="screen" aria-label={screen.title} data-spread={spread ? true : undefined}>
+        <ScreenSlide key={workspace.id} screens={workspace.screens} current={screen.id} covered={overview !== null || zoom.shown !== null}>{(pane, away) => (
           <>
             {!pane.windows.length && (
               <div className="spaces-empty">
                 <p>Nothing on {pane.title} yet.</p>
-                <p>Put a session, an artifact, the board or a worktree's review here from the bar above, or ask the manager.</p>
+                <p>Put a session, an artifact, the board or a worktree's review here from the dock: move the mouse to the {dock.side} edge. Or ask the manager.</p>
                 <p className="text-ink-500">⌥←/→ screens, a new one past the last · ⌥⌫ remove this one · ⌥↑ all screens · ⌥↓ this screen's windows</p>
               </div>)}
             {[...pane.windows].sort((a, b) => a.id.localeCompare(b.id)).map((window) => (
-              <WindowFrame key={window.id} window={window} title={titleOf(window)} kind={kindOf(window)} status={statusOf(window)} top={window === pane.windows.at(-1)} z={pane.windows.indexOf(window) + 1}
+              <WindowFrame key={window.id} window={window} title={titleOf(window)} kind={kindOf(window)} status={statusOf(window)} top={window === pane.windows.at(-1)} z={pane.windows.indexOf(window) + 1} spread={spread?.places.get(window.id)}
                            screens={workspace.screens} currentScreen={pane.id}
                            onPlace={(rect) => op({ op: 'move_window', id: window.id, ...rect })}
                            onFill={(full) => void op({ op: 'fill_screen', id: window.id, full })}
-                           onRaise={() => void op({ op: 'raise_window', id: window.id })}
+                           onRaise={() => { used(window.id); void op({ op: 'raise_window', id: window.id }) }}
                            onClose={() => void op({ op: 'close_window', id: window.id })}
                            onSend={(screenID) => void op({ op: 'window_to_screen', id: window.id, screenID })}>
                 {content(window, away)}
               </WindowFrame>))}
           </>)}
         </ScreenSlide>
+        {spread && (
+          <Expose spread={spread} title={screen.title} titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} onClose={() => setOverview(null)}
+                  onPick={(id) => { used(id); setOverview(null); void op({ op: 'raise_window', id }) }}
+                  onOrder={(order) => void op({ op: 'order_windows', screenID: screen.id, ids: order })} />)}
         {/* Not over a window that fills the screen: its scrollbar is there. */}
-        {!screen.windows.at(-1)?.full && (
+        {!spread && !screen.windows.at(-1)?.full && (
           <>
-            <button className="spaces-edge left-0" aria-label="New screen on the left" title="New screen on the left" onClick={() => addScreen(index)}>+</button>
-            <button className="spaces-edge right-0" aria-label="New screen on the right" title="New screen on the right" onClick={() => addScreen(index + 1)}>+</button>
+            <button className="spaces-edge left-0" aria-label="New screen on the left" title="New screen on the left" onClick={() => void addScreen(index)}>+</button>
+            <button className="spaces-edge right-0" aria-label="New screen on the right" title="New screen on the right" onClick={() => void addScreen(index + 1)}>+</button>
           </>)}
       </main>
+      <Dock settings={dock} apps={APPS.map(([id, label, hint]) => ({ id, label, hint, open: opened.has(id) }))} creates={CREATES.map(([id, label]) => ({ id, label, hint: label }))} groups={groups}
+            thumb={(window) => <PeekThumb window={window} stage={stage.current!}>{liveOf(window)}</PeekThumb>}
+            onApp={launch} onCreate={create} onCycle={cycleKind} onGo={goTo} />
+      </div>
       {zoom.shown === 'all' && (
-        <AllScreens workspace={workspace} current={index} titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} leaving={zoom.leaving} onGone={zoom.gone} onGo={(at) => { go(at); setOverview(null) }}
+        <AllScreens workspace={workspace} current={index} titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} liveOf={liveOf} leaving={zoom.leaving} onGone={zoom.gone} onGo={(at) => { go(at); setOverview(null) }}
                     onMoveWindow={(id, screenID) => void op({ op: 'window_to_screen', id, screenID })}
                     onAddScreen={() => void op({ op: 'add_screen' })}
                     onRename={(id, title) => { if (title.trim()) void op({ op: 'rename_screen', id, title }) }}
                     onRemove={removeScreen}
                     onMoveScreen={(id, at) => void op({ op: 'move_screen', id, index: at })} />)}
-      {zoom.shown === 'expose' && (
-        <Expose key={screen.id} screen={screen} titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} previewOf={previewOf} leaving={zoom.leaving} onGone={zoom.gone}
-                onPick={(id) => { setOverview(null); void op({ op: 'raise_window', id }) }}
-                onOrder={(order) => void op({ op: 'order_windows', screenID: screen.id, ids: order })} />)}
       {dialog && <ArtifactDialog workspace={workspace} worktrees={live} artifact={dialog.artifact} screenID={screen.id} onClose={() => setDialog(null)} />}
       {starting && <NewSessionDialog worktrees={live} card={starting.card} onClose={() => setStarting(null)}
                                      onStart={(body) => api.workspaceSession(workspace.id, { ...body, cardID: starting.card?.id, screenID: screen.id }).then(onChanged)} />}
@@ -431,6 +490,15 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                        onCancel={() => setRemoving(false)}
                        onConfirm={() => { setRemoving(false); void api.deleteWorkspace(workspace.id).then(() => choose(workspaces.find((entry) => entry.id !== workspace.id)!.id)).catch(reportError) }} />)}
     </div>)
+}
+
+const PEEK_WIDTH = 240, PEEK_HEIGHT = 150
+
+/** A window in the dock's list: as wide as the list, the top of it if it is tall. */
+function PeekThumb({ window, stage, children }: { window: SpaceWindow; stage: HTMLElement; children: ReactNode }) {
+  const [wide, high] = [((window.full ? 100 : window.w) / 100) * (stage.clientWidth || 1200), ((window.full ? 100 : window.h) / 100) * (stage.clientHeight || 800)]
+  const scale = PEEK_WIDTH / wide
+  return <span className="spaces-peek-window" style={{ width: PEEK_WIDTH, height: Math.min(PEEK_HEIGHT, high * scale), ['--mini' as string]: scale }}>{children}</span>
 }
 
 function Gone({ what }: { what: string }) {

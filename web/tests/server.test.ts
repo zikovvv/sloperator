@@ -318,6 +318,13 @@ describe('terminals', () => {
     socket.close()
     expect(output).toMatch(/TERM-PROBE-OK/)
 
+    // A small window asks for the end of what was printed.
+    const small = new WebSocket(`ws://127.0.0.1:${h.port}/terminal?tail=1&id=${first.id}`, { headers: { Origin: h.base } })
+    const end = await new Promise<string>((resolve) => small.on('message', (data) => resolve(data.toString())))
+    small.close()
+    expect(end.length).toBeLessThanOrEqual(8000)
+    expect(output.endsWith(end.slice(-20))).toBe(true)
+
     const gone = new WebSocket(`ws://127.0.0.1:${h.port}/terminal?id=nope`, { headers: { Origin: h.base } })
     const code = await new Promise<number>((resolve) => gone.on('close', (value) => resolve(value)))
     expect(code).toBe(4004)
