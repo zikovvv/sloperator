@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Session, TranscriptItem } from '../../shared/types.ts'
 import { CodeBlock, CopyButton, Markdown } from './Markdown.tsx'
 import { describeInput, PermissionCard } from './PermissionCard.tsx'
@@ -37,7 +37,13 @@ interface Props {
   resolveImage?: (src: string) => string | null
   /** Off where it is one window of many: one appearing must not take the keys from what is being typed. */
   takesFocus?: boolean
+  /** On a screen that is sliding out: what is typed is saved at once. */
+  away?: boolean
 }
+
+/** The last save of each session's draft: the same session's chat on another screen reads only after it. */
+const saving = new Map<string, Promise<void>>()
+const readDraft = async (sessionID: string) => { await saving.get(sessionID); return api.draft(sessionID) }
 
 function relativeTime(timestamp: number): string {
   const seconds = Math.round((Date.now() - timestamp) / 1000)
@@ -298,7 +304,7 @@ const readingAt = (log: HTMLElement) => (log.scrollHeight - log.scrollTop - log.
 
 export function Chat({
   session, items, running, skills, comments, onRemoveComment, onClearComments, onOpenFile, density,
-  onContinue, onSignIn, resolveImage, takesFocus = true,
+  onContinue, onSignIn, resolveImage, takesFocus = true, away = false,
 }: Props) {
   const [draft, setDraft] = useState('')
   const draftLoaded = useRef(false)
@@ -360,9 +366,11 @@ export function Chat({
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>
     let left = false
-    const load = () => void api.draft(session.id).then((stored) => {
+    const waits = saving.has(session.id)
+    const load = () => void readDraft(session.id).then((stored) => {
       if (left) return
       draftLoaded.current = true
+      if (waits) note.current ??= readStored(noteKey, null)   // the save it waited for may have failed and left one
       sent.current = kept.current = stored.text
       forgetStored(noteKey)
       const before = note.current?.whole ? note.current.text : [stored.text, note.current?.text].filter(Boolean).join('\n')
@@ -385,15 +393,15 @@ export function Chat({
   const saveDraft = (text: string, leaving = false) => {
     const mine = ++saves.current
     sent.current = text
-    api.saveDraft(session.id, text, leaving).then(
+    saving.set(session.id, api.saveDraft(session.id, text, leaving).then(
       () => { if (mine !== saves.current) return; kept.current = text; if (!leaving) forgetStored(noteKey) },
-      () => { if (mine !== saves.current) return; sent.current = null; writeStored(noteKey, { text, whole: true }) })
+      () => { if (mine !== saves.current) return; sent.current = null; writeStored(noteKey, { text, whole: true }) }))
   }
   useEffect(() => {
-    if (!draftLoaded.current || draft === sent.current) return
+    if (away || !draftLoaded.current || draft === sent.current) return
     const timer = setTimeout(() => saveDraft(draft), 400)
     return () => clearTimeout(timer)
-  }, [draft, session.id])
+  }, [draft, session.id, away])
   // Leaving the session mid-sentence, or reloading the page, must not lose the sentence. A page that goes cannot
   // tell whether its last request made it, so it leaves a note too.
   useEffect(() => {
@@ -410,6 +418,22 @@ export function Chat({
     window.addEventListener('pagehide', onLeave)
     return () => { window.removeEventListener('pagehide', onLeave); save(false) }
   }, [session.id])
+
+  // Before any other chat loads: the same session may be on the screen sliding in, and reads what was typed here.
+  useLayoutEffect(() => { if (away && draftLoaded.current && latestDraft.current !== sent.current) saveDraft(latestDraft.current) }, [away])
+  // Turned back on the way: the other one may have been typed in meanwhile. What is typed here since stands.
+  const wasAway = useRef(away)
+  useEffect(() => {
+    const back = wasAway.current && !away
+    wasAway.current = away
+    const then = { saves: saves.current, text: latestDraft.current }
+    if (back) void readDraft(session.id).then((stored) => {
+      if (!draftLoaded.current || then.saves !== saves.current || then.text !== latestDraft.current) return
+      const left = readStored<{ text: string; whole: boolean } | null>(noteKey, null)   // its save failed
+      sent.current = kept.current = stored.text
+      setDraft(left?.text ?? stored.text)
+    }).catch(() => {})
+  }, [away])
 
   // Only follow the tail when the reader is already there.
   useEffect(() => {

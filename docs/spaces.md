@@ -64,6 +64,10 @@ good; `useKeptValue` for what only a reload should bring back. After a server re
 | ⌥↓ | this screen's windows side by side; click one to raise it, drag to reorder |
 | Esc | close an overview |
 
+Screens slide, however they are switched: to a higher one the row moves left, to a lower one right, in
+280 ms (`ScreenSlide.tsx`, one transform on one row). The screen left behind stays mounted until the slide
+ends. Nothing slides under an overview, from a removed screen, or with the system's reduced motion on.
+
 ## Build order
 
 1. `shared/spaces.ts` (types, pure operations) and `shared/artifactView.ts` (output to table,

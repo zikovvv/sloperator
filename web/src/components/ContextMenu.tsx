@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 
 export interface MenuItem { label: string; run: () => void }
 
@@ -15,12 +16,12 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
   // Stays on screen when the click was near the right or bottom edge.
   const left = Math.max(0, Math.min(x, window.innerWidth - 200))
   const top = Math.max(0, Math.min(y, window.innerHeight - 34 * items.length - 12))
-  return (
+  // In the body: inside a screen that slides, `fixed` would count from the screen.
+  return createPortal(
     <div ref={ref} role="menu" className="fixed z-50 min-w-[180px] rounded-md border border-ink-700 bg-ink-850 py-1 shadow-xl" style={{ left, top }}>
       {items.map((item) => (
         <button key={item.label} role="menuitem"
                 className="block w-full px-3 py-1.5 text-left text-[12px] text-ink-100 hover:bg-ink-800"
                 onClick={() => { item.run(); onClose() }}>{item.label}</button>))}
-    </div>
-  )
+    </div>, document.body)
 }

@@ -18,6 +18,7 @@ import { ArtifactWindow } from './ArtifactView.tsx'
 import { BoardWindow } from './BoardWindow.tsx'
 import { ImportDialog } from './ImportDialog.tsx'
 import { AllScreens, Expose } from './Overviews.tsx'
+import { ScreenSlide } from './ScreenSlide.tsx'
 import { useSessionItems, WindowFrame } from './WindowFrame.tsx'
 
 type Picker = 'sessions' | 'artifacts' | 'worktrees' | 'more'
@@ -161,13 +162,14 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       .then(() => place('session', managerID)).catch(reportError)
   }
 
-  const content = (window: SpaceWindow) => {
+  /** `away`: on a screen that is sliding out. */
+  const content = (window: SpaceWindow, away: boolean) => {
     switch (window.kind) {
       case 'session': {
         const session = sessionOf(window.ref)
         if (!session) return <Gone what="This session" />
         if (session.id === fullSessionID) return <p className="p-4 text-ink-500">Open in the full view.</p>
-        return <SessionWindow session={session} home={worktreeOf(session.worktreeID)!.path} live={transcripts[session.id]} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)}
+        return <SessionWindow session={session} home={worktreeOf(session.worktreeID)!.path} live={transcripts[session.id]} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)} away={away}
                               skills={skills} density={density} onFull={() => onOpenSession(session.id)} onOpenFile={(reference) => onOpenFile(session.id, reference)} />
       }
       case 'artifact': {
@@ -339,21 +341,25 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         </>)}
 
       <main className="spaces-screen" data-testid="screen" aria-label={screen.title}>
-        {!screen.windows.length && (
-          <div className="spaces-empty">
-            <p>Nothing on {screen.title} yet.</p>
-            <p>Put a session, an artifact, the board or a worktree's review here from the bar above, or ask the manager.</p>
-            <p className="text-ink-500">⌥←/→ screens · ⌥↑ all screens · ⌥↓ this screen's windows</p>
-          </div>)}
-        {[...screen.windows].sort((a, b) => a.id.localeCompare(b.id)).map((window) => (
-          <WindowFrame key={window.id} window={window} title={titleOf(window)} kind={window.kind === 'session' ? sessionOf(window.ref)?.role ?? 'session' : window.kind} top={window === screen.windows.at(-1)} z={screen.windows.indexOf(window) + 1}
-                       screens={workspace.screens} currentScreen={screen.id}
-                       onPlace={(rect) => op({ op: 'move_window', id: window.id, ...rect })}
-                       onRaise={() => void op({ op: 'raise_window', id: window.id })}
-                       onClose={() => void op({ op: 'close_window', id: window.id })}
-                       onSend={(screenID) => void op({ op: 'window_to_screen', id: window.id, screenID })}>
-            {content(window)}
-          </WindowFrame>))}
+        <ScreenSlide key={workspace.id} screens={workspace.screens} current={screen.id} covered={overview !== null}>{(pane, away) => (
+          <>
+            {!pane.windows.length && (
+              <div className="spaces-empty">
+                <p>Nothing on {pane.title} yet.</p>
+                <p>Put a session, an artifact, the board or a worktree's review here from the bar above, or ask the manager.</p>
+                <p className="text-ink-500">⌥←/→ screens · ⌥↑ all screens · ⌥↓ this screen's windows</p>
+              </div>)}
+            {[...pane.windows].sort((a, b) => a.id.localeCompare(b.id)).map((window) => (
+              <WindowFrame key={window.id} window={window} title={titleOf(window)} kind={window.kind === 'session' ? sessionOf(window.ref)?.role ?? 'session' : window.kind} top={window === pane.windows.at(-1)} z={pane.windows.indexOf(window) + 1}
+                           screens={workspace.screens} currentScreen={pane.id}
+                           onPlace={(rect) => op({ op: 'move_window', id: window.id, ...rect })}
+                           onRaise={() => void op({ op: 'raise_window', id: window.id })}
+                           onClose={() => void op({ op: 'close_window', id: window.id })}
+                           onSend={(screenID) => void op({ op: 'window_to_screen', id: window.id, screenID })}>
+                {content(window, away)}
+              </WindowFrame>))}
+          </>)}
+        </ScreenSlide>
       </main>
 
       {overview === 'all' && (
@@ -383,8 +389,8 @@ function Gone({ what }: { what: string }) {
 }
 
 /** A session in a window: its conversation and composer, and a way to the full view with review and terminal. */
-function SessionWindow({ session, home, live, connected, running, asking, skills, density, onFull, onOpenFile }: {
-  session: Session; home: string; live: TranscriptItem[] | undefined; connected: boolean; running: boolean; asking: boolean
+function SessionWindow({ session, home, live, connected, running, asking, away, skills, density, onFull, onOpenFile }: {
+  session: Session; home: string; live: TranscriptItem[] | undefined; connected: boolean; running: boolean; asking: boolean; away: boolean
   skills: Array<{ name: string; description: string; kind: string }>; density: LogDensity; onFull: () => void; onOpenFile: (reference: string) => void
 }) {
   // Pictures it shows from its checkout, as in the full view.
@@ -405,7 +411,7 @@ function SessionWindow({ session, home, live, connected, running, asking, skills
         <button className={`chip-button ${running ? '' : 'ml-auto'}`} onClick={onFull} title="Open with its review and terminal">Full view</button>
       </div>
       <Chat session={session} items={items} running={running} skills={skills} comments={[]} onRemoveComment={() => {}} onClearComments={() => {}}
-            onOpenFile={onOpenFile} density={density} resolveImage={resolveImage} takesFocus={false} onContinue={() => void api.retry(session.id).catch(reportError)} />
+            onOpenFile={onOpenFile} density={density} resolveImage={resolveImage} takesFocus={false} away={away} onContinue={() => void api.retry(session.id).catch(reportError)} />
     </div>)
 }
 

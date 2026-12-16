@@ -106,6 +106,7 @@ test('Spaces: screens by keys and by the overview; a window moved to another scr
   await page.keyboard.press('Alt+ArrowLeft')
   await expect(page.getByRole('main')).toHaveAttribute('aria-label', 'Screen 1')
   await page.getByRole('button', { name: 'Runs (⌥2)' }).click()
+  await expect(page.getByTestId('pane')).toHaveCount(1)   // the slide is over
   // Dragged by its title bar: saved once, where it is let go.
   const bar = windowOf(page, 'Board').locator('.spaces-titlebar')
   const box = (await bar.boundingBox())!
@@ -121,6 +122,72 @@ test('Spaces: screens by keys and by the overview; a window moved to another scr
   await expect(page.getByTestId('expose-card')).toHaveCount(1)
   await page.getByTestId('expose-card').click()
   await expect(page.getByTestId('expose')).toBeHidden()
+})
+
+test('Spaces: screens slide left to a higher one and right to a lower one, by keys, pill and overview; nothing typed is lost', async ({ page }) => {
+  await intoSpaces(page)
+  // Three screens, the manager on the first two.
+  await page.evaluate(async () => {
+    const { projects } = await (await fetch('/api/state')).json()
+    const op = async (id: string, body: object) => (await (await fetch(`/api/workspace/${id}/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json()).workspace
+    const [main] = (await (await fetch(`/api/project/${projects[0].id}/spaces`)).json()).workspaces
+    await op(main.id, { op: 'add_screen' })
+    const { screens } = await op(main.id, { op: 'add_screen' })
+    await op(main.id, { op: 'place', kind: 'session', ref: main.managerID, screenID: screens[1].id })
+  })
+  await expect(page.locator('.spaces-dots button')).toHaveCount(3)
+  const main = page.getByRole('main')
+  const manager = (at: number) => page.getByTestId('pane').filter({ has: page.locator('textarea') }).nth(at)
+  await manager(0).getByLabel('Message').fill('stop the idle')
+  // Every frame of a switch: where the row is, and how many screens are there.
+  const slid = async (go: () => Promise<unknown>, to: string) => {
+    await page.evaluate(() => {
+      const seen: Array<{ x: number; panes: number }> = (window as any).seen = []
+      const until = performance.now() + 900
+      const look = () => {
+        const row = document.querySelector('.spaces-row')!
+        seen.push({ x: Math.round(new DOMMatrix(getComputedStyle(row).transform).m41), panes: row.children.length })
+        if (performance.now() < until) requestAnimationFrame(look)
+        else (window as any).looked = true
+      }
+      ;(window as any).looked = false
+      requestAnimationFrame(look)
+    })
+    await go()
+    await expect(main).toHaveAttribute('aria-label', to)
+    await page.waitForFunction(() => (window as any).looked)
+    const seen: Array<{ x: number; panes: number }> = await page.evaluate(() => (window as any).seen)
+    expect(seen.at(-1)).toEqual({ x: 0, panes: 1 })   // at rest: one screen, no offset
+    return seen.filter((frame) => frame.x !== 0).map((frame) => frame.x)
+  }
+  const left = (xs: number[]) => { expect(xs.length).toBeGreaterThan(2); expect(xs.every((x, at) => x > 0 && (!at || x <= xs[at - 1]))).toBe(true) }
+  const right = (xs: number[]) => { expect(xs.length).toBeGreaterThan(2); expect(xs.every((x, at) => x < 0 && (!at || x >= xs[at - 1]))).toBe(true) }
+  // The pill, with words just typed: the same session on the next screen has them.
+  left(await slid(() => page.getByRole('button', { name: 'Screen 2 (⌥2)' }).click(), 'Screen 2'))
+  await expect(manager(0).getByLabel('Message')).toHaveValue('stop the idle')
+  left(await slid(() => page.keyboard.press('Alt+ArrowRight'), 'Screen 3'))
+  right(await slid(() => page.keyboard.press('Alt+Digit1'), 'Screen 1'))
+  await expect(manager(0).getByLabel('Message')).toHaveValue('stop the idle')
+  left(await slid(() => page.keyboard.press('Alt+Digit3'), 'Screen 3'))
+  right(await slid(() => page.keyboard.press('Alt+ArrowLeft'), 'Screen 2'))
+  await page.getByRole('button', { name: 'Screens' }).click()
+  right(await slid(() => page.getByRole('button', { name: 'Go to Screen 1' }).click(), 'Screen 1'))
+  // There and back before it got there: the same window, still holding the keys.
+  expect(await page.evaluate(async () => {
+    const box = document.querySelector<HTMLTextAreaElement>('[data-testid="pane"] textarea')!
+    box.focus()
+    const press = (key: string) => window.dispatchEvent(new KeyboardEvent('keydown', { key, altKey: true }))
+    press('ArrowRight')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const panes = document.querySelectorAll('[data-testid="pane"]').length
+    press('ArrowLeft')
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    return { panes, same: document.querySelector('[data-testid="pane"] textarea') === box, focused: document.activeElement === box, left: document.querySelectorAll('[data-testid="pane"]').length }
+  })).toEqual({ panes: 2, same: true, focused: true, left: 1 })
+  // Reduced motion: it is simply there.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.getByRole('button', { name: 'Settings' }).focus()
+  expect(await slid(() => page.keyboard.press('Alt+ArrowRight'), 'Screen 2')).toEqual([])
 })
 
 test('Spaces: the manager answers and is a session of the workspace; sessions put on screen; stop everything', async ({ page }) => {

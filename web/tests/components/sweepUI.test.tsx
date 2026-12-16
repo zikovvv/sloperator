@@ -71,6 +71,85 @@ describe('Chat odds and ends', () => {
     expect(saveDraft).toHaveBeenLastCalledWith('s1', 'last words', false)
   })
 
+  it('on a screen sliding out, what is typed is saved at once and not again when it goes', async () => {
+    const saveDraft = vi.fn(async () => ({}))
+    const view = await mountChat([], { draft: async () => ({ text: 'old' }), saveDraft })
+    const { Chat } = await import('../../src/components/Chat.tsx')
+    const at = (away: boolean) => view.rerender(
+      <Chat session={session} items={[]} running={false} skills={[]} comments={[]} onRemoveComment={() => {}} onClearComments={() => {}} onOpenFile={() => {}} density="normal" onContinue={() => {}} away={away} />)
+    await waitFor(() => expect(box().value).toBe('old'))
+    at(true)
+    expect(saveDraft).not.toHaveBeenCalled()   // nothing new
+    at(false)
+    fireEvent.change(box(), { target: { value: 'old and new' } })
+    at(true)
+    expect(saveDraft.mock.calls).toEqual([['s1', 'old and new', false]])
+    view.unmount()
+    expect(saveDraft).toHaveBeenCalledTimes(1)
+  })
+
+  it('turned back while sliding out, it has what was typed in its other window, unless typed in since', async () => {
+    let server = 'old'
+    const draft = vi.fn(async () => ({ text: server }))
+    const saveDraft = vi.fn(async (_id: string, text: string) => { server = text; return {} })
+    const view = await mountChat([], { draft, saveDraft })
+    const { Chat } = await import('../../src/components/Chat.tsx')
+    const at = (away: boolean) => view.rerender(
+      <Chat session={session} items={[]} running={false} skills={[]} comments={[]} onRemoveComment={() => {}} onClearComments={() => {}} onOpenFile={() => {}} density="normal" onContinue={() => {}} away={away} />)
+    await waitFor(() => expect(box().value).toBe('old'))
+    at(true)
+    server = 'old, and more there'
+    at(false)
+    await waitFor(() => expect(box().value).toBe('old, and more there'))
+    expect(saveDraft).not.toHaveBeenCalled()
+    at(true)
+    server = 'from there again'
+    at(false)
+    fireEvent.change(box(), { target: { value: 'typed here' } })
+    await act(async () => {})
+    expect(box().value).toBe('typed here')
+    // The server is away: what is here stays.
+    await waitFor(() => expect(server).toBe('typed here'))
+    draft.mockRejectedValueOnce(new Error('restarting'))
+    at(true); at(false)
+    await act(async () => {})
+    expect(box().value).toBe('typed here')
+  })
+
+  it('one session on two screens: turned back to, the first waits for what the second is still saving', async () => {
+    let server = ''
+    const saveDraft = vi.fn((_id: string, text: string) => new Promise((resolve) => setTimeout(() => { server = text; resolve({}) }, 50)))
+    const view = await mountChat([], { draft: async () => ({ text: server }), saveDraft })
+    const { Chat } = await import('../../src/components/Chat.tsx')
+    const chat = (key: string, away: boolean) => (
+      <Chat key={key} session={session} items={[]} running={false} skills={[]} comments={[]} onRemoveComment={() => {}} onClearComments={() => {}} onOpenFile={() => {}} density="normal" onContinue={() => {}} takesFocus={false} away={away} />)
+    const boxes = () => screen.getAllByLabelText('Message') as HTMLTextAreaElement[]
+    view.rerender(<div>{chat('a', false)}</div>)
+    await act(async () => {})
+    fireEvent.change(boxes()[0], { target: { value: 'first' } })
+    view.rerender(<div>{chat('a', true)}{chat('b', false)}</div>)
+    await waitFor(() => expect(boxes()[1].value).toBe('first'))
+    fireEvent.change(boxes()[1], { target: { value: 'first and second' } })
+    view.rerender(<div>{chat('a', false)}{chat('b', true)}</div>)   // the first comes first in the page
+    await waitFor(() => expect(boxes()[0].value).toBe('first and second'))
+    view.rerender(<div>{chat('a', false)}</div>)
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(server).toBe('first and second')
+    expect(saveDraft).toHaveBeenCalledTimes(2)
+    // A save that fails on the way over: the words are in the other one all the same.
+    saveDraft.mockRejectedValueOnce(new Error('restarting'))
+    fireEvent.change(boxes()[0], { target: { value: 'first, second, third' } })
+    view.rerender(<div>{chat('a', true)}{chat('c', false)}</div>)
+    await waitFor(() => expect(boxes()[1].value).toBe('first, second, third'))
+    await waitFor(() => expect(server).toBe('first, second, third'), { timeout: 2000 })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)) })
+    // And on the way back.
+    saveDraft.mockRejectedValueOnce(new Error('restarting'))
+    fireEvent.change(boxes()[1], { target: { value: 'all four' } })
+    view.rerender(<div>{chat('a', false)}{chat('c', true)}</div>)
+    await waitFor(() => expect(boxes()[0].value).toBe('all four'))
+  })
+
   it('an older save that fails late does not bring its text back over a newer one', async () => {
     const answers: Array<{ text: string; resolve: () => void; reject: (error: Error) => void }> = []
     const saveDraft = vi.fn((_id: string, text: string) => new Promise((resolve, reject) => answers.push({ text, resolve: () => resolve({}), reject })))
@@ -156,7 +235,7 @@ describe('Chat odds and ends', () => {
     vi.doMock('../../src/lib/api.ts', () => ({ api }))
     const { Chat } = await import('../../src/components/Chat.tsx')
     render(<StrictMode><Chat session={session} items={[]} running={false} skills={[]} comments={[]} onRemoveComment={() => {}} onClearComments={() => {}} onOpenFile={() => {}} density="normal" onContinue={() => {}} /></StrictMode>)
-    expect(answers).toHaveLength(2)
+    await waitFor(() => expect(answers).toHaveLength(2))
     await act(async () => { answers[0]({ text: 'one' }); answers[1]({ text: 'one' }) })
     expect(box().value).toBe('one')
   })

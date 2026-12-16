@@ -257,7 +257,10 @@
 .spaces-picker-row { @apply flex items-center gap-1 rounded-lg px-2.5 py-1 hover:bg-white/5; }
 .spaces-picker-row > span { @apply flex min-w-0 flex-1 items-baseline gap-1; }
 .spaces-picker-row > button { @apply rounded-md px-2 py-0.5 text-[12px] text-ink-300 hover:bg-white/10 hover:text-white; }
-.spaces-screen { @apply relative min-h-0 flex-1 overflow-hidden; margin: 6px; isolation: isolate; }   /* window z-indexes stay under menus */
+/* Window z-indexes stay under menus. Clipped, not hidden: what scrolls itself into view in a screen sliding in must not scroll the row. */
+.spaces-screen { @apply relative min-h-0 flex-1; overflow: clip; margin: 6px; isolation: isolate; }
+.spaces-row { @apply absolute inset-0; }
+.spaces-pane { @apply absolute top-0 h-full w-full; }
 .spaces-empty { @apply absolute inset-0 grid place-content-center gap-1 text-center text-[14px] text-ink-300; }
 .spaces-window { @apply absolute flex flex-col overflow-hidden rounded-xl;
   background: rgb(var(--ink-950)); border: 1px solid rgb(var(--ink-100) / 0.09); box-shadow: 0 14px 44px rgb(0 0 0 / 0.4); }
