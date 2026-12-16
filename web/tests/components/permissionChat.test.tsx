@@ -56,6 +56,31 @@ describe('a question in the chat', () => {
     expect(screen.getByTestId('permission-card')).toBeTruthy()
   })
 
+  it('a tool that needs a yes can be answered from the strip, wherever the log is', async () => {
+    const asked = item('permission', 'x', { permission: { id: 'p1', toolName: 'mcp__orchestrator__add_artifact', toolUseID: 't', status: 'pending', input: { title: 'Pods' } } })
+    for (const engine of ['claude', 'codex'] as const) {
+      await mount([item('user', 'go'), { ...asked, engine }], 'compact', true)
+      const strip = screen.getByTestId('waiting-strip')
+      expect(strip.textContent).toContain('add artifact')
+      expect(within(strip).getAllByRole('button').map((button) => button.textContent)).toEqual(['Allow', 'Always', 'Deny…', 'Show'])
+      fireEvent.click(within(strip).getByRole('button', { name: 'Deny…' }))
+      expect(within(strip).getByPlaceholderText(`Tell ${engine === 'codex' ? 'Codex' : 'Claude'} why, or what to do instead`)).toBeTruthy()
+      cleanup()
+    }
+  })
+
+  it('an empty conversation says what it is, and nothing while it is being loaded', async () => {
+    const { Chat } = await import('../../src/components/Chat.tsx')
+    const chat = (empty?: string | null) => <Chat session={session} items={[]} running={false} skills={[]} comments={[]} onRemoveComment={() => {}}
+      onClearComments={() => {}} onOpenFile={() => {}} density="normal" onContinue={() => {}} empty={empty} />
+    const { rerender } = render(chat())
+    expect(screen.getByText('Session ready')).toBeTruthy()
+    rerender(chat('No messages yet.'))
+    expect(screen.getByText('No messages yet.')).toBeTruthy()
+    rerender(chat(null))
+    expect(screen.queryByText(/picked up natively/)).toBeNull()
+  })
+
   it('shows a request whose details are gone as a plain note rather than nothing at all', async () => {
     const bare = item('permission', 'AskUserQuestion needs your answer')
     for (const density of ['normal', 'compact'] as const) {

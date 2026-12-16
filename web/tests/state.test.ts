@@ -105,7 +105,7 @@ describe('loadTranscript', () => {
     const { loadTranscript } = await load()
     const [tool, asked, plain] = loadTranscript('s2')
     expect(tool.toolInput).toEqual({ command: 'ls' })
-    expect(asked.permission).toEqual(permission)
+    expect(asked.permission).toEqual({ ...permission, status: 'expired' })   // who asked is gone with the last run
     expect(plain.toolInput).toBeUndefined(); expect(plain.permission).toBeUndefined()
   })
 

@@ -75,7 +75,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     worktrees: new Set(state.worktrees.filter((worktree) => !worktree.isArchived).map((worktree) => worktree.id)),
   })
 
-  /** Workspaces just made: their manager's window goes on the first screen. One that only lost its manager keeps its screens as they are. */
+  /** Workspaces just made, still without their manager. */
   const born = new Set<string>()
   function make(projectID: string, title: string, color: string): Workspace {
     const workspace = newWorkspace(crypto.randomUUID(), projectID, title, color, Date.now())
@@ -85,13 +85,12 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     return workspace
   }
 
-  /** A project's workspaces, each with its manager: made with the workspace, and again if that session is gone. */
+  /** A project's workspaces. One just made gets its manager here; one that lost it gets another only when the person asks for it. */
   async function staffed(projectID: string): Promise<Workspace[]> {
     for (const { id } of spacesOf(projectID)) {
-      const workspace = workspaceOf(id)   // as it is now: it may have got its manager, or gone, while another's was made
-      if (workspace?.managerID !== null) continue
-      const screenID = born.delete(workspace.id) ? workspace.screens[0].id : undefined
-      await managerOf(workspace, false, screenID).catch(deps.report)   // the workspaces show all the same
+      const workspace = workspaceOf(id)   // as it is now: it may be gone, while another's was made
+      if (!workspace || !born.has(id)) continue
+      await managerOf(workspace, false, workspace.screens[0].id).then(() => born.delete(id), deps.report)   // the workspaces show all the same
     }
     return spacesOf(projectID)
   }
@@ -272,11 +271,9 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     (state.worktrees.find((entry) => entry.id === worktreeID && entry.projectID === workspace.projectID && !entry.isArchived)
       ?? state.worktrees.find((entry) => entry.projectID === workspace.projectID && entry.isMain))!
 
-  /** A session made by a route of the app, then marked as this workspace's. */
+  /** A session marked as this workspace's. */
   function adopt(created: { id: string }, workspace: Workspace, role: SessionRole, title: string): Session {
     const session = state.sessions.find((entry) => entry.id === created.id)!
-    const left = state.workspaces.find((entry) => entry.managerID === session.id && entry.id !== workspace.id)
-    if (left) { commit({ ...left, managerID: null }); void staffed(left.projectID) }
     session.workspaceID = workspace.id
     session.role = role
     if (title) { session.title = title; session.titleIsManual = true }
@@ -361,14 +358,16 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     response.json({ session, cardID, workspace: next })
   }))
 
-  /** Brings an existing session of the project into the workspace. */
+  /** Moves a session of the project into the workspace. A manager stays with the workspace it manages. */
   app.post('/api/workspace/:id/adopt', (request, response) => {
     const workspace = workspaceOf(request.params.id)
     if (!workspace) return fail(response, 404, 'No such workspace')
     const session = state.sessions.find((entry) => entry.id === request.body.sessionID)
     const projectID = state.worktrees.find((entry) => entry.id === session?.worktreeID)?.projectID
     if (!session || projectID !== workspace.projectID) return fail(response, 404, 'No such session in this project')
-    const role = ROLES.includes(request.body.role) ? request.body.role : session.role === 'manager' || !session.role ? 'worker' : session.role   // one manager per workspace
+    const managed = state.workspaces.find((entry) => entry.managerID === session.id)
+    if (managed) return fail(response, 409, `It manages ${managed.title} and stays there.`)
+    const role = ROLES.includes(request.body.role) ? request.body.role : session.role ?? 'worker'
     response.json({ session: adopt(session, workspace, role, '') })
   })
 
@@ -521,14 +520,13 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
 
   /** Shutting down saves everything itself: a gathered save must not land after. */
   const settle = () => { clearTimeout(saving as NodeJS.Timeout); saving = null }
-  /** A session was archived or deleted: a workspace it managed gets a new manager. */
+  /** A session was archived or deleted: a workspace it managed has no manager until one is asked for. */
   const vacated = (sessionID: string) => {
     const left = state.workspaces.find((entry) => entry.managerID === sessionID)
     if (!left) return
     const gone = state.sessions.find((entry) => entry.id === sessionID)
     if (gone) gone.role = 'worker'   // brought back, it must not be a second manager
     commit({ ...left, managerID: null })
-    void staffed(left.projectID)
   }
 
   return { settle, vacated, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }

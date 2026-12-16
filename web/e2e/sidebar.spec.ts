@@ -12,7 +12,7 @@ test('the project, its main folder and main worktree render, and the app lands o
   await expect(page.locator('nav button[aria-expanded]').filter({ hasText: 'main' })).toBeVisible()
   // Lands somewhere useful without a click: a session if one exists, else the main worktree's page.
   // A fresh state has no session yet: the main worktree offers to open its first one.
-  await expect(page.getByRole('button', { name: /^Open / }).or(page.getByPlaceholder(/Message the agent/))).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Start a session in / }).or(page.getByPlaceholder(/Message the agent/))).toBeVisible()
 })
 
 test('folders fold and unfold and show their counts', async ({ page }) => {

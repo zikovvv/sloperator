@@ -24,7 +24,8 @@ export const SERVER_INSTRUCTIONS =
   + 'add_presentation work on the map. When the person asks to organise sessions or worktrees, or to show something, use these tools rather than '
   + 'describing what they could do. Worktrees and branches are never deleted by an agent.'
 const PROTOCOL_VERSION = '2025-06-18'
-export const ANSWER_TIMEOUT_MS = 15 * 60 * 1000
+/** A day: the person may be away, and a request must not die before they saw it. */
+export const ANSWER_TIMEOUT_MS = 24 * 60 * 60 * 1000
 
 interface Waiting {
   sessionID: string
@@ -104,7 +105,8 @@ export interface MCPTool {
   name: string
   description: string
   inputSchema: object
-  call: (args: unknown) => Promise<string>
+  /** `callID` is the agent's own id for this tool call, when it says it. */
+  call: (args: unknown, callID?: string) => Promise<string>
 }
 
 /** Arguments the tool cannot work with at all: a protocol error rather than a failed call. */
@@ -175,7 +177,7 @@ export async function handleMCP(message: unknown, tools: MCPTool[], version: str
       if (!tool) return fail(-32602, `Unknown tool: ${rpc.params?.name}`)
       if (isNotification) return { status: 202 }
       try {
-        return reply({ content: [{ type: 'text', text: await tool.call(rpc.params.arguments) }] })
+        return reply({ content: [{ type: 'text', text: await tool.call(rpc.params.arguments, rpc.params._meta?.['claudecode/toolUseId']) }] })
       } catch (error) {
         if (error instanceof InvalidArguments) return fail(-32602, error.message)
         return reply({ content: [{ type: 'text', text: (error as Error).message }], isError: true })

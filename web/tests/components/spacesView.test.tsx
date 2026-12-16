@@ -51,6 +51,7 @@ async function mount(over: Record<string, any> = {}, impl: Record<string, any> =
     createWorkspace: async () => ({ workspace: { id: 'ws3' } }),
     stopWorkspace: async () => ({ stopped: ['m'] }),
     artifact: async () => ({ refreshing: false }),
+    projectActivity: async () => ({ sessions: {} }),
     rawFileURL: (path: string) => `raw:${path}`,
   }
   const api = new Proxy({}, { get: (_t, key: string) => (...args: any[]) => { calls.push([key, args]); return (impl[key] ?? defaults[key])?.(...args) ?? Promise.resolve({}) } })
@@ -287,14 +288,21 @@ describe('Spaces', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Board' }))
     fireEvent.click(screen.getByRole('button', { name: /^Sessions 2/ }))
     const picker = () => screen.getByTestId('picker')
-    expect(within(picker()).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      '+ New session…', '+ From Claude Code…', 'Manager · Mainmanager', 'Sweeperworker', 'Infra fixerin Infra', 'Looseacme', 'Lost elsewherein another workspace'])
+    const group = (name: string) => within(within(picker()).getByRole('group', { name })).queryAllByRole('menuitem').map((item) => item.textContent)
+    expect(group('Main')).toEqual(['Manager · Mainmanageracme', 'SweeperRuns'])
+    expect(group('Infra')).toEqual(['Infra fixeracme'])
+    expect(group('Not in a workspace')).toEqual([])   // folded, with how many there are
     expect(picker().querySelectorAll('.dot-running')).toHaveLength(2)
     fireEvent.click(within(picker()).getByText('Sweeper'))
     fireEvent.click(screen.getByRole('button', { name: /^Sessions/ }))
+    fireEvent.click(within(picker()).getByText(/Not in a workspace \(2\)/))
+    expect(group('Not in a workspace')).toEqual(['Looseacme', 'Lost elsewhereacme'])
     fireEvent.click(within(picker()).getByText('Loose'))
-    await waitFor(() => expect(calls.some(([name]) => name === 'adoptSession')).toBe(true))
-    expect(calls.find(([name]) => name === 'adoptSession')![1]).toEqual(['ws', 's3'])
+    expect(calls.some(([name]) => name === 'adoptSession')).toBe(false)   // shown, not moved
+    fireEvent.click(screen.getByRole('button', { name: /^Sessions/ }))
+    expect(within(picker()).queryByRole('button', { name: /Move (Manager|Sweeper)/ })).toBeNull()
+    fireEvent.click(within(picker()).getByRole('button', { name: 'Move Infra fixer here' }))
+    expect(calls.find(([name]) => name === 'adoptSession')![1]).toEqual(['ws', 's2'])
     fireEvent.click(screen.getByRole('button', { name: /^Artifacts 3/ }))
     expect(within(picker()).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['+ New artifact…', 'Art a1every 30s', 'Art a2agent-written', 'Art a3on request'])
     fireEvent.click(within(picker()).getByText('Art a1'))
@@ -541,7 +549,7 @@ describe('Spaces', () => {
     window.addEventListener('orchestrator:toast', (event) => heard.push((event as CustomEvent).detail.text))
     const { calls } = await mount({ storeWorkspaces: [workspaceOf({ managerID: null, screens: [{ id: 'sc1', title: 'Screen 1', windows: [] }] })], running: new Set(['s1']) },
       { stopWorkspace: async () => ({ stopped: ['a', 'b'] }) })
-    fireEvent.click(screen.getByRole('button', { name: 'Manager' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start manager' }))
     fireEvent.change(screen.getByLabelText('Ask the manager'), { target: { value: 'hi' } })
     fireEvent.submit(screen.getByLabelText('Ask the manager').closest('form')!)
     fireEvent.click(screen.getByRole('button', { name: /Stop all/ }))

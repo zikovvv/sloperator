@@ -187,7 +187,7 @@ describe('PullRequestsTab and GitHubTab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     await waitFor(() => expect(screen.getByText('review failed')).toBeTruthy())
     fireEvent.click(screen.getAllByRole('button', { name: 'Open worktree' })[0]); expect(onOpen).toHaveBeenCalledWith('s1')
-    fireEvent.click(screen.getAllByRole('button', { name: 'Open worktree' })[1])   // no session: creates one
+    fireEvent.click(screen.getByRole('button', { name: 'Start a session' }))   // no session: creates one
     impl.reviewPR = vi.fn(async () => ({ session: { id: 'rev' } }))
     fireEvent.click(screen.getByRole('button', { name: 'Review' }))
     await waitFor(() => expect(onOpen).toHaveBeenCalledWith('rev'))

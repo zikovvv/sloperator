@@ -22,7 +22,7 @@ import { TerminalDrawer } from './components/TerminalDrawer.tsx'
 import { loadDensity, saveDensity, type LogDensity } from './lib/density.ts'
 import { loadTranscript, useStore } from './store.ts'
 import { api } from './lib/api.ts'
-import { reportError } from './lib/toast.ts'
+import { reportError, toast } from './lib/toast.ts'
 import type { PRRow, Session, TranscriptItem, Worktree } from '../shared/types.ts'
 import { mergeTranscript } from './lib/transcript.ts'
 import { quiet } from './lib/quiet.ts'
@@ -174,7 +174,7 @@ export default function App() {
     return () => { active = false; clearInterval(timer) }
   }, [mapMode, mapProject])
   // Spaces shows a session in the full window only; its other views are windows of their own.
-  const mapWindow = (spacesMode || mapMode) && (tab !== 'sessions' || (!!session && !!worktree))
+  const mapWindow = (spacesMode || mapMode) && (tab !== 'sessions' || (!!worktree && (!!session || openRequest?.worktreeID === worktree.id)))
   const closeWindow = useCallback(() => { setSessionID(null); setWorktreeID(null); setTab('sessions') }, [])
 
   useEffect(() => {
@@ -247,13 +247,16 @@ export default function App() {
     setAttention((current) => { const next = new Set(current); next.delete(id); return next })
   }, [])
 
-  // A worktree is its sessions: clicking it lands in the first one, made on the spot if there is none.
+  // A worktree is its sessions: clicking it lands in the first one. One without any says so and offers to start one.
   const openWorktree = useCallback((id: string) => {
     const first = store.sessions.find((entry) => entry.worktreeID === id && !entry.isArchived)
     if (first) { openSession(first.id); return }
     setWorktreeID(id); setSessionID(null); setTab('sessions')
+  }, [store.sessions, openSession])
+  const needsSession = () => toast('Start a session here to send it this.')
+  const startSession = useCallback((id: string) => {
     void api.newSession(id).then((created: any) => { refresh(); if (created?.id) openSession(created.id) }).catch(reportError)
-  }, [store.sessions, openSession, refresh])
+  }, [openSession, refresh])
 
   /** The app-wide manager, in the full window; the first click makes it. */
   const openManager = useCallback(() => void api.globalManager().then((made) => openSession(made.id)).catch(reportError), [openSession])
@@ -556,8 +559,17 @@ export default function App() {
             </>)}
 
           {tab === 'sessions' && !session && worktree && (
-            <div className="grid flex-1 place-items-center text-center text-ink-500">
-              <button className="btn-primary" onClick={() => openWorktree(worktree.id)}>Open {worktree.name}</button>
+            <div className="flex min-h-0 flex-1">
+              <div className="grid flex-1 place-items-center text-center text-ink-500">
+                <button className="btn-primary" onClick={() => startSession(worktree.id)}>Start a session in {worktree.name}</button>
+              </div>
+              {/* A file can be read without one; only what is sent needs somebody to send it to. */}
+              {openRequest?.worktreeID === worktree.id && (
+                <div className="flex min-w-0 shrink-0 flex-col" style={{ width: reviewWidth }} data-testid="review-column">
+                  <ReviewPanel key={worktree.id} worktreeID={worktree.id} worktreePath={worktree.path} branch={worktree.branch} baseBranch={worktree.baseBranch}
+                               isMain={worktree.isMain} generation={generation} onAddComment={needsSession} onQuote={needsSession} onCompose={needsSession}
+                               onCollapse={() => setOpenRequest(null)} open={openRequest} />
+                </div>)}
             </div>)}
 
           {tab === 'sessions' && !session && !worktree && (
@@ -594,7 +606,7 @@ export default function App() {
                       running={store.running} asking={store.asking} transcripts={store.transcripts} connected={store.connected} skills={skills} density={density}
                       storeWorkspaces={store.workspaces[mapProject.id]} storeArtifacts={store.artifacts}
                       globalManager={managerButton('spaces-pill')}
-                      generation={generation} fullSessionID={mapWindow && tab === 'sessions' ? session!.id : null}
+                      generation={generation} fullSessionID={tab === 'sessions' ? session?.id ?? null : null}
                       onSwitchProject={(id) => { setMapProjectID(id); closeWindow() }} onAddProject={() => setAddingProject(true)}
                       onOpenSession={openSession}
                       onOpenFile={(id, reference) => {

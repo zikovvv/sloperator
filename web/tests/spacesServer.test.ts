@@ -215,16 +215,11 @@ describe('sessions in a workspace', () => {
     expect((await json(await h.post(`/api/workspace/${workspace.id}/adopt`, { sessionID: outside.id, role: 'x' }))).session.role).toBe('watcher')
     expect((await h.post(`/api/workspace/${workspace.id}/adopt`, { sessionID: 'nope' })).status).toBe(404)
     expect((await h.post('/api/workspace/nope/adopt', {})).status).toBe(404)
-    // A manager taken into another workspace stops being the first one's manager.
+    // A manager stays with its workspace.
     const other = (await json(await h.post(`/api/project/${projectID}/workspace`, { title: 'Other' }))).workspace as Workspace
-    const { session: boss } = await json(await h.post(`/api/workspace/${other.id}/manager`, {}))
-    const moved = (await json(await h.post(`/api/workspace/${workspace.id}/adopt`, { sessionID: boss.id }))).session
-    expect(moved.role).toBe('worker')   // this workspace keeps its one manager
-    // The first one gets a manager of its own again, and its windows stay as they were.
-    const staffed = (await spaces()).workspaces.find((entry) => entry.id === other.id)!
-    expect(staffed.managerID).toBeTruthy(); expect(staffed.managerID).not.toBe(boss.id)
-    expect(staffed.screens[0].windows.some((window) => window.ref === staffed.managerID)).toBe(false)
-    await h.patch(`/api/session/${staffed.managerID}`, { isArchived: true })
+    expect((await h.post(`/api/workspace/${workspace.id}/adopt`, { sessionID: other.managerID })).status).toBe(409)
+    expect(await session(other.managerID!)).toMatchObject({ workspaceID: other.id, role: 'manager' })
+    await h.patch(`/api/session/${other.managerID}`, { isArchived: true })
     // Two asks at once make one manager.
     const [a, b] = await Promise.all([h.post(`/api/workspace/${other.id}/manager`, {}), h.post(`/api/workspace/${other.id}/manager`, {})].map(async (reply) => json(await reply)))
     expect(a.session.id).toBe(b.session.id)

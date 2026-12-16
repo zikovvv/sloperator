@@ -123,6 +123,81 @@ describe('the other decisions', () => {
   })
 })
 
+describe('answers that last', () => {
+  it('"Always" covers the same command from then on, until the access changes', async () => {
+    const id = await newSession()
+    await h.post(`/api/session/${id}/send`, { text: 'APPROVE this' })
+    const bash = await pendingItem('Bash', id)
+    await h.post(`/api/permission/${bash.permission.id}`, { behavior: 'allow', always: true })
+    await finished(id, 1)
+    const session = async () => (await json(await h.get('/api/state'))).sessions.find((entry: any) => entry.id === id)
+    expect((await session()).alwaysAllow).toEqual(['Bash: python3 -c "print(1)"'])
+    await h.post(`/api/session/${id}/send`, { text: 'APPROVE it once more' })
+    const items = await finished(id, 2)
+    expect(lastReport(items)).toContain('answered: ')
+    expect(items.filter((entry) => entry.role === 'permission')).toHaveLength(1)   // not asked again
+    const { loadState } = await import('../server/state.ts')
+    expect(loadState().sessions.find((entry) => entry.id === id)!.alwaysAllow).toHaveLength(1)   // survives a restart
+    await h.patch(`/api/session/${id}`, { accessMode: 'safe' })
+    expect((await session()).alwaysAllow).toBeUndefined()
+    // A question is never answered by itself.
+    await h.post(`/api/session/${id}/send`, { text: 'ASK me' })
+    const question = await pendingItem('AskUserQuestion', id)
+    await h.post(`/api/permission/${question.permission.id}`, { behavior: 'allow', always: true, answers: { 'Continue?': 'Yes' } })
+    await finished(id, 3)
+    expect((await session()).alwaysAllow).toBeUndefined()
+  })
+
+  it('"Always" on one of several alike lets the others through too', async () => {
+    const id = await newSession()
+    await h.post(`/api/session/${id}/send`, { text: 'TWICE' })
+    const items = await until(() => transcript(id), (all) => all.filter((entry) => entry.permission?.status === 'pending').length === 2, 'both requests')
+    const [first] = items.filter((entry) => entry.permission)
+    await h.post(`/api/permission/${first.permission.id}`, { behavior: 'allow', always: true })
+    const after = await until(() => transcript(id), (all) => all.filter((entry) => entry.permission?.status === 'allowed').length === 2, 'both to go through')
+    expect(after.some((entry) => entry.permission?.status === 'pending')).toBe(false)
+    await finished(id, 1)
+  })
+
+  it('a request nobody answered can be allowed afterwards: the agent is told, and the same call goes through once', async () => {
+    const id = await newSession()
+    await h.post(`/api/session/${id}/send`, { text: 'APPROVE this' })
+    const bash = await pendingItem('Bash', id)
+    expect((await h.post(`/api/permission/${bash.permission.id}/again`)).status).toBe(404)   // still waiting
+    await h.post(`/api/session/${id}/stop`, {})
+    await until(() => transcript(id), (all) => all.find((entry) => entry.id === bash.id).permission.status === 'expired', 'the request to expire')
+    await until(async () => (await json(await h.get('/api/tasks'))).tasks as any[], (tasks) => !tasks.some((task) => task.sessionID === id), 'the turn to end')
+    expect((await h.post(`/api/permission/${bash.permission.id}/again`)).status).toBe(200)
+    expect((await h.post(`/api/permission/${bash.permission.id}/again`)).status).toBe(404)   // once
+    const told = await finished(id, 1)
+    expect(told.find((entry) => entry.id === bash.id).permission).toMatchObject({ status: 'expired', retried: true })
+    expect(told.filter((entry) => entry.role === 'user').at(-1).text).toMatch(/^I did not see your request to use Bash/)
+    expect(lastReport(told)).toContain('answered: ')   // repeated, and not asked about
+    expect(told.filter((entry) => entry.role === 'permission')).toHaveLength(1)
+    await h.post(`/api/session/${id}/send`, { text: 'APPROVE this' })   // from then on it is asked about as ever
+    await h.post(`/api/permission/${(await pendingItem('Bash', id)).permission.id}`, { behavior: 'deny' })
+    await finished(id, 2)
+    // A question is asked again, not answered.
+    await h.post(`/api/session/${id}/send`, { text: 'ASK me' })
+    const question = await pendingItem('AskUserQuestion', id)
+    await h.post(`/api/session/${id}/stop`, {})
+    await until(() => transcript(id), (all) => all.find((entry) => entry.id === question.id).permission.status === 'expired', 'the question to expire')
+    await until(async () => (await json(await h.get('/api/tasks'))).tasks as any[], (tasks) => !tasks.some((task) => task.sessionID === id), 'the turn to end')
+    await h.post(`/api/permission/${question.permission.id}/again`)
+    expect((await transcript(id)).filter((entry) => entry.role === 'user').at(-1).text).toBe('I did not see your question before the turn ended. Ask it again.')
+    expect((await h.post('/api/permission/nothing/again')).status).toBe(404)
+  })
+
+  it('says when each session last said something', async () => {
+    const id = await newSession()
+    const projectID = (await json(await h.get('/api/state'))).projects[0].id
+    const { sessions } = await json(await h.get(`/api/project/${projectID}/activity`))
+    expect(sessions[id]).toEqual({ at: null, messages: 0 })
+    expect(sessions[sessionID]).toEqual({ at: expect.any(Number), messages: expect.any(Number) })
+    expect(sessions[sessionID].messages).toBeGreaterThan(2)
+  })
+})
+
 describe('the host endpoint itself', () => {
   it('answers only the turn that owns the token, and only over POST', async () => {
     expect((await h.post('/mcp/not-a-token', { jsonrpc: '2.0', id: 1, method: 'ping' })).status).toBe(404)

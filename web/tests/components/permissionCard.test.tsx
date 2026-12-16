@@ -4,10 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PermissionRequest, TranscriptItem } from '../../shared/types.ts'
 
 let answer: ReturnType<typeof vi.fn>
+let again: ReturnType<typeof vi.fn>
 beforeEach(() => {
   vi.resetModules()
   answer = vi.fn(async () => ({ ok: true }))
-  vi.doMock('../../src/lib/api.ts', () => ({ api: { answerPermission: answer } }))
+  again = vi.fn(async () => ({ ok: true }))
+  vi.doMock('../../src/lib/api.ts', () => ({ api: { answerPermission: answer, askAgain: again } }))
   vi.doMock('../../src/lib/highlight.ts', () => ({ highlight: async () => null, languageOf: () => null }))
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
@@ -114,6 +116,39 @@ describe('permission for a tool', () => {
     view.unmount()
     render(<PermissionCard item={{ ...item({ ...pending, status: 'allowed' }), engine: 'codex' }} />)
     expect(screen.getByText('Codex asked to run')).toBeTruthy()
+  })
+
+  it('shows the arguments of an app tool whole, each by its name, and can allow it for good', async () => {
+    await mount({ id: 'r20', toolName: 'mcp__orchestrator__add_artifact', input: { title: 'Pods', command: 'echo a; echo b', every: 30 }, toolUseID: 't', status: 'pending' })
+    const card = screen.getByTestId('permission-card')
+    expect(card.className).toContain('border-accent')
+    expect(card.textContent).toContain('add artifact')
+    expect([...card.querySelectorAll('dt')].map((name) => name.textContent)).toEqual(['title', 'command', 'every'])
+    expect([...card.querySelectorAll('dd')].map((value) => value.textContent)).toEqual(['Pods', 'echo a; echo b', '30'])
+    expect(card.querySelector('.overflow-x-auto')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Always' }).title).toContain('never ask again about: mcp__orchestrator__add_artifact: echo a; echo b')
+    fireEvent.click(screen.getByRole('button', { name: 'Always' }))
+    await waitFor(() => expect(answer).toHaveBeenCalledWith('r20', { behavior: 'allow', always: true }))
+    cleanup()
+    await mount({ id: 'r21', toolName: 'mcp__orchestrator__list_workspaces', input: null, toolUseID: 't', status: 'pending' })
+    expect(screen.getByText('list workspaces')).toBeTruthy()
+  })
+
+  it('a request nobody answered can be run again, once; a failure leaves the button', async () => {
+    again.mockRejectedValueOnce(new Error('offline'))
+    await mount({ id: 'r22', toolName: 'Bash', input: { command: 'x' }, toolUseID: 't', status: 'expired' })
+    const button = () => screen.getByRole('button', { name: 'Allow and run again' }) as HTMLButtonElement
+    fireEvent.click(button())
+    await waitFor(() => expect(button().disabled).toBe(false))
+    fireEvent.click(button())
+    expect(again).toHaveBeenCalledTimes(2); expect(again).toHaveBeenCalledWith('r22')
+    cleanup()
+    await mount({ id: 'r22', toolName: 'Bash', input: { command: 'x' }, toolUseID: 't', status: 'expired', retried: true })
+    expect(screen.getByText('Nobody answered before the turn ended. Asked again.')).toBeTruthy()
+    cleanup()
+    await mount({ id: 'r23', toolName: 'AskUserQuestion', input: questions, toolUseID: 't', status: 'expired' })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask me again' }))
+    expect(again).toHaveBeenCalledWith('r23')
   })
 
   it('reads as history once settled, and copes with the API failing', async () => {

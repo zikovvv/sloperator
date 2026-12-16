@@ -39,8 +39,8 @@ describe('settings changed while a turn runs', () => {
     await until(tasks, (all) => all.some((entry) => entry.sessionID === sessionID), 'the turn to start')
     expect(lines()).toHaveLength(1)
     expect(lines()[0]).toContain('--model claude-sonnet-5 --effort low')
-    // Long enough for a person to answer an approval: longer than the app's own 15-minute wait.
-    expect(lines()[0]).toMatch(/ MCP_TOOL_TIMEOUT=960000$/)
+    // Long enough for a person to answer an approval: longer than the app's own wait, and silence in between is no reason to drop it.
+    expect(lines()[0]).toMatch(/ MCP_TOOL_TIMEOUT=86460000 IDLE=0$/)
     // Steering is not on the command line: changing it interrupts nothing.
     await h.patch(`/api/session/${sessionID}`, { steeringMode: 'steer' })
     await new Promise((resolve) => setTimeout(resolve, 300))

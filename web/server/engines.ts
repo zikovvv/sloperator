@@ -317,6 +317,7 @@ export function spawnAgent(
 ): ChildProcess {
   // Claude Code abandons an MCP tool call after 60s by default, which a person answering an approval
   // easily outlasts; give it longer than the app itself waits for an answer.
-  const env = { ...agentEnv(), MCP_TOOL_TIMEOUT: String(ANSWER_TIMEOUT_MS + 60_000) }
+  // It also drops a tool call that says nothing for five minutes, which is what one waiting for the person does.
+  const env = { ...agentEnv(), MCP_TOOL_TIMEOUT: String(ANSWER_TIMEOUT_MS + 60_000), CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: '0' }
   return spawn(executable, args, { cwd, env, stdio: [stdin === 'open' ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
 }

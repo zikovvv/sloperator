@@ -16,7 +16,7 @@ test('an agent asked in the chat rearranges the sidebar: its worktree and its st
   expect((await sent).status()).toBe(200)
   // Without full access the app asks first, and nothing changes until the yes.
   const card = page.getByTestId('permission-card').last()
-  await expect(card).toContainText('Claude wants to run'); await expect(card).toContainText('mcp__orchestrator__update_worktree')
+  await expect(card).toContainText('Claude wants to run'); await expect(card).toContainText('update worktree')
   expect((await state(page)).worktrees.find((entry: any) => entry.id === worktreeID).name).not.toBe('Filed by the agent')
   const answered = page.waitForResponse((response) => /\/api\/permission\/[^/]+$/.test(response.url()))
   await card.getByRole('button', { name: 'Allow' }).click()

@@ -17,7 +17,7 @@ if [ -n "$naming" ]; then
 fi
 # Tests that care how the engine was started read its arguments back from this file; each prompt follows as its own line.
 if [ -z "$FAKE_TURN_ONLY" ]; then
-  [ -n "$FAKE_ARGS_LOG" ] && printf '%s MCP_TOOL_TIMEOUT=%s\n' "$*" "$MCP_TOOL_TIMEOUT" >> "$FAKE_ARGS_LOG"
+  [ -n "$FAKE_ARGS_LOG" ] && printf '%s MCP_TOOL_TIMEOUT=%s IDLE=%s\n' "$*" "$MCP_TOOL_TIMEOUT" "$CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT" >> "$FAKE_ARGS_LOG"
   echo '{"type":"system","subtype":"init","session_id":"fake-'"$(date +%s%N)"'"}'
 fi
 sid="fake-$(date +%s%N)"
@@ -97,7 +97,7 @@ PYX
   fi
   # ASK / APPROVE: bring a question or a Bash prompt to the permission host named in --mcp-config,
   # wait for the person's decision, then report what came back — the real CLI's exact exchange.
-  if [ -n "$prompts" ] && { [[ "$prompt" == *"ASK"* ]] || [[ "$prompt" == *"APPROVE"* ]]; }; then
+  if [ -n "$prompts" ] && { [[ "$prompt" == *"ASK"* ]] || [[ "$prompt" == *"APPROVE"* ]] || [[ "$prompt" == *"I allow it now: call it again"* ]]; }; then
     local input tool decision summary esc said
     if [[ "$prompt" == *"ASK"* ]]; then
       input='{"questions":[{"question":"Continue?","header":"Confirm","options":[{"label":"Yes","description":"Go on"},{"label":"No","description":"Stop"}],"multiSelect":false}]}'
@@ -130,6 +130,17 @@ PYX
     echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t9","content":'"$esc"'}]}}'
     said=$(printf 'HOST-SAID %s' "$summary" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')
     echo '{"type":"assistant","message":{"content":[{"type":"text","text":'"$said"'}]}}'
+    result
+    return 0
+  fi
+  # TWICE: two tool calls at once, the same command in both.
+  if [ -n "$prompts" ] && [[ "$prompt" == *"TWICE"* ]]; then
+    echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t21","name":"Bash","input":{"command":"make"}},{"type":"tool_use","id":"t22","name":"Bash","input":{"command":"make"}}]}}'
+    for call in t21 t22; do
+      curl -s -X POST "$host" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"approve","arguments":{"tool_name":"Bash","input":{"command":"make"},"tool_use_id":"'"$call"'"}}}' > /dev/null &
+    done
+    wait
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"both done"}]}}'
     result
     return 0
   fi

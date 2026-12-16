@@ -98,6 +98,7 @@ export const api = {
   askWorkspace: (id: string, text: string, screenID?: string, place = true) => post(`/api/workspace/${id}/ask`, { text, screenID, place }) as Promise<{ sessionID: string }>,
   workspaceManager: (id: string, fresh: boolean, screenID?: string) => post(`/api/workspace/${id}/manager`, { fresh, screenID }) as Promise<{ session: Session; workspace: Workspace }>,
   workspaceSession: (id: string, body: Record<string, unknown>) => post(`/api/workspace/${id}/session`, body) as Promise<{ session: Session; cardID: string | null; workspace: Workspace }>,
+  projectActivity: (projectID: string) => json<{ sessions: Record<string, { at: number | null; messages: number }> }>(`/api/project/${projectID}/activity`),
   adoptSession: (id: string, sessionID: string) => post(`/api/workspace/${id}/adopt`, { sessionID }),
   importConversations: (id: string, conversations: string[]) => post(`/api/workspace/${id}/import`, { conversations }) as Promise<{ sessions: Session[] }>,
   claudeSessions: (projectID: string) => json<{ sessions: ClaudeConversation[] }>(`/api/claude-sessions?project=${projectID}`),
@@ -213,7 +214,8 @@ export const api = {
       `/api/lsp/status?path=${encodeURIComponent(path)}`),
   /** Every file in a worktree with the diff numbers of the changed ones. */
   activity: (id: string) => json<import('../../shared/types.ts').SessionActivity>(`/api/session/${id}/activity`),
-  answerPermission: (id: string, decision: { behavior: 'allow' | 'deny'; answers?: Record<string, string | string[]>; message?: string }) =>
+  askAgain: (id: string) => post(`/api/permission/${id}/again`),
+  answerPermission: (id: string, decision: { behavior: 'allow' | 'deny'; always?: boolean; answers?: Record<string, string | string[]>; message?: string }) =>
     json<{ ok: boolean }>(`/api/permission/${id}`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(decision),
     }),

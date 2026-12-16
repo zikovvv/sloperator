@@ -19,6 +19,7 @@ import { BoardWindow } from './BoardWindow.tsx'
 import { ImportDialog } from './ImportDialog.tsx'
 import { AllScreens, Expose } from './Overviews.tsx'
 import { ScreenSlide } from './ScreenSlide.tsx'
+import { SessionPicker } from './SessionPicker.tsx'
 import { useSessionItems, WindowFrame } from './WindowFrame.tsx'
 
 type Picker = 'sessions' | 'artifacts' | 'worktrees' | 'more'
@@ -168,8 +169,10 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       case 'session': {
         const session = sessionOf(window.ref)
         if (!session) return <Gone what="This session" />
+        const manages = workspaces.find((entry) => entry.managerID === session.id)
         if (session.id === fullSessionID) return <p className="p-4 text-ink-500">Open in the full view.</p>
         return <SessionWindow session={session} home={worktreeOf(session.worktreeID)!.path} live={transcripts[session.id]} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)} away={away}
+                              empty={manages ? `Manager of ${manages.title}. Nothing asked yet: type below.` : 'No messages yet.'}
                               skills={skills} density={density} onFull={() => onOpenSession(session.id)} onOpenFile={(reference) => onOpenFile(session.id, reference)} />
       }
       case 'artifact': {
@@ -205,6 +208,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   // Anything in the project waiting for an approval shows, in a workspace or not.
   const waiting = projectSessions.filter((session) => asking.has(session.id))
   const waitingIn = (projectID: string) => sessions.some((session) => asking.has(session.id) && worktreeOf(session.worktreeID)?.projectID === projectID)
+  const asks = (window: SpaceWindow) => window.kind === 'session' && asking.has(window.ref!)
   const shownHere = new Set(screen.windows.map((window) => `${window.kind}:${window.ref}`))
   const askManager = () => {
     const words = ask.trim()
@@ -242,7 +246,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                       onClick={() => (entry.id === workspace.id ? setMenu(menu === 'workspace' ? null : 'workspace') : choose(entry.id))} onDoubleClick={() => setRenaming(true)}>
                 <i />{entry.title}
                 {sessions.some((session) => session.workspaceID === entry.id && running.has(session.id)) && <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />}
-                {entry.id !== workspace.id && sessions.some((session) => session.workspaceID === entry.id && asking.has(session.id)) && <span className="text-accent" title="A session here needs you">!</span>}
+                {sessions.some((session) => session.workspaceID === entry.id && asking.has(session.id)) && <span className="text-accent" title="A session here needs you">!</span>}
               </button>)))}
           <button className="spaces-ws text-ink-400" aria-label="New workspace" title="A new workspace: its own board, screens and manager"
                   onClick={() => void api.createWorkspace(project.id, `Workspace ${workspaces.length + 1}`).then((reply) => { choose(reply.workspace.id); setRenaming(true) }).catch(reportError)}>+</button>
@@ -263,7 +267,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         <div className="spaces-dots" aria-label="Screens">
           {workspace.screens.map((entry, at) => (
             <button key={entry.id} aria-label={`${entry.title} (⌥${at + 1})`} aria-current={at === index} title={`${entry.title} · ⌥${at + 1}`} onClick={() => go(at)}
-                    className={at === index ? 'spaces-dot-current' : ''} />))}
+                    className={`${at === index ? 'spaces-dot-current' : ''} ${entry.windows.some(asks) ? 'spaces-dot-asks' : ''}`} />))}
         </div>
         <button className="spaces-pill" aria-pressed={overview === 'expose'} title="This screen's windows (⌥↓)" onClick={() => setOverview(overview === 'expose' ? null : 'expose')}>Windows</button>
         <button className="spaces-pill" aria-pressed={overview === 'all'} title="All screens (⌥↑)" onClick={() => setOverview(overview === 'all' ? null : 'all')}>Screens</button>
@@ -291,7 +295,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         <form className="spaces-ask" onSubmit={(event) => { event.preventDefault(); askManager() }}>
           <button type="button" className={`spaces-manager ${manager && running.has(manager.id) ? 'text-accent' : ''}`} title={manager ? 'Show the manager on this screen' : 'Start this workspace\'s manager'}
                   onClick={() => (manager ? place('session', manager.id) : void api.workspaceManager(workspace.id, false, screen.id).catch(reportError))}>
-            {manager && running.has(manager.id) && <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />}Manager
+            {manager && running.has(manager.id) && <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />}{manager ? 'Manager' : 'Start manager'}
           </button>
           <input aria-label="Ask the manager" value={ask} onChange={(event) => setAsk(event.target.value)}
                  placeholder={`Ask the manager of ${workspace.title}: "put the GPU use on screen 2", "what is left?"`} />
@@ -303,20 +307,9 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
           <div className="fixed inset-0 z-30" onClick={() => setPicker(null)} data-testid="picker-backdrop" />
           <div className="spaces-picker" role="menu" data-testid="picker">
             {picker === 'sessions' && (
-              <>
-                <button role="menuitem" className="text-accent" onClick={() => { setPicker(null); setStarting({}) }}>+ New session…</button>
-                <button role="menuitem" className="text-accent" onClick={() => { setPicker(null); setImporting(true) }}>+ From Claude Code…</button>
-                {projectSessions.map((session) => (
-                  <button key={session.id} role="menuitem" onClick={() => {
-                    setPicker(null)
-                    const adopt = session.workspaceID === workspace.id ? Promise.resolve() : api.adoptSession(workspace.id, session.id)
-                    void adopt.then(() => op({ op: 'place', kind: 'session', ref: session.id, screenID: screen.id })).catch(reportError)
-                  }}>
-                    {running.has(session.id) && <span className="dot-running mr-1 inline-block h-1.5 w-1.5 rounded-full bg-accent" />}
-                    {session.title}
-                    <small>{session.workspaceID === workspace.id ? session.role ?? 'worker' : session.workspaceID ? `in ${workspaces.find((entry) => entry.id === session.workspaceID)?.title ?? 'another workspace'}` : worktreeOf(session.worktreeID)?.name}</small>
-                  </button>))}
-              </>)}
+              <SessionPicker projectID={project.id} sessions={projectSessions} workspace={workspace} workspaces={workspaces} worktreeOf={worktreeOf} running={running} asking={asking}
+                             onShow={(id) => place('session', id)} onMove={(id) => void api.adoptSession(workspace.id, id).catch(reportError)}
+                             onNew={() => { setPicker(null); setStarting({}) }} onImport={() => { setPicker(null); setImporting(true) }} />)}
             {picker === 'artifacts' && (
               <>
                 <button role="menuitem" className="text-accent" onClick={() => { setPicker(null); setDialog({}) }}>+ New artifact…</button>
@@ -351,7 +344,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
               </div>)}
             {[...pane.windows].sort((a, b) => a.id.localeCompare(b.id)).map((window) => (
               <WindowFrame key={window.id} window={window} title={titleOf(window)} kind={window.kind === 'session' ? sessionOf(window.ref)?.role ?? 'session' : window.kind} top={window === pane.windows.at(-1)} z={pane.windows.indexOf(window) + 1}
-                           screens={workspace.screens} currentScreen={pane.id}
+                           asks={asks(window)} screens={workspace.screens} currentScreen={pane.id}
                            onPlace={(rect) => op({ op: 'move_window', id: window.id, ...rect })}
                            onRaise={() => void op({ op: 'raise_window', id: window.id })}
                            onClose={() => void op({ op: 'close_window', id: window.id })}
@@ -363,7 +356,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       </main>
 
       {overview === 'all' && (
-        <AllScreens workspace={workspace} current={index} titleOf={titleOf} onGo={(at) => { go(at); setOverview(null) }}
+        <AllScreens workspace={workspace} current={index} titleOf={titleOf} asks={asks} onGo={(at) => { go(at); setOverview(null) }}
                     onMoveWindow={(id, screenID) => void op({ op: 'window_to_screen', id, screenID })}
                     onAddScreen={() => void op({ op: 'add_screen' })}
                     onRename={(id, title) => { if (title.trim()) void op({ op: 'rename_screen', id, title }) }}
@@ -389,13 +382,13 @@ function Gone({ what }: { what: string }) {
 }
 
 /** A session in a window: its conversation and composer, and a way to the full view with review and terminal. */
-function SessionWindow({ session, home, live, connected, running, asking, away, skills, density, onFull, onOpenFile }: {
-  session: Session; home: string; live: TranscriptItem[] | undefined; connected: boolean; running: boolean; asking: boolean; away: boolean
+function SessionWindow({ session, home, live, connected, running, asking, away, empty, skills, density, onFull, onOpenFile }: {
+  session: Session; home: string; live: TranscriptItem[] | undefined; connected: boolean; running: boolean; asking: boolean; away: boolean; empty: string
   skills: Array<{ name: string; description: string; kind: string }>; density: LogDensity; onFull: () => void; onOpenFile: (reference: string) => void
 }) {
   // Pictures it shows from its checkout, as in the full view.
   const resolveImage = (src: string) => api.rawFileURL(src.startsWith('/') ? src : `${home}/${src}`)
-  const items = useSessionItems(session, live, connected)
+  const { items, loaded } = useSessionItems(session, live, connected)
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="spaces-artifact-bar">
@@ -411,7 +404,7 @@ function SessionWindow({ session, home, live, connected, running, asking, away, 
         <button className={`chip-button ${running ? '' : 'ml-auto'}`} onClick={onFull} title="Open with its review and terminal">Full view</button>
       </div>
       <Chat session={session} items={items} running={running} skills={skills} comments={[]} onRemoveComment={() => {}} onClearComments={() => {}}
-            onOpenFile={onOpenFile} density={density} resolveImage={resolveImage} takesFocus={false} away={away} onContinue={() => void api.retry(session.id).catch(reportError)} />
+            onOpenFile={onOpenFile} density={density} resolveImage={resolveImage} takesFocus={false} away={away} empty={loaded ? empty : null} onContinue={() => void api.retry(session.id).catch(reportError)} />
     </div>)
 }
 

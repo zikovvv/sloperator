@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { approvalRule, toolLabel } from '../../shared/approvals.ts'
 import type { PermissionRequest, TranscriptItem } from '../../shared/types.ts'
 import { api } from '../lib/api.ts'
 import { reportError } from '../lib/toast.ts'
@@ -12,7 +13,7 @@ export function PermissionCard({ item }: { item: TranscriptItem }) {
   const request = item.permission!
   return (
     <div id={`permission-${request.id}`} data-testid="permission-card"
-         className={`rounded-lg border px-3 py-2 text-[12px] ${request.status === 'pending' ? 'border-warn/60 bg-warn/10' : 'border-ink-800 bg-ink-900/60'}`}>
+         className={`rounded-lg border px-3 py-2 text-[12px] ${request.status === 'pending' ? 'border-accent bg-accent/10' : request.status === 'expired' && !request.retried ? 'border-accent/40 bg-ink-900' : 'border-ink-800 bg-ink-900/60'}`}>
       {request.toolName === 'AskUserQuestion'
         ? <QuestionCard request={request} />
         : <ApprovalCard request={request} asker={item.engine === 'codex' ? 'Codex' : 'Claude'} />}
@@ -63,15 +64,16 @@ function QuestionCard({ request }: { request: PermissionRequest }) {
               {request.status === 'allowed'
                 ? `→ ${([] as string[]).concat(request.answers?.[question.question] ?? []).join(', ') || '—'}`
                 : request.status === 'denied' ? `Declined${request.message ? `: ${request.message}` : ''}`
-                : 'Nobody answered before the turn ended'}
+                : ''}
             </div>
           </div>))}
+        {request.status === 'expired' && <Unanswered request={request} />}
       </div>
     )
   }
   return (
     <div>
-      <div className="mb-1 text-[10px] uppercase tracking-wide text-warn">Claude is asking you</div>
+      <div className="mb-1 text-[10px] uppercase tracking-wide text-accent">Claude is asking you</div>
       {questions.map((question) => (
         <fieldset key={question.question} className="mb-2" aria-label={question.header ?? question.question}>
           <legend className="mb-1 text-ink-100">{question.question}</legend>
@@ -140,42 +142,79 @@ export function describeInput(toolName: string, input: unknown): { headline: str
   }
 }
 
-function ApprovalCard({ request, asker }: { request: PermissionRequest; asker: string }) {
+/** Arguments as a person reads them: each by its name, whole and wrapped. */
+function Arguments({ input }: { input: unknown }) {
+  const fields = Object.entries((input && typeof input === 'object' ? input : {}) as Record<string, unknown>)
+  return (
+    <dl className="max-h-80 space-y-1.5 overflow-y-auto rounded-md border border-ink-800 bg-ink-950/60 p-2.5">
+      {fields.map(([name, value]) => (
+        <div key={name}>
+          <dt className="text-[11px] text-ink-300">{name.replaceAll('_', ' ')}</dt>
+          <dd className="whitespace-pre-wrap text-ink-100 [overflow-wrap:anywhere]">{typeof value === 'string' ? value : JSON.stringify(value, null, 2)}</dd>
+        </div>))}
+    </dl>)
+}
+
+/** Allow, Always and Deny, wherever a request shows. */
+export function ApprovalButtons({ request, asker }: { request: PermissionRequest; asker: string }) {
   const [reason, setReason] = useState('')
   const [denying, setDenying] = useState(false)
   const [busy, setBusy] = useState(false)
-  const { headline, body } = describeInput(request.toolName, request.input)
   const send = (decision: Parameters<typeof api.answerPermission>[1]) => {
     setBusy(true)
     void api.answerPermission(request.id, decision).catch(reportError).finally(() => setBusy(false))
   }
+  const deny = () => send({ behavior: 'deny', message: reason })
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button className="btn-primary" disabled={busy} onClick={() => send({ behavior: 'allow' })}>Allow</button>
+      <button className="btn border border-accent/70 text-accent hover:bg-accent/15" disabled={busy} onClick={() => send({ behavior: 'allow', always: true })}
+              title={`In this session, never ask again about: ${approvalRule(request.toolName, request.input)}. Until you change its access.`}>Always</button>
+      {denying
+        ? <>
+            <input className="field flex-1" aria-label="Why not" placeholder={`Tell ${asker} why, or what to do instead`} autoFocus
+                   value={reason} onChange={(event) => setReason(event.target.value)}
+                   onKeyDown={(event) => { if (event.key === 'Enter') deny() }} />
+            <button className="btn-danger" disabled={busy} onClick={deny}>Deny</button>
+          </>
+        : <button className="btn-quiet" disabled={busy} onClick={() => setDenying(true)}>Deny…</button>}
+    </div>)
+}
+
+/** What became of a request nobody answered, and a way to have it made again. */
+function Unanswered({ request }: { request: PermissionRequest }) {
+  const [busy, setBusy] = useState(false)
+  if (request.retried) return <span>Nobody answered before the turn ended. Asked again.</span>
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      Nobody answered before the turn ended
+      <button className="btn border border-accent/70 text-accent hover:bg-accent/15" disabled={busy}
+              title={request.toolName === 'AskUserQuestion' ? 'Has it ask you again' : 'Allows it, and tells the agent to do it now'}
+              onClick={() => { setBusy(true); void api.askAgain(request.id).catch((error) => { setBusy(false); reportError(error) }) }}>
+        {request.toolName === 'AskUserQuestion' ? 'Ask me again' : 'Allow and run again'}
+      </button>
+    </span>)
+}
+
+function ApprovalCard({ request, asker }: { request: PermissionRequest; asker: string }) {
+  const { headline, body } = describeInput(request.toolName, request.input)
+  const pending = request.status === 'pending'
   return (
     <div>
-      <div className="mb-1 flex items-center gap-2">
-        <span className={`text-[10px] uppercase tracking-wide ${request.status === 'pending' ? 'text-warn' : 'text-ink-500'}`}>
-          {request.status === 'pending' ? `${asker} wants to run` : `${asker} asked to run`}
+      <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
+        <span className={`text-[10px] uppercase tracking-wide ${pending ? 'text-accent' : 'text-ink-400'}`}>
+          {pending ? `${asker} wants to run` : `${asker} asked to run`}
         </span>
-        <span className="font-mono text-[11px] text-ink-200">{request.toolName}</span>
-        {headline && <span className="truncate font-mono text-[11px] text-ink-400" title={headline}>{headline}</span>}
+        <span className="text-[12px] font-semibold text-ink-100" title={request.toolName}>{toolLabel(request.toolName)}</span>
+        {headline && !request.toolName.startsWith('mcp__') && <span className="text-[11px] text-ink-300 [overflow-wrap:anywhere]">{headline}</span>}
       </div>
-      {body && body.text && <CodeBlock text={body.text} language={body.language} />}
-      {request.status === 'pending' ? (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button className="btn-primary" disabled={busy} onClick={() => send({ behavior: 'allow' })}>Allow</button>
-          {denying
-            ? <>
-                <input className="field flex-1" aria-label="Why not" placeholder={`Tell ${asker} why, or what to do instead`} autoFocus
-                       value={reason} onChange={(event) => setReason(event.target.value)}
-                       onKeyDown={(event) => { if (event.key === 'Enter') send({ behavior: 'deny', message: reason }) }} />
-                <button className="btn-danger" disabled={busy} onClick={() => send({ behavior: 'deny', message: reason })}>Deny</button>
-              </>
-            : <button className="btn-quiet" disabled={busy} onClick={() => setDenying(true)}>Deny…</button>}
-        </div>
-      ) : (
-        <div className="mt-1 text-[11px] text-ink-400">
-          {request.status === 'allowed' ? 'Allowed' : request.status === 'denied' ? `Denied${request.message ? ` — ${request.message}` : ''}` : 'Nobody answered before the turn ended'}
-        </div>
-      )}
+      {body && body.text && (body.language === 'json' ? <Arguments input={request.input} /> : <CodeBlock text={body.text} language={body.language} wrap />)}
+      <div className="mt-2 text-[11px] text-ink-300">
+        {pending ? <ApprovalButtons request={request} asker={asker} />
+          : request.status === 'allowed' ? 'Allowed'
+          : request.status === 'denied' ? `Denied${request.message ? ` — ${request.message}` : ''}`
+          : <Unanswered request={request} />}
+      </div>
     </div>
   )
 }

@@ -32,6 +32,7 @@ import { transcribe, voiceStatus } from './voice.ts'
 import { definition, hover, lspStatus, references, stopAllLanguageServers } from './lsp.ts'
 import { closeAllTerminals, closeTerminal, getTerminal, listTerminals, openTerminal } from './terminals.ts'
 import { allowedRoots, fetchSiteIsAllowed, hostIsLocal, isInsideAny, originIsAllowed } from './guard.ts'
+import { approvalRule, sameRequest } from '../shared/approvals.ts'
 import { approveTool, askUserAnswer, handleMCP, PermissionBroker, PROMPT_SERVER, renameTool, type MCPTool } from './permissions.ts'
 import { CONTROL_OPERATIONS, runControl, type ControlContext } from './control.ts'
 import { mountSpaces, workspacePrompt } from './spaces.ts'
@@ -307,6 +308,8 @@ export async function startServer(options: ServerOptions) {
     transcripts.set(sessionID, items)
     return items
   }
+  /** Requests that ended unanswered and were allowed since: each goes through once, in the turn that is told to repeat it. */
+  const allowedOnce = new Map<string, Set<string>>()
   const queuedFor = (sessionID: string) => state.queuedMessages[sessionID] ?? []
 
   function append(sessionID: string, item: Omit<TranscriptItem, 'id' | 'timestamp'>) {
@@ -538,6 +541,7 @@ export async function startServer(options: ServerOptions) {
     running.delete(sessionID)
     recordRunning()
     broker.cancelSession(sessionID, 'The turn ended before anyone answered.')
+    if (!queuedFor(sessionID).length) allowedOnce.delete(sessionID)   // the turn that was to repeat the request is over
     const moveTo = state.worktrees.find((candidate) => candidate.id === pendingMoves.get(sessionID))
     pendingMoves.delete(sessionID)
     // Asked to move while it ran: it goes in the same breath as the turn ending, so nothing can start in between.
@@ -871,6 +875,7 @@ export async function startServer(options: ServerOptions) {
     for (const key of SESSION_PATCHABLE) {
       if (key in body) (session as unknown as Record<string, unknown>)[key] = body[key]
     }
+    if (session.accessMode !== before.accessMode) { delete session.alwaysAllow; allowedOnce.delete(session.id) }
     if ('title' in body) {
       session.titleIsManual = true
       if (inheritWorktreeName(session)) pushState()
@@ -1736,6 +1741,15 @@ export async function startServer(options: ServerOptions) {
 
   // ---- sessions -------------------------------------------------------------------------
 
+  /** When each session of a project last said or was told something, and how much was said in all. */
+  app.get('/api/project/:id/activity', (request, response) => {
+    const worktrees = new Set(state.worktrees.filter((entry) => entry.projectID === request.params.id).map((entry) => entry.id))
+    response.json({ sessions: Object.fromEntries(state.sessions.filter((session) => worktrees.has(session.worktreeID)).map((session) => {
+      const said = itemsOf(session.id).filter((item) => item.role === 'user' || item.role === 'assistant')
+      return [session.id, { at: said.at(-1)?.timestamp ?? null, messages: said.length }]
+    })) })
+  })
+
   app.delete('/api/session/:id', (request, response) => {
     if (!state.sessions.some((session) => session.id === request.params.id)) {
       return response.status(404).json({ error: 'No such session' })
@@ -2164,6 +2178,10 @@ export async function startServer(options: ServerOptions) {
   /** Shows a request in the session's chat and waits for the person's answer to it. */
   function askPerson(sessionID: string, toolName: string, input: unknown, toolUseID: string): Promise<PermissionDecision> {
     const session = state.sessions.find((candidate) => candidate.id === sessionID)!
+    const again = allowedOnce.get(sessionID)
+    if (session.alwaysAllow?.includes(approvalRule(toolName, input)) || again?.delete(sameRequest(toolName, input))) {
+      return Promise.resolve({ behavior: 'allow', updatedInput: input as Record<string, unknown> })
+    }
     const permission: PermissionRequest = { id: crypto.randomUUID(), toolName, input, toolUseID, status: 'pending' }
     const item = append(sessionID, { role: 'permission', text: `${toolName} needs your answer`, permission, engine: session.engine })
     const asked: Asked = { sessionID, itemID: item.id, permission }
@@ -2178,10 +2196,10 @@ export async function startServer(options: ServerOptions) {
    */
   const controlTools = (sessionID: string): MCPTool[] => CONTROL_OPERATIONS.map((operation) => ({
     name: operation.name, description: operation.description, inputSchema: operation.inputSchema,
-    call: async (args) => {
+    call: async (args, callID) => {
       const session = state.sessions.find((candidate) => candidate.id === sessionID)!
       if (!operation.readOnly && !operation.mapOnly && !operation.freeWhen?.((args ?? {}) as Record<string, unknown>) && session.accessMode !== 'full') {
-        const decision = await askPerson(sessionID, `mcp__${PROMPT_SERVER}__${operation.name}`, args, crypto.randomUUID())
+        const decision = await askPerson(sessionID, `mcp__${PROMPT_SERVER}__${operation.name}`, args, callID ?? crypto.randomUUID())
         if (decision.behavior === 'deny') throw new Error(decision.message)
       }
       const result = await runControl(operation.name, args, controlContext(sessionID))
@@ -2234,6 +2252,18 @@ export async function startServer(options: ServerOptions) {
         ? askUserAnswer(asked.permission.input, answers)
         : { behavior: 'allow', updatedInput: asked.permission.input }
       changes = { status: 'allowed', answers }
+      const session = state.sessions.find((candidate) => candidate.id === asked.sessionID)
+      if (body.always && session && asked.permission.toolName !== 'AskUserQuestion') {
+        session.alwaysAllow = [...new Set([...session.alwaysAllow ?? [], approvalRule(asked.permission.toolName, asked.permission.input)])]
+        saveState(state)
+        broadcast({ type: 'session', session })
+        // What it asks about alike, at the same moment, goes through with it.
+        for (const [id, other] of [...permissionItems]) {
+          if (other === asked || other.sessionID !== asked.sessionID || !session.alwaysAllow.includes(approvalRule(other.permission.toolName, other.permission.input))) continue
+          settlePermission(id, other, { status: 'allowed' })
+          broker.answer(id, { behavior: 'allow', updatedInput: other.permission.input as Record<string, unknown> })
+        }
+      }
     } else {
       const message = String(body.message ?? '').trim() || 'The user denied this.'
       decision = { behavior: 'deny', message }
@@ -2242,6 +2272,26 @@ export async function startServer(options: ServerOptions) {
     settlePermission(request.params.id, asked, changes)
     broker.answer(request.params.id, decision)
     response.json({ ok: true })
+  })
+
+  /** A request whose turn ended before anyone answered: the agent makes it again, and a tool it was for is allowed this time. */
+  app.post('/api/permission/:id/again', (request, response, next) => {
+    for (const [sessionID, items] of transcripts) {
+      const item = items.find((entry) => entry.permission?.id === request.params.id)
+      const permission = item?.permission
+      if (!item || !permission) continue
+      if (permission.status !== 'expired' || permission.retried) break
+      const question = permission.toolName === 'AskUserQuestion'
+      if (!question) allowedOnce.set(sessionID, (allowedOnce.get(sessionID) ?? new Set()).add(sameRequest(permission.toolName, permission.input)))
+      permission.retried = true   // at once: a second click must not ask twice
+      saveTranscript(sessionID, items)
+      broadcast({ type: 'permission', sessionID, itemID: item.id, permission })
+      return selfCall('POST', `/api/session/${sessionID}/send`, { text: question
+        ? 'I did not see your question before the turn ended. Ask it again.'
+        : `I did not see your request to use ${permission.toolName} before it ended. I allow it now: call it again with exactly the same input, then go on.` })
+        .then(() => response.json({ ok: true }), next)
+    }
+    response.status(404).json({ error: 'Nothing unanswered to ask again' })
   })
 
   app.post('/api/lsp/definition', async (request, response) => {

@@ -56,6 +56,8 @@ export interface Session {
   /** The Spaces workspace it works in, and what it is there for. */
   workspaceID?: string | null
   role?: import('./spaces.ts').SessionRole | null
+  /** What the person always allows here (`approvalRule`), until they change what the session may do. */
+  alwaysAllow?: string[]
   totalCostUSD: number
   inputTokens: number
   cachedInputTokens: number
@@ -76,6 +78,8 @@ export interface PermissionRequest {
   answers?: Record<string, string | string[]>
   /** Why it was denied, or what the person typed instead of choosing. */
   message?: string
+  /** It ended unanswered and the agent was told to ask again. */
+  retried?: boolean
 }
 
 /** The person's decision, in the shape Claude Code's permission host expects. */

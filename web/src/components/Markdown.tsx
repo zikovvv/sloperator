@@ -220,7 +220,7 @@ export function Mermaid({ text }: { text: string }) {
   return <div className="mermaid-box overflow-x-auto rounded-md border border-ink-800 bg-ink-950/60 p-3" data-testid="mermaid" dangerouslySetInnerHTML={{ __html: svg }} />
 }
 
-export function CodeBlock({ text, language }: { text: string; language: string | null }) {
+export function CodeBlock({ text, language, wrap = false }: { text: string; language: string | null; wrap?: boolean }) {
   // Monaco colours it once it is loaded; until then (and for languages it lacks) the text stands as is.
   const [html, setHtml] = useState<string | null>(null)
   useEffect(() => {
@@ -230,7 +230,7 @@ export function CodeBlock({ text, language }: { text: string; language: string |
   }, [text, language])
   return (
     <div className="group relative">
-      <pre className="overflow-x-auto rounded-md border border-ink-800 bg-ink-950/60 p-2.5">
+      <pre className={`rounded-md border border-ink-800 bg-ink-950/60 p-2.5 ${wrap ? 'max-h-80 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]' : 'overflow-x-auto'}`}>
         {html
           ? <code className="font-mono text-[12px] leading-relaxed text-ink-100" data-highlighted dangerouslySetInnerHTML={{ __html: html }} />
           : <code className="font-mono text-[12px] leading-relaxed text-ink-100">{text}</code>}

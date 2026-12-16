@@ -435,7 +435,7 @@ export function PullRequestsTab({
 
                 <div className="flex shrink-0 flex-col items-stretch gap-1">
                   {worktree ? (
-                    <button className="btn-primary" onClick={() => open(worktree.id)}>Open worktree</button>
+                    <button className="btn-primary" onClick={() => open(worktree.id)}>{latestSessionIn(worktree.id) ? 'Open worktree' : 'Start a session'}</button>
                   ) : (
                     <button className="btn-primary" disabled={busy === pr.number}
                             title={`Check out ${pr.headRefName} in its own worktree — or a copy of the `

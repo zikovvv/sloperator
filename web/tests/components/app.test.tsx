@@ -134,8 +134,8 @@ describe('App', () => {
   it('a worktree with no sessions offers to open one, remembers where you were, and shows the empty state with nothing at all', async () => {
     const store = { ...baseStore(), sessions: [], transcripts: {} }
     const { calls } = await mountApp(store, { skills: async () => ({ skills: [] }) })
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Open acme' })).toBeTruthy())
-    fireEvent.click(screen.getByRole('button', { name: 'Open acme' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start a session in acme' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Start a session in acme' }))
     await waitFor(() => expect(calls.some(([n]) => n === 'newSession')).toBe(true))
     expect(JSON.parse(localStorage.getItem('orchestrator.view')!).worktreeID).toBeTruthy()
     cleanup(); vi.resetModules()
@@ -226,16 +226,20 @@ describe('side panels', () => {
 describe('landing, opening and links', () => {
   const quiet = { skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) }
 
-  it('lands on a worktree, not a session, when the worktree has none, and opens a fresh one on click', async () => {
+  it('lands on a worktree, not a session, when the worktree has none; clicking it makes nothing, its button starts one', async () => {
     const empty = { id: 'w2', projectID: 'p', name: 'quiet-wt', path: '/acme-quiet', branch: 'orch/quiet', baseBranch: 'main', isMain: false, isExpanded: true, isPinned: false, isArchived: false, group: 'main' }
     // Only an archived session exists, so landing falls to the worktree, not a session.
     const store: any = { ...baseStore(), worktrees: [main, empty], sessions: [sessionOf('sa', 'Archived', { isArchived: true })] }
-    const madeless = { ...quiet, newSession: async () => ({}) }   // the server answered without an id
+    const madeless = { ...quiet, newSession: vi.fn(async () => ({})) }   // the server answered without an id
     await mountApp(store, madeless)
-    await waitFor(() => expect(screen.getByRole('button', { name: /Open (acme|quiet-wt)/ })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: /Start a session in (acme|quiet-wt)/ })).toBeTruthy())
     fireEvent.click(within(document.querySelector('nav') as HTMLElement).getByTitle('quiet-wt'))
-    // No session to open and none came back: it stays on the worktree without throwing.
-    await waitFor(() => expect(screen.getByText(/Open quiet-wt|Session ready/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Start a session in quiet-wt')).toBeTruthy())
+    expect(madeless.newSession).not.toHaveBeenCalled()   // looking at it makes nothing
+    fireEvent.click(screen.getByText('Start a session in quiet-wt'))
+    await waitFor(() => expect(madeless.newSession).toHaveBeenCalledWith('w2'))
+    // None came back: it stays on the worktree without throwing.
+    expect(screen.getByText('Start a session in quiet-wt')).toBeTruthy()
   })
 
   it('keeps the session controls inside the chat column, so the review runs the full height', async () => {
@@ -287,7 +291,7 @@ describe('a branch worktree', () => {
     if (!screen.queryByRole('button', { name: 'Archive' })) fireEvent.click(screen.getByRole('button', { name: 'Worktree…' }))
     fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
     // Landing never returns to an archived worktree: the main checkout offers to open instead.
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Open acme' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start a session in acme' })).toBeTruthy())
     expect(screen.queryByTestId('worktree-setup')).toBeNull()
     expect(calls.some(([n]) => n === 'patchWorktree')).toBe(false)   // the impl above answered, not the proxy
   })
@@ -299,7 +303,7 @@ describe('a branch worktree', () => {
     const row = within(document.querySelector('nav') as HTMLElement).getByTitle('feature-x').closest('.row') as HTMLElement
     fireEvent.click(within(row).getByRole('button', { name: 'Row actions' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Open acme' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start a session in acme' })).toBeTruthy())
     expect(screen.queryByTestId('worktree-setup')).toBeNull()
   })
 
@@ -475,12 +479,12 @@ describe('App corners', () => {
   it('lands on the worktree when there is no session, shows when the socket is down, opens the palette from its button, and ignores ⌘. with nothing running', async () => {
     const { calls } = await mountApp({ ...baseStore(), sessions: [], transcripts: {}, connected: false }, defaults)
     await waitFor(() => expect(screen.getByTitle('Reconnecting…')).toBeTruthy())
-    await waitFor(() => expect(screen.getByText(/Open acme/)).toBeTruthy())   // the worktree, since no session exists
+    await waitFor(() => expect(screen.getByText(/Start a session in acme/)).toBeTruthy())   // the worktree, since no session exists
     cleanup(); vi.resetModules()
     // Sessions whose only worktree is archived leave nothing to land on.
     await mountApp({ ...baseStore(), worktrees: [{ ...main, isArchived: true }], transcripts: {}, connected: true }, defaults)
     await act(async () => {})
-    expect(screen.queryByText(/Open acme/)).toBeNull()
+    expect(screen.queryByText(/Start a session in acme/)).toBeNull()
     cleanup(); vi.resetModules()
     await mountApp({ ...baseStore(), sessions: [], transcripts: {}, connected: false }, defaults)
     await waitFor(() => expect(screen.getByTitle('Reconnecting…')).toBeTruthy())
@@ -659,6 +663,21 @@ describe('the map', () => {
     await waitFor(() => expect(layer()).toContain('translate(5px, 6px)'))   // its own camera, not acme's
     expect(JSON.parse(localStorage.getItem('orchestrator.map.q')!)).toMatchObject({ x: 5, y: 6 })   // and acme's did not overwrite it
     expect(acmeView).not.toContain('translate(5px, 6px)')
+  })
+
+  it('a file opened from the map shows in a checkout without sessions too; what is sent from there asks for a session first', async () => {
+    const toasts: string[] = []
+    window.addEventListener('orchestrator:toast', (event) => toasts.push((event as CustomEvent).detail.text))
+    const { calls } = await mountApp({ ...mapStore(), sessions: [], transcripts: {}, boards: { p: board } }, { settings: mapOn, live: async () => ({ sessions: {}, previews: {} }), skills: async () => ({ skills: [] }) })
+    fireEvent.click(await screen.findByText('Walkthrough'))
+    fireEvent.click(await screen.findByText('the file'))
+    await waitFor(() => expect(screen.getByTestId('open').textContent).toBe('/acme/a.py'))
+    expect(screen.getByText('Start a session in acme')).toBeTruthy()
+    for (const name of ['add-comment', 'quote', 'compose']) fireEvent.click(screen.getByText(name))
+    expect(toasts.filter((text) => text === 'Start a session here to send it this.')).toHaveLength(3)
+    expect(calls.some(([name]) => name === 'newSession' || name === 'send')).toBe(false)
+    fireEvent.click(screen.getByText('collapse-review'))
+    expect(screen.queryByTestId('open')).toBeNull()
   })
 
   it('tells Sloperator something through a one-off session in the main checkout, and says when there is no checkout', async () => {

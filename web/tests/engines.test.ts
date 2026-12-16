@@ -36,7 +36,7 @@ describe('codexArgs', () => {
     expect(JSON.parse(enabled.split('=')[1])).toEqual(['rename_session', 'list_workspace', 'update_session', 'update_worktree',
       'create_session', 'create_worktree', 'manage_folder', 'manage_stack', 'list_board', 'update_board', 'add_presentation', 'read_session', 'session_activity', 'list_running', 'send_message', 'stop_session', 'retire_session', 'worktree_changes', 'list_pull_requests', 'open_pull_request', 'create_project', 'list_claude_sessions', 'import_claude_sessions', 'add_project', 'get_settings', 'update_settings', 'list_workspaces', 'workspace_board', 'set_card', 'create_workspace', 'arrange_screen', 'add_artifact', 'update_artifact', 'remove_artifact', 'place_window', 'start_subsession'])
     expect(args[args.indexOf('mcp_servers.orchestrator.default_tools_approval_mode="approve"') - 1]).toBe('-c')   // nobody to ask in exec
-    expect(args).toContain('mcp_servers.orchestrator.tool_timeout_sec=960')   // a change the person is asked about waits for them
+    expect(args).toContain('mcp_servers.orchestrator.tool_timeout_sec=86460')   // a change the person is asked about waits for them
     expect(url).toBeLessThan(args.indexOf('resume'))
     expect(codexArgs(session(), 'hi', null).some((arg) => arg.startsWith('mcp_servers'))).toBe(false)
   })

@@ -15,13 +15,15 @@ const DROP_HELD_MS = 1500
  * on screen as the pointer does and is saved once, where it is let go; it stays there until the server's
  * word on it arrives, however late, or goes back if it could not be saved.
  */
-export function WindowFrame({ window, title, kind, top, z, screens, currentScreen, children, onPlace, onRaise, onClose, onSend }: {
+export function WindowFrame({ window, title, kind, top, z, screens, currentScreen, children, asks = false, onPlace, onRaise, onClose, onSend }: {
   window: SpaceWindow
   title: string
   kind: string
   top: boolean
   /** Stacking is by z, not by order in the page: a raised window keeps its node, its focus and its frame. */
   z: number
+  /** Something in it waits for the person. */
+  asks?: boolean
   screens: Screen[]
   currentScreen: string
   children: ReactNode
@@ -71,7 +73,7 @@ export function WindowFrame({ window, title, kind, top, z, screens, currentScree
   }
   const others = screens.filter((screen) => screen.id !== currentScreen)
   return (
-    <div className={`spaces-window ${top ? 'spaces-window-top' : ''}`} data-testid="window" data-kind={window.kind} data-id={window.id}
+    <div className={`spaces-window ${top ? 'spaces-window-top' : ''} ${asks ? 'spaces-window-asks' : ''}`} data-testid="window" data-kind={window.kind} data-id={window.id}
          style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%`, zIndex: z }}
          onPointerDownCapture={() => { if (!top) onRaise() }}>
       <div className="spaces-titlebar" onPointerDown={start('move')} onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
@@ -93,8 +95,8 @@ export function WindowFrame({ window, title, kind, top, z, screens, currentScree
 }
 
 /** A session's whole conversation: what was loaded once, with what the socket brought since. */
-export function useSessionItems(session: Session, live: TranscriptItem[] | undefined, connected: boolean): TranscriptItem[] {
-  const [history, setHistory] = useState<TranscriptItem[]>([])
+export function useSessionItems(session: Session, live: TranscriptItem[] | undefined, connected: boolean): { items: TranscriptItem[]; loaded: boolean } {
+  const [history, setHistory] = useState<TranscriptItem[] | null>(null)
   // A dropped socket misses what happened in the gap: load again when it is back.
   useEffect(() => {
     if (!connected) return
@@ -102,5 +104,6 @@ export function useSessionItems(session: Session, live: TranscriptItem[] | undef
     void loadTranscript(session.id).then((items) => { if (active) setHistory(items) })
     return () => { active = false }
   }, [session.id, connected])
-  return useMemo(() => mergeTranscript(history, live ?? []), [history, live])
+  const items = useMemo(() => mergeTranscript(history ?? [], live ?? []), [history, live])
+  return { items, loaded: history !== null }
 }

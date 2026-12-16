@@ -108,6 +108,7 @@ function normalizeSession(raw: any): Session {
     claudeSessionID: raw.claudeSessionID ?? null,
     ...(raw.forkOnResume ? { forkOnResume: true } : {}),
     ...(raw.fromClaude ? { fromClaude: raw.fromClaude } : {}),
+    ...(Array.isArray(raw.alwaysAllow) ? { alwaysAllow: raw.alwaysAllow } : {}),
     ...(raw.workspaceID ? { workspaceID: raw.workspaceID, role: raw.role ?? 'worker' } : {}),
     codexThreadID: raw.codexThreadID ?? null,
     isPinned: !!raw.isPinned,
@@ -241,7 +242,8 @@ export function loadTranscript(sessionID: string): TranscriptItem[] {
       engine: item.engine ?? undefined,
       canRetry: item.canRetry ?? undefined,
       toolInput: item.toolInput ?? undefined,
-      permission: item.permission ?? undefined,
+      // Whoever was still asking is gone with the last run of the app: buttons would answer nobody.
+      permission: item.permission?.status === 'pending' ? { ...item.permission, status: 'expired' } : item.permission ?? undefined,
       // Swift wrote seconds since 2001; anything smaller than a year is not a JS timestamp.
       timestamp: typeof item.timestamp === 'number'
         ? (item.timestamp < 1e11 ? (item.timestamp + 978307200) * 1000 : item.timestamp)

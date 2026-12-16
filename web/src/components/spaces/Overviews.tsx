@@ -3,10 +3,12 @@ import type { Screen, SpaceWindow, Workspace } from '../../../shared/spaces.ts'
 import { ConfirmDialog } from '../ConfirmDialog.tsx'
 
 /** Every screen of the workspace as a thumbnail: go to one, drag a window onto another, add, rename, reorder or remove screens. */
-export function AllScreens({ workspace, current, titleOf, onGo, onMoveWindow, onAddScreen, onRename, onRemove, onMoveScreen }: {
+export function AllScreens({ workspace, current, titleOf, asks, onGo, onMoveWindow, onAddScreen, onRename, onRemove, onMoveScreen }: {
   workspace: Workspace
   current: number
   titleOf: (window: SpaceWindow) => string
+  /** Whether something in a window waits for the person. */
+  asks: (window: SpaceWindow) => boolean
   onGo: (index: number) => void
   onMoveWindow: (windowID: string, screenID: string) => void
   onAddScreen: () => void
@@ -34,7 +36,7 @@ export function AllScreens({ workspace, current, titleOf, onGo, onMoveWindow, on
                onDragOver={(event) => { event.preventDefault(); setOver(screen.id) }} onDragLeave={() => setOver(null)} onDrop={() => drop(screen, index)}>
             <button className="spaces-mini" aria-label={`Go to ${screen.title}`} onClick={() => onGo(index)}>
               {screen.windows.map((window) => (
-                <span key={window.id} draggable data-testid="window-chip" onDragStart={(event) => { event.stopPropagation(); setDragging({ kind: 'window', id: window.id }) }}
+                <span key={window.id} draggable data-testid="window-chip" className={asks(window) ? 'spaces-mini-asks' : undefined} title={asks(window) ? 'Needs you' : undefined} onDragStart={(event) => { event.stopPropagation(); setDragging({ kind: 'window', id: window.id }) }}
                       style={{ left: `${window.x}%`, top: `${window.y}%`, width: `${window.w}%`, height: `${window.h}%` }}>{titleOf(window)}</span>))}
             </button>
             <div className="spaces-thumb-name" draggable={renaming !== screen.id} onDragStart={() => setDragging({ kind: 'screen', id: screen.id })}>

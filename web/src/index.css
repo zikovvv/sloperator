@@ -240,6 +240,7 @@
 .spaces-dots { @apply flex items-center gap-1.5 px-2; }
 .spaces-dots button { @apply h-2 w-2 rounded-full bg-ink-600 transition-all hover:bg-ink-300; }
 .spaces-dots .spaces-dot-current { width: 18px; background: var(--space-color); }
+.spaces-dots .spaces-dot-asks { box-shadow: 0 0 0 2px rgb(var(--ink-950)), 0 0 0 4px rgb(var(--accent)); }
 .spaces-bar { @apply flex h-10 shrink-0 items-center gap-2 border-b border-white/5 px-3 text-[13px]; }
 .spaces-tabs { @apply flex items-center gap-0.5 rounded-lg bg-ink-900/70 p-0.5; }
 .spaces-tabs button { @apply whitespace-nowrap rounded-md px-2.5 py-1 text-ink-300 transition-colors hover:bg-white/10 hover:text-white; }
@@ -251,9 +252,19 @@
 .spaces-menu { @apply absolute top-full z-40 mt-1 flex min-w-[200px] flex-col rounded-xl border border-white/10 bg-ink-900/95 p-1 text-[13px] shadow-2xl backdrop-blur; }
 .spaces-menu > button { @apply rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10; }
 .spaces-menu > button[aria-checked="true"] { @apply text-accent; }
-.spaces-picker { @apply absolute left-3 top-[84px] z-40 flex max-h-[70vh] w-[360px] flex-col overflow-y-auto rounded-xl border border-white/10 bg-ink-900/95 p-1 text-[13px] shadow-2xl backdrop-blur; }
+.spaces-picker { @apply absolute left-3 top-[84px] z-40 flex max-h-[70vh] w-[420px] flex-col overflow-y-auto rounded-xl border border-white/10 bg-ink-900/95 p-1 text-[13px] shadow-2xl backdrop-blur; }
 .spaces-picker > button { @apply flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10; }
 .spaces-picker small { @apply ml-auto block truncate pl-2 text-[11px] text-ink-500; }
+.spaces-picker h3 { @apply flex items-center gap-1.5 px-2.5 pb-0.5 pt-2 text-[11px] font-semibold text-ink-300; }
+.spaces-picker h3 small { @apply m-0 p-0 font-normal; }
+.spaces-session { @apply flex items-center gap-1 rounded-lg pr-1.5 hover:bg-white/10; }
+.spaces-session > button:first-child { @apply min-w-0 flex-1 px-2.5 py-1.5 text-left; }
+.spaces-session b { @apply truncate font-normal text-ink-100; }
+.spaces-session i { @apply h-1.5 w-1.5 shrink-0 rounded-full; }
+.spaces-session em { @apply shrink-0 rounded bg-accent/20 px-1 text-[10px] not-italic text-accent; }
+.spaces-session time { @apply ml-auto shrink-0 pl-2 text-[11px] text-ink-400; }
+.spaces-session small { @apply m-0 p-0; }
+.spaces-session > .chip-button { @apply shrink-0; }
 .spaces-picker-row { @apply flex items-center gap-1 rounded-lg px-2.5 py-1 hover:bg-white/5; }
 .spaces-picker-row > span { @apply flex min-w-0 flex-1 items-baseline gap-1; }
 .spaces-picker-row > button { @apply rounded-md px-2 py-0.5 text-[12px] text-ink-300 hover:bg-white/10 hover:text-white; }
@@ -270,6 +281,7 @@
 .spaces-title-button { @apply grid h-5 w-5 place-items-center rounded text-[11px] text-ink-400 hover:bg-white/10 hover:text-white; }
 .spaces-titlebar .spaces-menu { right: 0; }
 .spaces-kind { @apply rounded bg-white/5 px-1.5 py-px text-[10px] uppercase tracking-wider text-ink-400; }
+.spaces-window-asks { border-color: rgb(var(--accent)); box-shadow: 0 0 0 1px rgb(var(--accent)), 0 0 28px rgb(var(--accent) / 0.35); }
 .spaces-window-body { @apply flex min-h-0 flex-1 flex-col overflow-hidden; }
 .spaces-grip { @apply absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize; touch-action: none; background: linear-gradient(135deg, transparent 55%, rgb(var(--ink-100) / 0.3) 55%); }
 .spaces-artifact-bar { @apply flex shrink-0 items-center gap-2 border-b border-white/5 px-2.5 py-1 text-[11px] text-ink-400; }
@@ -313,6 +325,7 @@
 .spaces-thumb-add { @apply grid min-h-[180px] place-items-center border border-dashed border-white/15 text-ink-400 hover:bg-white/5 hover:text-white; }
 .spaces-mini { @apply relative block w-full overflow-hidden rounded-lg bg-ink-900; aspect-ratio: 16 / 10; }
 .spaces-mini > span { @apply absolute overflow-hidden truncate rounded border border-white/15 bg-ink-800 px-1 text-left text-[10px] text-ink-200; cursor: grab; }
+.spaces-mini > .spaces-mini-asks { border-color: rgb(var(--accent)); color: rgb(var(--accent)); }
 .spaces-thumb-name { @apply flex items-center gap-2 text-[13px]; }
 .spaces-thumb-name > button:first-child { @apply font-semibold text-ink-100 hover:text-white; }
 .spaces-expose { @apply grid gap-4; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }

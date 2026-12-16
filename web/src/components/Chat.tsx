@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Session, TranscriptItem } from '../../shared/types.ts'
 import { CodeBlock, CopyButton, Markdown } from './Markdown.tsx'
-import { describeInput, PermissionCard } from './PermissionCard.tsx'
+import { toolLabel } from '../../shared/approvals.ts'
+import { ApprovalButtons, describeInput, PermissionCard } from './PermissionCard.tsx'
 import { ContextMenu } from './ContextMenu.tsx'
 import { ActivityPanel } from './ActivityPanel.tsx'
 import { appendQuote, formatQuote } from '../lib/quote.ts'
@@ -39,6 +40,8 @@ interface Props {
   takesFocus?: boolean
   /** On a screen that is sliding out: what is typed is saved at once. */
   away?: boolean
+  /** What an empty conversation says it is; none while that is still being loaded. */
+  empty?: string | null
 }
 
 /** The last save of each session's draft: the same session's chat on another screen reads only after it. */
@@ -304,7 +307,7 @@ const readingAt = (log: HTMLElement) => (log.scrollHeight - log.scrollTop - log.
 
 export function Chat({
   session, items, running, skills, comments, onRemoveComment, onClearComments, onOpenFile, density,
-  onContinue, onSignIn, resolveImage, takesFocus = true, away = false,
+  onContinue, onSignIn, resolveImage, takesFocus = true, away = false, empty = 'Session ready',
 }: Props) {
   const [draft, setDraft] = useState('')
   const draftLoaded = useRef(false)
@@ -374,7 +377,9 @@ export function Chat({
       sent.current = kept.current = stored.text
       forgetStored(noteKey)
       const before = note.current?.whole ? note.current.text : [stored.text, note.current?.text].filter(Boolean).join('\n')
-      if (before) setDraft((typed) => (typed ? `${before}\n${typed}` : before))
+      if (!before) return
+      latestDraft.current = latestDraft.current ? `${before}\n${latestDraft.current}` : before   // at once: closed before the next render, it must still be saved
+      setDraft(latestDraft.current)
     }).catch(() => { if (!left) timer = setTimeout(load, 1000) })
     load()
     return () => { left = true; clearTimeout(timer) }
@@ -514,10 +519,10 @@ export function Chat({
         }}
       >
         <div className="mx-auto max-w-3xl space-y-3">
-          {!items.length && (
+          {!items.length && empty !== null && (
             <div className="space-y-3 pt-2">
               <div>
-                <div className="text-[14px] font-semibold text-white">Session ready</div>
+                <div className="text-[14px] font-semibold text-white">{empty}</div>
                 <p className="text-ink-400">
                   CLAUDE.md is picked up natively by both engines. ⏎ sends · ⇧⏎ newline ·
                   <span className="font-mono"> / </span>skills · ⌘K for everything else.
@@ -625,12 +630,15 @@ export function Chat({
           { label: 'Quote in next message', run: () => insertQuote(formatQuote(menu.label, menu.text)) },
         ]} />)}
       {pending.length > 0 && (
-        <div className="border-t border-warn/40 bg-warn/10 px-4 py-1.5" data-testid="waiting-strip">
-          <div className="mx-auto flex max-w-3xl items-center gap-2 text-[12px] text-yellow-100">
-            <span className="dot-running h-1.5 w-1.5 rounded-full bg-warn" />
-            <span className="flex-1">
+        <div className="border-t border-accent/60 bg-accent/15 px-4 py-1.5" data-testid="waiting-strip">
+          <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2 text-[12px] text-ink-100">
+            <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />
+            <span className="min-w-[10rem] flex-1">
               {`${pending[0].engine === 'codex' ? 'Codex' : 'Claude'} is waiting for ${pending.length === 1 ? 'your answer' : `${pending.length} answers`}`}
+              {pending[0].permission!.toolName !== 'AskUserQuestion' && <b className="font-semibold"> · {toolLabel(pending[0].permission!.toolName)}</b>}
             </span>
+            {pending[0].permission!.toolName !== 'AskUserQuestion' && (
+              <ApprovalButtons key={pending[0].permission!.id} request={pending[0].permission!} asker={pending[0].engine === 'codex' ? 'Codex' : 'Claude'} />)}
             <button className="chip-button" onClick={() => document.getElementById(`permission-${pending[0].permission!.id}`)?.scrollIntoView({ block: 'center' })}>
               Show
             </button>

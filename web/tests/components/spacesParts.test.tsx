@@ -346,7 +346,8 @@ describe('overviews', () => {
       { id: 'sc2', title: 'Runs', windows: [] },
     ] })
     const handlers = { onGo: vi.fn(), onMoveWindow: vi.fn(), onAddScreen: vi.fn(), onRename: vi.fn(), onRemove: vi.fn(), onMoveScreen: vi.fn() }
-    const { rerender } = render(<AllScreens workspace={workspace} current={0} titleOf={() => 'Board'} {...handlers} />)
+    const { rerender } = render(<AllScreens workspace={workspace} current={0} titleOf={() => 'Board'} asks={(window) => window === workspace.screens[0].windows[0]} {...handlers} />)
+    expect(screen.getAllByTitle('Needs you')).toHaveLength(1)
     const [first, second] = screen.getAllByTestId('screen-thumb')
     expect(first.className).toContain('spaces-thumb-current')
     expect(within(first).getByText('1 window')).toBeTruthy()
@@ -394,7 +395,7 @@ describe('overviews', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Screen 1' }))
     fireEvent.click(screen.getByRole('button', { name: 'Remove screen' }))
     expect(handlers.onRemove).toHaveBeenLastCalledWith('sc1')
-    rerender(<AllScreens workspace={{ ...workspace, screens: [workspace.screens[0]] }} current={0} titleOf={() => 'Board'} {...handlers} />)
+    rerender(<AllScreens workspace={{ ...workspace, screens: [workspace.screens[0]] }} current={0} titleOf={() => 'Board'} asks={() => false} {...handlers} />)
     expect(screen.queryByRole('button', { name: 'Remove Screen 1' })).toBeNull()   // never the last
   })
 
@@ -530,9 +531,9 @@ describe('a window frame', () => {
     let loads = 0
     vi.doMock('../../src/store.ts', () => ({ loadTranscript: async () => { loads += 1; return [{ id: 'h', role: 'user', text: `history ${loads}`, timestamp: 1 }] } }))
     const { useSessionItems } = await import('../../src/components/spaces/WindowFrame.tsx')
-    const Probe = ({ connected, live }: { connected: boolean; live?: any[] }) => <p data-testid="items">{useSessionItems(sessionOf('s1', 'x'), live, connected).map((item) => item.text).join('|')}</p>
+    const Probe = ({ connected, live }: { connected: boolean; live?: any[] }) => <p data-testid="items">{(({ items, loaded }) => (loaded ? items.map((item) => item.text).join('|') : 'loading'))(useSessionItems(sessionOf('s1', 'x'), live, connected))}</p>
     const { rerender, unmount } = render(<Probe connected={false} />)
-    expect(screen.getByTestId('items').textContent).toBe('')
+    expect(screen.getByTestId('items').textContent).toBe('loading')
     rerender(<Probe connected live={[{ id: 'l', role: 'assistant', text: 'live', timestamp: 2 }]} />)
     await waitFor(() => expect(screen.getByTestId('items').textContent).toBe('history 1|live'))
     rerender(<Probe connected={false} />)

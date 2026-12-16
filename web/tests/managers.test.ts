@@ -187,31 +187,32 @@ describe('a manager arranging its workspace', () => {
 
 describe('a workspace whose manager goes', () => {
   const managersOf = async (workspaceID: string) => (await appState()).sessions.filter((session: any) => session.workspaceID === workspaceID && session.role === 'manager' && !session.isArchived)
-  const replaced = async (workspaceID: string, old: string) => {
-    for (let tries = 0; tries < 100; tries++) {
-      const now = await managersOf(workspaceID)
-      if (now.length && now.every((session: any) => session.id !== old)) return now
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    }
-    throw new Error('nobody took over')
-  }
 
-  it('gets a new one at once, and only one: archived, deleted, or taken into another workspace', async () => {
+  it('has none until one is asked for, and then only one: looking at it makes nothing', async () => {
+    const [first] = await spaces()
+    for (const go of [(id: string) => h.patch(`/api/session/${id}`, { isArchived: true }), (id: string) => h.del(`/api/session/${id}`)]) {
+      const [old] = await managersOf(first.id)
+      await go(old.id)
+      const before = (await appState()).sessions.length
+      await Promise.all([spaces(), spaces()])
+      expect((await appState()).sessions).toHaveLength(before)
+      expect((await spaces())[0].managerID).toBeNull()
+      const [a, b] = await Promise.all([h.post(`/api/workspace/${first.id}/manager`), h.post(`/api/workspace/${first.id}/manager`)].map(async (reply) => json(await reply)))
+      expect(a.session.id).toBe(b.session.id)
+      expect(await managersOf(first.id)).toHaveLength(1)
+      // Taken out of the archive, the old one is an ordinary session.
+      await h.patch(`/api/session/${old.id}`, { isArchived: false }); expect(await managersOf(first.id)).toHaveLength(1)
+    }
+  })
+
+  it('cannot lose it to another workspace', async () => {
     const [first] = await spaces()
     const second = (await json(await h.post(`/api/project/${projectID}/workspace`, { title: 'Runs' }))).workspace
-    const ways = [
-      (id: string) => h.patch(`/api/session/${id}`, { isArchived: true }),
-      (id: string) => h.del(`/api/session/${id}`),
-      (id: string) => h.post(`/api/workspace/${second.id}/adopt`, { sessionID: id }),
-    ]
-    for (const go of ways) {
-      const [old] = await managersOf(first.id)
-      await Promise.all([go(old.id), spaces(), h.post(`/api/workspace/${first.id}/manager`), spaces()])
-      expect(await replaced(first.id, old.id)).toHaveLength(1)
-      // Taken out of the archive, the old one is an ordinary session.
-      if (go === ways[0]) { await h.patch(`/api/session/${old.id}`, { isArchived: false }); expect(await managersOf(first.id)).toHaveLength(1) }
-    }
-    expect(await managersOf(second.id)).toHaveLength(1)
+    const before = (await appState()).sessions
+    const refused = await h.post(`/api/workspace/${second.id}/adopt`, { sessionID: first.managerID })
+    expect(refused.status).toBe(409)
+    expect((await json(refused)).error).toBe('It manages Main and stays there.')
+    expect((await appState()).sessions).toEqual(before)
     await h.del(`/api/workspace/${second.id}`)
   })
 })
