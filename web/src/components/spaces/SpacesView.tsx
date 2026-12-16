@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Artifact, Card, SpaceWindow, WindowKind, Workspace } from '../../../shared/spaces.ts'
 import type { Project, Session, TranscriptItem, Worktree } from '../../../shared/types.ts'
 import { api } from '../../lib/api.ts'
 import type { LogDensity } from '../../lib/density.ts'
-import { useStoredValue } from '../../lib/resizable.ts'
+import { useKeptValue, useStoredValue } from '../../lib/resizable.ts'
 import { appendQuote, compose } from '../../lib/quote.ts'
 import { reportError, toast } from '../../lib/toast.ts'
 import { Chat } from '../Chat.tsx'
@@ -16,12 +16,14 @@ import { TerminalDrawer } from '../TerminalDrawer.tsx'
 import { ArtifactDialog } from './ArtifactDialog.tsx'
 import { ArtifactWindow } from './ArtifactView.tsx'
 import { BoardWindow } from './BoardWindow.tsx'
+import { ImportDialog } from './ImportDialog.tsx'
 import { AllScreens, Expose } from './Overviews.tsx'
 import { useSessionItems, WindowFrame } from './WindowFrame.tsx'
 
 type Picker = 'sessions' | 'artifacts' | 'worktrees' | 'more'
 interface Remembered { workspaceID: string | null; screen: Record<string, number> }
 
+const ACCESS: Array<[Session['accessMode'], string]> = [['safe', 'Read only'], ['edits', 'Auto edits'], ['full', 'Full access']]
 const count = (n: number) => (n ? ` ${n}` : '')
 const editable = (target: EventTarget | null) => {
   const element = target as HTMLElement | null
@@ -33,7 +35,7 @@ const editable = (target: EventTarget | null) => {
  * Nothing is placed or ordered by the app; the manager session of a workspace may place things when asked.
  */
 export function SpacesView({ project, projects, worktrees, sessions, running, asking, transcripts, connected, skills, density, storeWorkspaces, storeArtifacts,
-  generation, fullSessionID, onSwitchProject, onAddProject, onOpenSession, onOpenFile, onSettings, onChanged }: {
+  generation, fullSessionID, globalManager, onSwitchProject, onAddProject, onOpenSession, onOpenFile, onSettings, onChanged }: {
   project: Project
   projects: Project[]
   worktrees: Worktree[]
@@ -49,6 +51,8 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   generation: number
   /** The session open in the full window; its window here steps aside so one composer holds the draft. */
   fullSessionID: string | null
+  /** The way to the app-wide manager. */
+  globalManager: ReactNode
   onSwitchProject: (id: string) => void
   onAddProject: () => void
   /** The session in the full window, with its review and terminal. */
@@ -59,12 +63,13 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
 }) {
   const [fetched, setFetched] = useState<{ workspaces: Workspace[]; artifacts: Artifact[] } | null>(null)
   const [remembered, setRemembered] = useStoredValue<Remembered>(`orchestrator.spaces.${project.id}`, { workspaceID: null, screen: {} })
-  const [overview, setOverview] = useState<'all' | 'expose' | null>(null)
+  const [overview, setOverview] = useKeptValue<'all' | 'expose' | null>(`overview.${project.id}`, null)
   const [picker, setPicker] = useState<Picker | null>(null)
   const [menu, setMenu] = useState<'project' | 'workspace' | null>(null)
   const [dialog, setDialog] = useState<{ artifact?: Artifact } | null>(null)
   const [starting, setStarting] = useState<{ card?: Card } | null>(null)
-  const [ask, setAsk] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [ask, setAsk] = useStoredValue(`orchestrator.spacesAsk.${project.id}`, '')
   const [renaming, setRenaming] = useState(false)
   const [removing, setRemoving] = useState(false)
 
@@ -78,6 +83,13 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     return () => { active = false }
   }, [project.id, connected])
 
+  // Reconnecting empties what the socket brought: until it is fetched again, the last of it stands, not what the page first loaded.
+  useEffect(() => { if (storeWorkspaces) setFetched((current) => ({ artifacts: current?.artifacts ?? [], workspaces: storeWorkspaces })) }, [storeWorkspaces])
+  useEffect(() => {
+    const brought = Object.values(storeArtifacts)
+    if (brought.length) setFetched((current) => current && ({ ...current, artifacts: [...current.artifacts.filter((entry) => !storeArtifacts[entry.id]), ...brought] }))
+  }, [storeArtifacts])
+
   const workspaces = storeWorkspaces ?? fetched?.workspaces ?? []
   const workspace = workspaces.find((entry) => entry.id === remembered.workspaceID) ?? workspaces[0]
   const ids = new Set(workspaces.map((entry) => entry.id))
@@ -89,7 +101,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
 
   const go = (next: number) => workspace && setRemembered((current) => ({ ...current, screen: { ...current.screen, [workspace.id]: Math.max(0, Math.min(workspace.screens.length - 1, next)) } }))
   const choose = (workspaceID: string) => { setRemembered((current) => ({ ...current, workspaceID })); setOverview(null) }
-  const op = (change: Record<string, unknown>) => api.workspaceOp(workspace!.id, change).catch(reportError)   // only reachable with a workspace on screen
+  const op = (change: Record<string, unknown>) => api.workspaceOp(workspace!.id, change).then(() => true, (error) => { reportError(error); return false })   // only reachable with a workspace on screen
   const place = (kind: WindowKind, ref: string | null) => { setPicker(null); void op({ op: 'place', kind, ref, screenID: screen?.id }) }
 
   // ⌥←/→ screens, ⌥1–9 a screen by number, ⌥↑ all screens, ⌥↓ this screen's windows; Esc closes an overview.
@@ -176,8 +188,8 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                        onAddComment={(comment) => sendQuote(worktree.id, `> [${comment.file}:${comment.line}]\n> ${comment.snippet}\n\n${comment.body}\n`)} />) : <Gone what="This worktree" />
       }
       case 'prs': return <PullRequestsTab projects={projects} worktrees={worktrees} sessions={sessions} defaultProjectID={project.id} onOpenSession={(id) => place('session', id)} onChanged={onChanged} />
-      case 'usage': return <div className="h-full overflow-auto"><UsageTab /></div>
-      default: return <div className="h-full overflow-auto"><TasksTab onOpenSession={(id) => place('session', id)} onStopSession={(id) => void api.stop(id).catch(reportError)} /></div>
+      case 'usage': return <div className="h-full overflow-auto" data-scroll><UsageTab /></div>
+      default: return <div className="h-full overflow-auto" data-scroll><TasksTab onOpenSession={(id) => place('session', id)} onStopSession={(id) => void api.stop(id).catch(reportError)} /></div>
     }
   }
 
@@ -261,6 +273,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                 onClick={() => void api.stopWorkspace(workspace.id).then((reply) => toast(`Stopped ${reply.stopped.length} ${reply.stopped.length === 1 ? 'session' : 'sessions'}.`, 'info')).catch(reportError)}>
           ■ Stop all{busy.length ? ` (${busy.length})` : ''}
         </button>
+        {globalManager}
         <button className="spaces-pill" aria-label="Settings" title="Settings, and the switch back to Classic or Map" onClick={onSettings}>⚙</button>
       </header>
 
@@ -290,6 +303,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
             {picker === 'sessions' && (
               <>
                 <button role="menuitem" className="text-accent" onClick={() => { setPicker(null); setStarting({}) }}>+ New session…</button>
+                <button role="menuitem" className="text-accent" onClick={() => { setPicker(null); setImporting(true) }}>+ From Claude Code…</button>
                 {projectSessions.map((session) => (
                   <button key={session.id} role="menuitem" onClick={() => {
                     setPicker(null)
@@ -332,9 +346,9 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
             <p className="text-ink-500">⌥←/→ screens · ⌥↑ all screens · ⌥↓ this screen's windows</p>
           </div>)}
         {[...screen.windows].sort((a, b) => a.id.localeCompare(b.id)).map((window) => (
-          <WindowFrame key={window.id} window={window} title={titleOf(window)} kind={window.kind} top={window === screen.windows.at(-1)} z={screen.windows.indexOf(window) + 1}
+          <WindowFrame key={window.id} window={window} title={titleOf(window)} kind={window.kind === 'session' ? sessionOf(window.ref)?.role ?? 'session' : window.kind} top={window === screen.windows.at(-1)} z={screen.windows.indexOf(window) + 1}
                        screens={workspace.screens} currentScreen={screen.id}
-                       onPlace={(rect) => void op({ op: 'move_window', id: window.id, ...rect })}
+                       onPlace={(rect) => op({ op: 'move_window', id: window.id, ...rect })}
                        onRaise={() => void op({ op: 'raise_window', id: window.id })}
                        onClose={() => void op({ op: 'close_window', id: window.id })}
                        onSend={(screenID) => void op({ op: 'window_to_screen', id: window.id, screenID })}>
@@ -356,6 +370,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       {dialog && <ArtifactDialog workspace={workspace} worktrees={live} artifact={dialog.artifact} screenID={screen.id} onClose={() => setDialog(null)} />}
       {starting && <NewSessionDialog worktrees={live} card={starting.card} onClose={() => setStarting(null)}
                                      onStart={(body) => api.workspaceSession(workspace.id, { ...body, cardID: starting.card?.id, screenID: screen.id }).then(onChanged)} />}
+      {importing && <ImportDialog projectID={project.id} workspaceID={workspace.id} onClose={() => setImporting(false)} onChanged={onChanged} />}
       {removing && (
         <ConfirmDialog title={`Delete ${workspace.title}?`} body="Its board, screens and artifacts go. Its sessions and worktrees stay, in no workspace." confirmLabel="Delete workspace" danger
                        onCancel={() => setRemoving(false)}
@@ -378,8 +393,11 @@ function SessionWindow({ session, home, live, connected, running, asking, skills
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="spaces-artifact-bar">
-        {session.role && <span className="spaces-kind">{session.role}</span>}
         <span>{session.engine}</span>
+        <select className="chip-button" aria-label="Access mode" value={session.accessMode} title="What it may do without asking you"
+                onChange={(event) => void api.patchSession(session.id, { accessMode: event.target.value as Session['accessMode'] }).catch(reportError)}>
+          {ACCESS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
         {running && <span className="flex items-center gap-1 text-ok"><span className="dot-running h-1.5 w-1.5 rounded-full bg-ok" />working</span>}
         {asking && <span className="text-accent">needs you</span>}
         {session.totalCostUSD > 0 && <span className="font-mono">${session.totalCostUSD.toFixed(2)}</span>}
@@ -387,7 +405,7 @@ function SessionWindow({ session, home, live, connected, running, asking, skills
         <button className={`chip-button ${running ? '' : 'ml-auto'}`} onClick={onFull} title="Open with its review and terminal">Full view</button>
       </div>
       <Chat session={session} items={items} running={running} skills={skills} comments={[]} onRemoveComment={() => {}} onClearComments={() => {}}
-            onOpenFile={onOpenFile} density={density} resolveImage={resolveImage} onContinue={() => void api.retry(session.id).catch(reportError)} />
+            onOpenFile={onOpenFile} density={density} resolveImage={resolveImage} takesFocus={false} onContinue={() => void api.retry(session.id).catch(reportError)} />
     </div>)
 }
 

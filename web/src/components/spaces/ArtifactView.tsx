@@ -97,6 +97,6 @@ export function ArtifactWindow({ artifact, onEdit, looking = true }: { artifact:
         <button className="chip-button" onClick={onEdit}>Edit</button>
       </div>
       {artifact.last && !artifact.last.ok && <p className="spaces-artifact-error">Last run failed{artifact.last.exitCode !== null ? ` (exit ${artifact.last.exitCode})` : ''}.</p>}
-      <div className="min-h-0 flex-1 overflow-auto"><Rendering rendered={rendered} history={artifact.history} /></div>
+      <div className="min-h-0 flex-1 overflow-auto" data-scroll><Rendering rendered={rendered} history={artifact.history} /></div>
     </div>)
 }

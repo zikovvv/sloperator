@@ -17,13 +17,14 @@ links join things.
 **Anywhere else** (a plain Claude Code session on the same Mac), call the same tools over HTTP:
 
 ```bash
-URL=$(python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/Library/Application Support/ClaudeOrchestrator/server.json')))['url'])")
+# Started by a Sloperator, SLOPERATOR_URL is it. Else the always-on copy, else the original one.
+URL=${SLOPERATOR_URL:-$(cd ~/Library/Application\ Support; cat Sloperator-Prod/server.json ClaudeOrchestrator/server.json 2>/dev/null | grep -o 'http://[0-9.:]*' | head -1)}
 curl -s "$URL/api/control"                                   # every tool, with its description and input schema
 curl -s -X POST "$URL/api/control/list_workspace" -H 'content-type: application/json' -d '{}'
 ```
 
-If that file is missing, Sloperator is not running: say so and stop. Set `ORCHESTRATOR_STATE_DIR` to read a test copy's `server.json` instead. Never start, restart, rebuild
-or reinstall the app yourself.
+If it is empty or does not answer, Sloperator is not running: say so and stop. Set `SLOPERATOR_URL` to reach a
+test copy instead. Never start, restart, rebuild or reinstall the app yourself.
 
 ## Tools
 
@@ -32,7 +33,8 @@ or reinstall the app yourself.
 | `list_workspace` | Projects, worktrees, sessions, folders and stacks, with ids |
 | `create_project` | A new folder in ~/Projects, made a git repo and added as a project |
 | `create_worktree`, `create_session` | A new worktree on its own branch, or a new session in one; `from_claude_session` starts it off a Claude Code conversation |
-| `list_claude_sessions` | Claude Code conversations on this Mac by name, id or first message |
+| `list_claude_sessions` | Claude Code conversations on this Mac by name, id or first message, or all of one project's checkouts |
+| `import_claude_sessions` | Bring conversations into a workspace as sessions: their history shows, nothing runs |
 | `update_session` | Rename, move to another worktree, change engine, model, effort or access |
 | `update_worktree` | Rename, file into a folder, point at another existing checkout |
 | `manage_folder`, `manage_stack` | Sidebar folders; stacks of worktrees for stacked PRs |
@@ -45,7 +47,8 @@ or reinstall the app yourself.
 | `list_pull_requests`, `open_pull_request` | The project's PRs; check one out, or start a review or autofix session on it |
 | `add_project` | Add a folder as a project |
 | `list_workspaces`, `workspace_board`, `set_card` | Spaces: the workspaces of a project, a workspace's board as text, add or change a card |
-| `create_workspace`, `place_window` | A new workspace; put a session, artifact, board, review, terminal or tab on a screen (or a new screen) |
+| `arrange_screen` | Move, size, close or send a workspace's windows; add, rename or remove its screens |
+| `create_workspace`, `place_window` | A new workspace, with its manager session; put a session, artifact, board, review, terminal or tab on a screen (or a new screen) |
 | `add_artifact`, `update_artifact`, `remove_artifact` | Live artifacts: a shell command the app re-runs while it is on screen, or content an agent keeps written |
 | `start_subsession` | A worker session in the workspace, on a card, in a checkout or a new worktree |
 | `get_settings`, `update_settings` | Read the settings; switch Classic, Map or Spaces, turn visual answers on or off |
@@ -75,7 +78,10 @@ keep your own card current with `set_card` (column and a one-line status) as you
 - **A summary only an agent can write** ("where were we"): `add_artifact` with `content` and
   `watcher: "me"`; you are asked to refresh it when the person presses Refresh (or, with `every`,
   at most every 15 minutes): read what it shows with `list_workspaces`, write it with `update_artifact`.
-- Never rearrange the person's windows unasked; place new ones only.
+- Every workspace has a manager from the start: its board and layout are the manager's to keep. The app's
+  global manager (one session, belonging to no project) makes projects and sets up their workspaces.
+- Never rearrange the person's windows unasked; place new ones only. Asked to, use `arrange_screen`.
+- Never put a key or a token in an artifact's command: use a CLI that is signed in, or an environment variable's name.
 
 ## Presentations
 
@@ -101,5 +107,5 @@ Keep the chat reply to two lines saying the presentations are on the map.
 
 - Worktrees, branches, sessions and projects are never deleted by an agent; that is the person's call in the app.
 - You cannot message, stop or retire the session you are in; those tools are for other sessions.
-- Do not touch the app's state files under `~/Library/Application Support/ClaudeOrchestrator`; use the tools.
+- Do not touch the app's state files under `~/Library/Application Support/Sloperator-Prod` or `ClaudeOrchestrator`; use the tools.
 - A refused call says what to fix in its error: fix that and call again, once.

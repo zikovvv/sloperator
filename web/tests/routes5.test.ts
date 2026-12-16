@@ -28,6 +28,7 @@ beforeAll(async () => {
   symlinkSync(join(process.cwd(), 'tests/fixtures/engines/codex'), join(h.stateDir, 'engines/codex'))
   process.env.ORCHESTRATOR_ENGINES_DIR = join(h.stateDir, 'engines')
   await h.post('/api/project', { path: h.repo })
+  await h.post('/api/manager')   // the app's own folder: the pull-request watch passes it by
   const state = (await json(await h.get('/api/state'))).body
   projectID = state.projects[0].id; worktreeID = state.worktrees.find((entry: any) => entry.isMain).id
 })

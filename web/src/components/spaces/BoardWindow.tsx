@@ -1,9 +1,17 @@
-import { useState } from 'react'
+import { useRef, useState, type ComponentProps } from 'react'
 import { COLUMNS, type Card, type CardColumn, type Workspace } from '../../../shared/spaces.ts'
 import type { Session } from '../../../shared/types.ts'
 import { api } from '../../lib/api.ts'
+import { useStoredScroll } from '../../lib/resizable.ts'
 import { reportError } from '../../lib/toast.ts'
 import { since } from './ArtifactView.tsx'
+
+/** A column scrolls by itself, and a reload finds it where it was. */
+function Column({ place, ...rest }: { place: string } & ComponentProps<'section'>) {
+  const ref = useRef<HTMLElement>(null)
+  useStoredScroll(ref, place)
+  return <section ref={ref} {...rest} />
+}
 
 /** The workspace's board: what everyone in it works on, by column; drag a card to move it, click it to change it. */
 export function BoardWindow({ workspace, sessions, running, onShowSession, onStartSession }: {
@@ -39,7 +47,7 @@ export function BoardWindow({ workspace, sessions, running, onShowSession, onSta
       {COLUMNS.map(([column, label]) => {
         const cards = workspace.cards.filter((card) => card.column === column)
         return (
-          <section key={column} className={`spaces-column ${over === column ? 'spaces-column-over' : ''}`} aria-label={label}
+          <Column key={column} place={`orchestrator.boardAt.${workspace.id}.${column}`} className={`spaces-column ${over === column ? 'spaces-column-over' : ''}`} aria-label={label}
                    onDragOver={(event) => { event.preventDefault(); setOver(column) }} onDragLeave={() => setOver(null)} onDrop={() => drop(column, null)}>
             <h4>{label}<span>{cards.length}</span></h4>
             {cards.map((card) => {
@@ -72,7 +80,7 @@ export function BoardWindow({ workspace, sessions, running, onShowSession, onSta
                      onKeyDown={(event) => { if (event.key === 'Enter') add(column); if (event.key === 'Escape') { setDraft(''); setAdding(null) } }} />
             ) : (
               <button className="spaces-add-card" onClick={() => setAdding(column)} aria-label={`Add a card to ${label}`}>+ Card</button>)}
-          </section>)
+          </Column>)
       })}
     </div>)
 }

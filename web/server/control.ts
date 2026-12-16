@@ -519,11 +519,26 @@ CONTROL_OPERATIONS.push(
   {
     name: 'list_claude_sessions',
     readOnly: true,
-    description: 'Claude Code conversations on this Mac, from any app or terminal, newest first: id, name, first message and folder. query narrows by name, id or first message.',
-    inputSchema: { type: 'object', properties: { query: text('Part of a name, an id or a first message.') } },
+    description: 'Claude Code conversations on this Mac, from any app or terminal, newest first: id, name, first message and folder. query narrows by name, id or first message; '
+      + 'project keeps the ones held in any checkout of that project, however old.',
+    inputSchema: { type: 'object', properties: { query: text('Part of a name, an id or a first message.'), project: text('Project id, name or path.') } },
     run: async (args, context) => {
-      const query = given(args.query)
-      return context.call('GET', `/api/claude-sessions${query ? `?q=${encodeURIComponent(query)}` : ''}`)
+      const asked = new URLSearchParams()
+      if (given(args.query)) asked.set('q', given(args.query)!)
+      if (given(args.project)) asked.set('project', scope(context).project(args.project).id)
+      return context.call('GET', `/api/claude-sessions?${asked}`)
+    },
+  },
+  {
+    name: 'import_claude_sessions',
+    description: 'Brings Claude Code conversations into a workspace as sessions: their history shows, nothing runs, and the first message to one branches from it and leaves the original as it was.',
+    inputSchema: { type: 'object', required: ['conversations'], properties: {
+      workspace: text('Workspace id, start of an id, or its title. Omit for the workspace your session is in.'),
+      conversations: { type: 'array', items: { type: 'string' }, description: 'Conversation ids or exact names, from list_claude_sessions.' },
+    } },
+    run: async (args, context) => {
+      const { sessions } = await context.call('POST', `/api/workspace/${spaceOf(context, args.workspace).id}/import`, { conversations: args.conversations })
+      return (sessions as Session[]).map((session) => ({ id: session.id, title: session.title, worktree: session.worktreeID }))
     },
   },
   {
@@ -607,9 +622,9 @@ CONTROL_OPERATIONS.push(
       const { workspaces, artifacts } = await context.call('GET', `/api/project/${project.id}/spaces`)
       const sessions = context.workspace().sessions
       return (workspaces as Space[]).map((space) => ({
-        id: space.id, title: space.title, manager: sessions.find((session) => session.id === space.managerID)?.title ?? null,
+        id: space.id, title: space.title, manager: sessions.find((session) => session.id === space.managerID)?.title,
         cards: Object.fromEntries(['todo', 'doing', 'review', 'done'].map((column) => [column, space.cards.filter((card) => card.column === column).length])),
-        screens: space.screens.map((screen, index) => ({ number: index + 1, title: screen.title, windows: screen.windows.map((window) => `${window.kind}${window.ref ? ` ${window.ref.slice(0, 8)}` : ''}`) })),
+        screens: space.screens.map((screen, index) => ({ number: index + 1, title: screen.title, windows: screen.windows.map((window) => ({ id: window.id, kind: window.kind, ...(window.ref ? { shows: window.ref.slice(0, 8) } : {}), x: window.x, y: window.y, w: window.w, h: window.h })) })),
         artifacts: (artifacts as Artifact[]).filter((artifact) => artifact.workspaceID === space.id).map(describeArtifact),
       }))
     },
@@ -650,12 +665,50 @@ CONTROL_OPERATIONS.push(
   {
     name: 'create_workspace',
     mapOnly: true,
-    description: 'Makes a Spaces workspace in a project: a theme with its own board, screens and artifacts.',
+    description: 'Makes a Spaces workspace in a project: a theme with its own board, screens, artifacts and manager session.',
     inputSchema: { type: 'object', required: ['title'], properties: { project: PROJECT, title: text('Its theme, like "GPU training".') } },
     run: async (args, context) => {
       const project = scope(context).project(args.project)
       const { workspace } = await context.call('POST', `/api/project/${project.id}/workspace`, { title: given(args.title) })
-      return { id: workspace.id, title: workspace.title }
+      return { id: workspace.id, title: workspace.title, manager: workspace.managerID }
+    },
+  },
+  {
+    name: 'arrange_screen',
+    mapOnly: true,
+    description: 'Changes a workspace\'s screens and the windows on them, when asked to. action: move_window (window, x, y, w, h in percent of the screen; what is left out stays), '
+      + 'close_window (window), send_window (window, screen = where to), add_screen (title), rename_screen (screen, title), remove_screen (screen; its windows go with it). list_workspaces gives window ids and places.',
+    inputSchema: { type: 'object', required: ['action'], properties: {
+      action: { type: 'string', enum: ['move_window', 'close_window', 'send_window', 'add_screen', 'rename_screen', 'remove_screen'] },
+      workspace: SPACE, window: text('A window: its id, or the title of the session or artifact it shows, or its kind when only one is of that kind.'), screen: SCREEN, title: text('A screen\'s title.'),
+      x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' },
+    } },
+    run: async (args, context) => {
+      const space = spaceOf(context, args.workspace)
+      const { sessions, artifacts } = context.workspace()
+      const change = async (body: Record<string, unknown>) => {
+        const { workspace } = await context.call('POST', `/api/workspace/${space.id}/op`, body)
+        return { workspace: space.id, screens: (workspace as Space).screens.map((screen) => ({ id: screen.id, title: screen.title, windows: screen.windows.length })) }
+      }
+      const window = () => pick('window', args.window, space.screens.flatMap((screen) => screen.windows),
+        (entry) => [[...sessions, ...artifacts].find((thing) => thing.id === entry.ref)?.title ?? entry.kind, entry.kind])
+      const screen = () => {
+        if (!given(args.screen)) throw new Error('Say which screen.')
+        return screenOf(space, args.screen)
+      }
+      switch (args.action) {
+        case 'move_window': {
+          const { id, x, y, w, h } = window()
+          const asked = Object.fromEntries(['x', 'y', 'w', 'h'].filter((key) => typeof args[key] === 'number').map((key) => [key, args[key]]))
+          return change({ op: 'move_window', id, x, y, w, h, ...asked })
+        }
+        case 'close_window': return change({ op: 'close_window', id: window().id })
+        case 'send_window': return change({ op: 'window_to_screen', id: window().id, screenID: screen().id })
+        case 'add_screen': return change({ op: 'add_screen', title: given(args.title) })
+        case 'rename_screen': return change({ op: 'rename_screen', id: screen().id, title: given(args.title) })
+        case 'remove_screen': return change({ op: 'remove_screen', id: screen().id })
+        default: throw new Error('action is one of: move_window, close_window, send_window, add_screen, rename_screen, remove_screen.')
+      }
     },
   },
   {

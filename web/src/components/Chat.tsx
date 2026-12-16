@@ -9,7 +9,7 @@ import { copyText } from '../lib/clipboard.ts'
 import { api } from '../lib/api.ts'
 import { useVoice } from '../lib/useVoice.ts'
 import type { LogDensity } from '../lib/density.ts'
-import { quiet } from '../lib/quiet.ts'
+import { forgetStored, readStored, useStoredScroll, writeStored } from '../lib/resizable.ts'
 
 export interface ReviewComment {
   id: string
@@ -35,6 +35,8 @@ interface Props {
   onSignIn?: () => void
   /** A path the agent wrote (absolute, or relative to the worktree) as a URL an <img> can load. */
   resolveImage?: (src: string) => string | null
+  /** Off where it is one window of many: one appearing must not take the keys from what is being typed. */
+  takesFocus?: boolean
 }
 
 function relativeTime(timestamp: number): string {
@@ -291,17 +293,23 @@ function ErrorItem({ item, running, onContinue, onSignIn }: {
   )
 }
 
+/** How far down the log the reader is, or 0 at its end, where it follows what is said. */
+const readingAt = (log: HTMLElement) => (log.scrollHeight - log.scrollTop - log.clientHeight < 60 ? 0 : Math.max(1, log.scrollTop))
+
 export function Chat({
   session, items, running, skills, comments, onRemoveComment, onClearComments, onOpenFile, density,
-  onContinue, onSignIn, resolveImage,
+  onContinue, onSignIn, resolveImage, takesFocus = true,
 }: Props) {
   const [draft, setDraft] = useState('')
   const draftLoaded = useRef(false)
   const [hintIndex, setHintIndex] = useState(0)
-  const [pinned, setPinned] = useState(true)
+  // Reading further up is a place too: a reload comes back to it instead of the end.
+  const placeKey = `orchestrator.chatAt.${session.id}`
+  const [pinned, setPinned] = useState(() => !readStored(placeKey, 0))
   const bottomRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const logRef = useRef<HTMLDivElement | null>(null)
+  useStoredScroll(logRef, placeKey, undefined, readingAt)
   const [menu, setMenu] = useState<{ x: number; y: number; text: string; label: string } | null>(null)
   const voice = useVoice((text) => setDraft((current) => (current ? `${current} ${text}` : text)))
 
@@ -341,11 +349,26 @@ export function Chat({
   }
 
   // The draft belongs to the session, not to this mount: it survives switching away and quitting.
+  // Asked again until the server answers (it may be restarting): a draft not read must never be saved over.
+  // What the server may not have got waits in the browser for the next time this session is opened:
+  // the whole draft, or only words to add to one that was never read.
+  const noteKey = `orchestrator.typed.${session.id}`
+  const note = useRef(readStored<{ text: string; whole: boolean } | null>(noteKey, null))
+  const sent = useRef<string | null>(null)   // last asked to be saved
+  const kept = useRef('')                    // last known to be saved
   useEffect(() => {
-    void api.draft(session.id)
-      .then((stored) => { if (stored.text) setDraft(stored.text) })
-      .catch(quiet)
-      .finally(() => { draftLoaded.current = true })
+    let timer: ReturnType<typeof setTimeout>
+    let left = false
+    const load = () => void api.draft(session.id).then((stored) => {
+      if (left) return
+      draftLoaded.current = true
+      sent.current = kept.current = stored.text
+      forgetStored(noteKey)
+      const before = note.current?.whole ? note.current.text : [stored.text, note.current?.text].filter(Boolean).join('\n')
+      if (before) setDraft((typed) => (typed ? `${before}\n${typed}` : before))
+    }).catch(() => { if (!left) timer = setTimeout(load, 1000) })
+    load()
+    return () => { left = true; clearTimeout(timer) }
   }, [session.id])
 
   useEffect(() => {
@@ -358,14 +381,32 @@ export function Chat({
   const rootRef = useRef<HTMLDivElement>(null)
   const latestDraft = useRef(draft)
   latestDraft.current = draft
+  const saveDraft = (text: string, leaving = false) => {
+    sent.current = text
+    api.saveDraft(session.id, text, leaving).then(
+      () => { kept.current = text; if (!leaving) forgetStored(noteKey) },
+      () => { sent.current = null; writeStored(noteKey, { text, whole: true }) })
+  }
   useEffect(() => {
-    if (!draftLoaded.current) return
-    const timer = setTimeout(() => void api.saveDraft(session.id, draft).catch(quiet), 400)
+    if (!draftLoaded.current || draft === sent.current) return
+    const timer = setTimeout(() => saveDraft(draft), 400)
     return () => clearTimeout(timer)
   }, [draft, session.id])
-  // Leaving the session mid-sentence must not lose the sentence.
-  useEffect(() => () => {
-    if (draftLoaded.current) void api.saveDraft(session.id, latestDraft.current).catch(quiet)
+  // Leaving the session mid-sentence, or reloading the page, must not lose the sentence. A page that goes cannot
+  // tell whether its last request made it, so it leaves a note too.
+  useEffect(() => {
+    const save = (leaving: boolean) => {
+      const text = latestDraft.current
+      if (!draftLoaded.current) {
+        if (text) writeStored(noteKey, { text: [note.current?.text, text].filter(Boolean).join('\n'), whole: !!note.current?.whole })
+      } else if (text !== (leaving ? kept : sent).current) {
+        if (leaving) writeStored(noteKey, { text, whole: true })
+        saveDraft(text, leaving)
+      }
+    }
+    const onLeave = () => save(true)
+    window.addEventListener('pagehide', onLeave)
+    return () => { window.removeEventListener('pagehide', onLeave); save(false) }
   }, [session.id])
 
   // Only follow the tail when the reader is already there.
@@ -373,7 +414,7 @@ export function Chat({
     if (pinned) bottomRef.current?.scrollIntoView({ block: 'end' })
   }, [items.length, pinned])
 
-  useEffect(() => { inputRef.current?.focus() }, [session.id])
+  useEffect(() => { if (takesFocus) inputRef.current?.focus() }, [session.id])
 
   // The box grows with the text and shrinks back when it goes — including when the draft is cleared
   // on send or replaced by a skill, neither of which fires an input event. With nothing in it the
@@ -443,8 +484,7 @@ export function Chat({
         className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
         onContextMenu={onContextMenu}
         onScroll={(event) => {
-          const element = event.currentTarget
-          setPinned(element.scrollHeight - element.scrollTop - element.clientHeight < 60)
+          setPinned(!readingAt(event.currentTarget))
         }}
       >
         <div className="mx-auto max-w-3xl space-y-3">
@@ -610,7 +650,6 @@ export function Chat({
         <div className="mx-auto flex max-w-3xl items-end gap-2">
           <textarea
             ref={inputRef}
-            autoFocus
             rows={1}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}

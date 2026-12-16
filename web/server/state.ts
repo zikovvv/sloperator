@@ -107,6 +107,7 @@ function normalizeSession(raw: any): Session {
     effort: raw.effort ?? null,
     claudeSessionID: raw.claudeSessionID ?? null,
     ...(raw.forkOnResume ? { forkOnResume: true } : {}),
+    ...(raw.fromClaude ? { fromClaude: raw.fromClaude } : {}),
     ...(raw.workspaceID ? { workspaceID: raw.workspaceID, role: raw.role ?? 'worker' } : {}),
     codexThreadID: raw.codexThreadID ?? null,
     isPinned: !!raw.isPinned,
@@ -139,6 +140,7 @@ export function loadState(): AppState {
         isGit: project.isGit ?? true,
         isExpanded: project.isExpanded ?? true,
         worktreeGroups: [...new Set(['main', ...(project.worktreeGroups ?? [])])],
+        ...(project.isHome ? { isHome: true } : {}),
       })),
       worktrees: (raw.worktrees ?? []).map((worktree: any) => ({
         id: worktree.id ?? crypto.randomUUID(),

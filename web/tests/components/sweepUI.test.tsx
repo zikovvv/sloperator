@@ -31,14 +31,14 @@ const worktrees: Worktree[] = [
 ]
 
 describe('Chat odds and ends', () => {
-  const mountChat = async (items: TranscriptItem[], extra: Record<string, any> = {}, skills: any[] = [], voice: any = { state: 'idle', hint: null }) => {
+  const mountChat = async (items: TranscriptItem[], extra: Record<string, any> = {}, skills: any[] = [], voice: any = { state: 'idle', hint: null }, more: object = {}) => {
     const { api, impl } = apiMock({ draft: async () => ({ text: '' }), saveDraft: vi.fn(async () => ({})), voiceStatus: async () => ({ available: false }), activity: async () => idle, ...extra })
     vi.doMock('../../src/lib/api.ts', () => ({ api }))
     vi.doMock('../../src/lib/useVoice.ts', () => ({ useVoice: () => ({ ...voice, toggle: vi.fn(), stop: vi.fn() }) }))
     vi.doMock('../../src/lib/highlight.ts', () => ({ highlight: async () => null, languageOf: () => null }))
     const { Chat, stepSummary } = await import('../../src/components/Chat.tsx')
     const view = render(<Chat session={session} items={items} running={false} skills={skills} comments={[]} onRemoveComment={() => {}}
-                              onClearComments={() => {}} onOpenFile={() => {}} density="normal" onContinue={() => {}} />)
+                              onClearComments={() => {}} onOpenFile={() => {}} density="normal" onContinue={() => {}} {...more} />)
     return { ...view, impl, stepSummary }
   }
   const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
@@ -48,15 +48,113 @@ describe('Chat odds and ends', () => {
     expect(stepSummary({ lead: null, work: [item('tool', 'x', { toolInput: { command: 'ls' } })] }, true)).toBe('tool ls')
   })
 
+  it('takes the keys when it is what was opened, and leaves them alone as one window of many', async () => {
+    await mountChat([])
+    expect(document.activeElement).toBe(box())
+    cleanup()
+    await mountChat([], {}, [], undefined, { takesFocus: false })
+    expect(document.activeElement).not.toBe(box())
+  })
+
   it('saves the draft after a pause, and once more on the way out', async () => {
     const saveDraft = vi.fn(async () => ({}))
     const { unmount } = await mountChat([], { draft: async () => ({ text: 'kept' }), saveDraft })
     await waitFor(() => expect(box().value).toBe('kept'))
     fireEvent.change(box(), { target: { value: 'kept more' } })
-    await waitFor(() => expect(saveDraft).toHaveBeenCalledWith('s1', 'kept more'), { timeout: 3000 })
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledWith('s1', 'kept more', false), { timeout: 3000 })
+    // The page going away saves what was typed since, in a request that outlives it.
+    fireEvent.change(box(), { target: { value: 'half a sen' } })
+    window.dispatchEvent(new Event('pagehide'))
+    expect(saveDraft).toHaveBeenLastCalledWith('s1', 'half a sen', true)
     fireEvent.change(box(), { target: { value: 'last words' } })
     unmount()
-    expect(saveDraft).toHaveBeenLastCalledWith('s1', 'last words')
+    expect(saveDraft).toHaveBeenLastCalledWith('s1', 'last words', false)
+  })
+
+  it('keeps in the browser what the server may not have got, and that is what comes back', async () => {
+    const note = () => JSON.parse(localStorage.getItem('orchestrator.typed.s1') ?? 'null')
+    let down = false
+    const saveDraft = vi.fn(async () => { if (down) throw new Error('restarting'); return {} })
+    const draft = async () => { if (down) throw new Error('restarting'); return { text: 'old' } }
+    // A reload right after typing: its last request may never arrive.
+    const first = await mountChat([], { draft, saveDraft })
+    await waitFor(() => expect(box().value).toBe('old'))
+    window.dispatchEvent(new Event('pagehide'))
+    first.unmount()
+    expect(saveDraft).not.toHaveBeenCalled()   // nothing new, nothing to save
+    const second = await mountChat([], { draft, saveDraft })
+    await waitFor(() => expect(box().value).toBe('old'))
+    fireEvent.change(box(), { target: { value: 'new words' } })
+    window.dispatchEvent(new Event('pagehide'))
+    await act(async () => {})
+    expect(note()).toEqual({ text: 'new words', whole: true })
+    const reloaded = note()
+    second.unmount()
+    localStorage.setItem('orchestrator.typed.s1', JSON.stringify(reloaded))
+    const third = await mountChat([], { draft, saveDraft })
+    await waitFor(() => expect(box().value).toBe('new words'))
+    await waitFor(() => expect(saveDraft).toHaveBeenLastCalledWith('s1', 'new words', false))
+    expect(note()).toBeNull()
+    // The server is down as it is left: the words wait.
+    down = true
+    fireEvent.change(box(), { target: { value: 'said to a wall' } })
+    third.unmount()
+    await act(async () => {})
+    expect(note()).toEqual({ text: 'said to a wall', whole: true })
+    // Opened again and left before the server is back: still there, with what was added.
+    const fourth = await mountChat([], { draft, saveDraft })
+    fireEvent.change(box(), { target: { value: 'and more' } })
+    fourth.unmount()
+    expect(note()).toEqual({ text: 'said to a wall\nand more', whole: true })
+    localStorage.clear()
+  })
+
+  it('asks for the draft until the server answers, adds it to what was typed meanwhile, and never saves over one it has not read', async () => {
+    let down = true
+    const saveDraft = vi.fn(async () => ({}))
+    const draft = vi.fn(async () => { if (down) throw new Error('restarting'); return { text: 'from before' } })
+    const { unmount } = await mountChat([], { draft, saveDraft })
+    fireEvent.change(box(), { target: { value: 'typed now' } })
+    window.dispatchEvent(new Event('pagehide'))
+    expect(saveDraft).not.toHaveBeenCalled()
+    down = false
+    await waitFor(() => expect(box().value).toBe('from before\ntyped now'), { timeout: 3000 })
+    unmount()
+    expect(localStorage.getItem('orchestrator.typed.s1')).toBeNull()
+    // Left while it is down: the words wait in the browser, and nothing asks on behalf of a chat that is gone.
+    down = true
+    const away = await mountChat([], { draft, saveDraft })
+    fireEvent.change(box(), { target: { value: 'said to nobody' } })
+    away.unmount()
+    const asked = draft.mock.calls.length
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+    expect(draft).toHaveBeenCalledTimes(asked)
+    down = false
+    const back = await mountChat([], { draft, saveDraft })
+    await waitFor(() => expect(box().value).toBe('from before\nsaid to nobody'))
+    back.unmount()
+    // Two answers on the way at once (the page asks twice in development): the second changes nothing.
+    const answers: Array<(value: { text: string }) => void> = []
+    vi.resetModules()
+    const { StrictMode } = await import('react')
+    const { api } = apiMock({ draft: () => new Promise((resolve) => { answers.push(resolve) }), saveDraft, voiceStatus: async () => ({ available: false }), activity: async () => idle })
+    vi.doMock('../../src/lib/api.ts', () => ({ api }))
+    const { Chat } = await import('../../src/components/Chat.tsx')
+    render(<StrictMode><Chat session={session} items={[]} running={false} skills={[]} comments={[]} onRemoveComment={() => {}} onClearComments={() => {}} onOpenFile={() => {}} density="normal" onContinue={() => {}} /></StrictMode>)
+    expect(answers).toHaveLength(2)
+    await act(async () => { answers[0]({ text: 'one' }); answers[1]({ text: 'one' }) })
+    expect(box().value).toBe('one')
+  })
+
+  it('comes back to where you were reading after a reload, not to the end', async () => {
+    localStorage.setItem('orchestrator.chatAt.s1', '240')
+    const before = (Element.prototype.scrollIntoView as any).mock.calls.length
+    const { unmount } = await mountChat([item('user', 'a'), item('assistant', 'b')])
+    const log = document.querySelector('.overflow-y-auto') as HTMLElement
+    expect(log.scrollTop).toBe(240)
+    expect((Element.prototype.scrollIntoView as any).mock.calls.length).toBe(before)
+    unmount()
+    localStorage.removeItem('orchestrator.chatAt.s1')
   })
 
   it('stops following the tail once you scroll up, and follows again from the bottom', async () => {
@@ -169,7 +267,7 @@ describe('TerminalDrawer with a shell already open', () => {
     vi.stubGlobal('WebSocket', FakeSocket)
     const instances: any[] = []
     const fit = vi.fn()
-    vi.doMock('@xterm/xterm', () => ({ Terminal: class { cols = 80; rows = 24; data: any; resize: any; constructor() { instances.push(this) } loadAddon() {} open() {} write = vi.fn(); onData(cb: any) { this.data = cb; return { dispose() {} } } onResize(cb: any) { this.resize = cb; return { dispose() {} } } dispose() {} } }))
+    vi.doMock('@xterm/xterm', () => ({ Terminal: class { cols = 80; rows = 24; data: any; resize: any; constructor() { instances.push(this) } loadAddon() {} open() {} write = vi.fn(); reset = vi.fn(); onData(cb: any) { this.data = cb; return { dispose() {} } } onResize(cb: any) { this.resize = cb; return { dispose() {} } } dispose() {} } }))
     vi.doMock('@xterm/addon-fit', () => ({ FitAddon: class { fit = fit } }))
     vi.doMock('@xterm/xterm/css/xterm.css', () => ({}))
     vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { callback() } observe() {} disconnect() {} })

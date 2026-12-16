@@ -102,6 +102,7 @@ test('a project is added from the map itself, and the map moves to it', async ({
   await page.getByRole('button', { name: 'Projects and views' }).click()
   await page.getByRole('menuitem', { name: '+ Add project…' }).click()
   const dialog = page.getByRole('dialog', { name: 'Add project' })
+  await expect(dialog.getByLabel('Folder path')).not.toHaveValue('')   // it opens on a folder of its own a moment later
   await dialog.getByLabel('Folder path').fill(folder)
   const added = page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith('/api/project'))
   await dialog.getByRole('button', { name: /Add this folder|Add and create a repository/ }).click()

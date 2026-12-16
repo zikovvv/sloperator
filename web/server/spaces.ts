@@ -1,5 +1,7 @@
 import type express from 'express'
-import type { ServerEvent, Session } from '../shared/types.ts'
+import { existsSync } from 'node:fs'
+import { basename } from 'node:path'
+import type { ServerEvent, Session, Worktree } from '../shared/types.ts'
 import {
   addScreen, ARTIFACT_VIEWS, boardText, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow, pruneWorkspace,
   raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, setCard, setWindowRect, WINDOW_KINDS, WORKSPACE_COLORS,
@@ -8,6 +10,10 @@ import {
 import { numberOf } from '../shared/artifactView.ts'
 import { isDue, runCommand } from './artifacts.ts'
 import type { AppState } from './state.ts'
+import { findClaudeSession } from './claudeSessions.ts'
+import { currentBranch } from './git.ts'
+import { titleFromMessage } from './titles.ts'
+import { checkoutsOf, realPath } from './worktrees.ts'
 
 export interface SpacesDeps {
   state: AppState
@@ -25,15 +31,29 @@ const HISTORY_KEPT = 500
 const ROLES: SessionRole[] = ['manager', 'worker', 'watcher']
 const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
 
+/** What the app-wide manager is told: projects and their workspaces are its work, what is in them is not. */
+export const GLOBAL_MANAGER_PROMPT = 'You are Sloperator\'s global manager, the one session that belongs to the whole app and to no project. '
+  + 'Your work is making projects (create_project for a new one, add_project for a folder that exists) and setting up how each is worked on: its workspaces (create_workspace; each comes with its own manager session), '
+  + 'what is on their screens (place_window, arrange_screen), the live artifacts the person will want to watch (add_artifact), and what each manager is told first (send_message). '
+  + 'Name the project in every call: none is current here. list_workspace and list_workspaces show what there is. '
+  + 'Before setting a project up, read its CLAUDE.md and what the person kept asking in it (list_claude_sessions with the project), and bring conversations worth keeping into a workspace with import_claude_sessions. '
+  + 'Never put a key or a token in a command: use the CLI that is already signed in, or the name of an environment variable. '
+  + 'Do not do a project\'s own work: give it to that project\'s manager. Keep replies to a few lines.'
+
+/** What the manager of a workspace is called; the name follows the workspace's. */
+const managerTitle = (title: string) => `Manager · ${title}`
+
 /** What a session in a workspace is told on top of everything else: where it is and what keeps the state. */
 export function workspacePrompt(state: AppState, session: Session): string {
+  const projectID = state.worktrees.find((entry) => entry.id === session.worktreeID)?.projectID
+  if (state.projects.find((project) => project.id === projectID)?.isHome) return GLOBAL_MANAGER_PROMPT
   const workspace = state.workspaces.find((entry) => entry.id === session.workspaceID)
   if (!workspace) return ''
   const where = `You are in the Sloperator workspace "${workspace.title}" (id ${workspace.id}). Its board (workspace_board) is the shared memory of everyone working here: read it before you start, and keep it current instead of relying on this conversation.`
   if (session.role === 'manager') {
-    return `${where} You are its manager. Turn each request into cards (set_card), start a sub-session for work that takes more than a few minutes (start_subsession) and keep every card's column true. `
+    return `${where} You are its manager: its board and its layout (screens and the windows on them) are yours to keep. Turn each request into cards (set_card), start a sub-session for work that takes more than a few minutes (start_subsession) and keep every card's column true. `
       + 'When the person wants to watch something (machines and pods running, GPU use, spend, training progress, CI, pull requests), make a live artifact (add_artifact): a shell command that prints JSON or a table, with a refresh interval in seconds; it is re-run only while someone looks at it. '
-      + 'For a summary that needs judgement, make an artifact without a command and write it with update_artifact. Put a window on a screen (place_window) for what you just made. Keep chat replies to a few lines: the board and the artifacts carry the state.'
+      + 'For a summary that needs judgement, make an artifact without a command and write it with update_artifact. Put a window on a screen (place_window) for what you just made; move, size, close or send windows and keep screens (arrange_screen) when asked to. Keep chat replies to a few lines: the board and the artifacts carry the state.'
   }
   if (session.role === 'watcher') return `${where} You keep artifacts current. When asked to refresh one, gather the facts and write it with update_artifact; reply in one line.`
   return `${where} Keep your own card current with set_card: its detail is your one-line status, move it to review when your part is done.`
@@ -55,12 +75,30 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     worktrees: new Set(state.worktrees.filter((worktree) => !worktree.isArchived).map((worktree) => worktree.id)),
   })
 
+  /** Workspaces just made: their manager's window goes on the first screen. One that only lost its manager keeps its screens as they are. */
+  const born = new Set<string>()
+  function make(projectID: string, title: string, color: string): Workspace {
+    const workspace = newWorkspace(crypto.randomUUID(), projectID, title, color, Date.now())
+    born.add(workspace.id)
+    state.workspaces.push(workspace)
+    deps.save()
+    return workspace
+  }
+
+  /** A project's workspaces, each with its manager: made with the workspace, and again if that session is gone. */
+  async function staffed(projectID: string): Promise<Workspace[]> {
+    for (const { id } of spacesOf(projectID)) {
+      const workspace = workspaceOf(id)   // as it is now: it may have got its manager, or gone, while another's was made
+      if (workspace?.managerID !== null) continue
+      const screenID = born.delete(workspace.id) ? workspace.screens[0].id : undefined
+      await managerOf(workspace, false, screenID).catch(deps.report)   // the workspaces show all the same
+    }
+    return spacesOf(projectID)
+  }
+
   /** A project's workspaces, with a first one made if it has none and what is gone let go of. */
   function spacesOf(projectID: string): Workspace[] {
-    if (!state.workspaces.some((entry) => entry.projectID === projectID)) {
-      state.workspaces.push(newWorkspace(crypto.randomUUID(), projectID, 'Main', WORKSPACE_COLORS[0], Date.now()))
-      deps.save()
-    }
+    if (!state.workspaces.some((entry) => entry.projectID === projectID)) make(projectID, 'Main', WORKSPACE_COLORS[0])
     const living = alive()
     let changed = false
     state.workspaces = state.workspaces.map((entry) => {
@@ -82,6 +120,11 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     deps.save()
     announce(workspace.projectID)
     return workspace
+  }
+
+  function retitle(session: Session, title: string) {
+    session.title = title
+    deps.broadcast({ type: 'session', session })
   }
 
   const workspaceOf = (id: string) => state.workspaces.find((entry) => entry.id === id)
@@ -142,30 +185,31 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
 
   // ---- workspaces ---------------------------------------------------------------------------
 
-  app.get('/api/project/:id/spaces', (request, response) => {
+  app.get('/api/project/:id/spaces', guarded(async (request, response) => {
     if (!state.projects.some((project) => project.id === request.params.id)) return fail(response, 404, 'No such project')
-    const workspaces = spacesOf(request.params.id)
+    const workspaces = await staffed(request.params.id)
     const ids = new Set(workspaces.map((entry) => entry.id))
     response.json({ workspaces, artifacts: state.artifacts.filter((artifact) => ids.has(artifact.workspaceID)) })
-  })
+  }))
 
-  app.post('/api/project/:id/workspace', (request, response) => {
+  app.post('/api/project/:id/workspace', guarded(async (request, response) => {
     const projectID = request.params.id
     if (!state.projects.some((project) => project.id === projectID)) return fail(response, 404, 'No such project')
     const count = spacesOf(projectID).length
     const color = WORKSPACE_COLORS.includes(request.body.color) ? request.body.color : WORKSPACE_COLORS[count % WORKSPACE_COLORS.length]
-    const workspace = newWorkspace(crypto.randomUUID(), projectID, text(request.body.title) || `Workspace ${count + 1}`, color, Date.now())
-    state.workspaces.push(workspace)
-    deps.save()
+    const made = make(projectID, text(request.body.title) || `Workspace ${count + 1}`, color)
+    const workspaces = await staffed(projectID)
     announce(projectID)
-    response.json({ workspace })
-  })
+    response.json({ workspace: workspaces.find((entry) => entry.id === made.id) })
+  }))
 
   app.patch('/api/workspace/:id', (request, response) => {
     const workspace = workspaceOf(request.params.id)
     if (!workspace) return fail(response, 404, 'No such workspace')
     const title = text(request.body.title)
     const color = WORKSPACE_COLORS.includes(request.body.color) ? request.body.color : workspace.color
+    const manager = state.sessions.find((entry) => entry.id === workspace.managerID)
+    if (title && manager?.title === managerTitle(workspace.title)) retitle(manager, managerTitle(title))
     response.json({ workspace: commit({ ...workspace, title: title || workspace.title, color }) })
   })
 
@@ -232,7 +276,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   function adopt(created: { id: string }, workspace: Workspace, role: SessionRole, title: string): Session {
     const session = state.sessions.find((entry) => entry.id === created.id)!
     const left = state.workspaces.find((entry) => entry.managerID === session.id && entry.id !== workspace.id)
-    if (left) commit({ ...left, managerID: null })
+    if (left) { commit({ ...left, managerID: null }); void staffed(left.projectID) }
     session.workspaceID = workspace.id
     session.role = role
     if (title) { session.title = title; session.titleIsManual = true }
@@ -260,8 +304,11 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     if (current && !fresh) return { session: current, workspace }
     const under = making.get(workspace.id)
     if (under) return under
-    const job = newSession(workspace, 'manager', `Manager · ${workspace.title}`).then((session) => {
-      if (current) { current.role = 'worker'; deps.broadcast({ type: 'session', session: current }) }
+    const job = newSession(workspace, 'manager', managerTitle(workspace.title)).then((session) => {
+      // What it may do without asking is the person's to widen, not inherited from whatever session came before.
+      session.accessMode = 'edits'
+      deps.broadcast({ type: 'session', session })
+      if (current) { current.role = 'worker'; retitle(current, current.title === managerTitle(workspace.title) ? `Past manager · ${workspace.title}` : current.title) }
       const latest = workspaceOf(workspace.id)!
       return { session, workspace: commit(placeOn({ ...latest, managerID: session.id }, screenID, 'session', session.id)) }
     }).finally(() => making.delete(workspace.id))
@@ -324,6 +371,39 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     const role = ROLES.includes(request.body.role) ? request.body.role : session.role === 'manager' || !session.role ? 'worker' : session.role   // one manager per workspace
     response.json({ session: adopt(session, workspace, role, '') })
   })
+
+  /** The checkout a conversation was held in, taken into the app if only git knows it; the project's own when it is gone. */
+  async function checkoutFor(workspace: Workspace, cwd: string | null): Promise<Worktree> {
+    const home = homeOf(workspace)
+    const [, ...others] = await checkoutsOf(home.path)
+    const held = `${realPath(cwd ?? '')}/`
+    const path = others.find((entry) => existsSync(entry) && held.startsWith(`${entry}/`))
+    if (!path) return home
+    const known = state.worktrees.find((entry) => entry.projectID === workspace.projectID && realPath(entry.path) === path)
+    if (known) { known.isArchived = false; return known }
+    const worktree: Worktree = {
+      id: crypto.randomUUID(), projectID: workspace.projectID, name: basename(path), path, branch: await currentBranch(path), baseBranch: home.baseBranch,
+      isMain: false, isExpanded: false, isPinned: false, isArchived: false, group: null,
+    }
+    state.worktrees.push(worktree)
+    return worktree
+  }
+
+  /** Brings Claude Code conversations in as sessions of the workspace, each where it ran if that checkout is here. No turn starts. */
+  app.post('/api/workspace/:id/import', guarded(async (request, response) => {
+    const workspace = workspaceOf(request.params.id)
+    if (!workspace) return fail(response, 404, 'No such workspace')
+    const wanted: string[] = Array.isArray(request.body.conversations) ? request.body.conversations.map(String) : []
+    if (!wanted.length) return fail(response, 400, 'Say which conversations to bring in.')
+    const sessions: Session[] = []
+    // All of them found before the first is made: one that is gone must not leave half of them in.
+    for (const conversation of wanted.map(findClaudeSession)) {
+      const home = await checkoutFor(workspace, conversation.cwd)
+      const created = await deps.call('POST', `/api/worktree/${home.id}/session`, { fromClaude: conversation.id })
+      sessions.push(adopt(created, workspace, 'worker', conversation.title ?? titleFromMessage(conversation.firstMessage ?? '') ?? 'From Claude Code'))
+    }
+    response.json({ sessions })
+  }))
 
   /** Stops every turn in the workspace: the "stop everything" button. */
   app.post('/api/workspace/:id/stop', guarded(async (request, response) => {
@@ -440,5 +520,11 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
 
   /** Shutting down saves everything itself: a gathered save must not land after. */
   const settle = () => { clearTimeout(saving as NodeJS.Timeout); saving = null }
-  return { spacesOf, settle, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }
+  /** A session was archived or deleted: a workspace it managed gets a new manager. */
+  const vacated = (sessionID: string) => {
+    const left = state.workspaces.find((entry) => entry.managerID === sessionID)
+    if (left) void staffed(left.projectID)
+  }
+
+  return { settle, vacated, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }
 }

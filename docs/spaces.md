@@ -10,7 +10,8 @@ is remembered.
 ```
 Project
  └─ Workspace (a theme: "GPU training", "Browser tickets")
-     ├─ manager session   (Claude; splits orders into cards, starts sub-sessions, makes artifacts)
+     ├─ manager session   (Claude, made with the workspace; keeps its board and layout, splits orders
+     │                     into cards, starts sub-sessions, makes artifacts)
      ├─ cards             (kanban: to do / doing / review / done; each may belong to a session)
      ├─ artifacts         (live panels: a shell command the server re-runs, or content an agent writes)
      └─ screens[]         (ordered; each holds windows)
@@ -21,8 +22,17 @@ Project
 Sessions carry `workspaceID` and `role` (`manager`, `worker`, `watcher`). A workspace session gets a
 short appended system prompt naming its workspace and pointing it at the board tools.
 
+One **global manager** belongs to the whole app: a session in a folder of the app's own (a project
+marked `isHome`, left out of every project list) that makes projects and sets up their workspaces.
+"Global manager" opens it from every interface; the first click makes it.
+
 ## Rules
 
+- A workspace never lacks a manager: one is made with it, and again if that session is archived or
+  moved away. Being made starts no turn. Managers start at Auto edits whatever came before them.
+- A dropped window stays where it was let go until the saved place arrives, or goes back if saving failed.
+- Conversations from Claude Code come in as sessions with their history; nothing runs until one is
+  written to, and the original is left as it was.
 - Nothing is placed or reordered automatically. A new window lands where it covers least of what is
   there; it stays wherever it is dropped. The only rearranging is what the person does in the overviews.
 - Artifacts refresh lazily: a command artifact is re-run only when a client is looking at it and
@@ -35,6 +45,14 @@ short appended system prompt naming its workspace and pointing it at the board t
   since those become what a watcher is told. Board, screen and content changes are free.
 - The board is the memory. "Fresh manager" starts a new manager session that reads the board,
   leaving the old one in the sessions list.
+
+## What a reload keeps
+
+Everything on screen is where it was: project, workspace, screen, overview, a half-typed question, each
+window's and each chat's scroll, the review's file and top line, a half-written comment and the ones
+waiting to be sent, the terminal tab, the pull-request filter. `useStoredValue` is for what is kept for
+good; `useKeptValue` for what only a reload should bring back. After a server restart terminals reconnect
+(a new shell, if theirs is gone) and a cut-off turn says so, with Continue.
 
 ## Keys
 

@@ -24,7 +24,7 @@ export function TasksTab({ onOpenSession, onStopSession }: {
   const kill = (pid: number) => void api.killProcess(pid).catch((failure) => setError(failure.message))
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-4 overflow-y-auto p-5">
+    <div className="mx-auto w-full max-w-4xl space-y-4 overflow-y-auto p-5" data-scroll>
       <div className="flex items-baseline gap-3">
         <h1 className="text-[16px] font-semibold">Running now</h1>
         <span className="text-[12px] text-ink-400">

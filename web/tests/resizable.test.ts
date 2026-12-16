@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { startDrag, useStoredFlag, useStoredNumber } from '../src/lib/resizable.ts'
+import { startDrag, writePlace, useKeptValue, useStoredFlag, useStoredNumber, useStoredScroll } from '../src/lib/resizable.ts'
 
 beforeEach(() => localStorage.clear())
 afterEach(() => vi.restoreAllMocks())
@@ -59,5 +59,89 @@ describe('startDrag', () => {
     window.dispatchEvent(new MouseEvent('mousemove', { clientX: 450 }))
     expect(apply).toHaveBeenLastCalledWith(610)
     window.dispatchEvent(new MouseEvent('mouseup'))
+  })
+})
+
+describe('what a reload brings back', () => {
+  it('a kept value is there after a reload, and forgotten once its place is left', () => {
+    const { result, unmount } = renderHook(() => useKeptValue('q', ''))
+    act(() => result.current[1]('pods'))
+    expect(localStorage.getItem('orchestrator.kept.q')).toBe('"pods"')
+    const reloaded = renderHook(() => useKeptValue('q', ''))   // a reload unmounts nothing
+    expect(reloaded.result.current[0]).toBe('pods')
+    reloaded.unmount()
+    expect(localStorage.getItem('orchestrator.kept.q')).toBeNull()
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('blocked') })
+    expect(() => unmount()).not.toThrow()
+  })
+
+  it('a key that changes as the state arrives brings back what was kept under it, not what the page started with', () => {
+    localStorage.setItem('orchestrator.kept.prs.p1', '"pods"')
+    const { result, rerender } = renderHook(({ of }) => useKeptValue(`prs.${of}`, ''), { initialProps: { of: 'null' } })
+    expect(result.current[0]).toBe('')
+    rerender({ of: 'p1' })
+    expect(result.current[0]).toBe('pods')
+    expect(localStorage.getItem('orchestrator.kept.prs.p1')).toBe('"pods"')
+    expect(localStorage.getItem('orchestrator.kept.prs.null')).toBeNull()
+    act(() => result.current[1]((current) => `${current}!`))
+    rerender({ of: 'p2' })   // nothing kept there: what is on screen stays
+    expect(result.current[0]).toBe('pods!')
+  })
+
+  it('only the latest places are kept', () => {
+    for (let index = 0; index < 203; index++) writePlace(`at.${index}`, index)
+    writePlace('at.202', 7)
+    writePlace('at.3', 9)
+    expect([localStorage.getItem('at.0'), localStorage.getItem('at.2'), localStorage.getItem('at.3'), localStorage.getItem('at.202')]).toEqual([null, null, '9', '7'])
+    expect(JSON.parse(localStorage.getItem('orchestrator.places')!)).toHaveLength(200)
+  })
+
+  /** jsdom lays nothing out: an element whose scroll goes as far as `room` says. */
+  const scroller = (room: { max: number }) => {
+    const element = document.createElement('div')
+    let top = 0
+    Object.defineProperty(element, 'scrollTop', { configurable: true, get: () => top, set: (value: number) => { top = Math.min(value, room.max) } })
+    return element
+  }
+  const grown = () => new Promise((resolve) => setTimeout(resolve, 0))   // the observer answers in a microtask
+
+  it('a scroll place is taken up again as the content grows, until it is reached', async () => {
+    localStorage.setItem('at', '400')
+    const room = { max: 0 }
+    const element = scroller(room)
+    const { unmount } = renderHook(() => useStoredScroll({ current: element }, 'at'))
+    expect(element.scrollTop).toBe(0)
+    element.dispatchEvent(new Event('scroll'))
+    expect(localStorage.getItem('at')).toBe('400')   // on the way there, nothing is saved over it
+    room.max = 250; element.append('a'); await grown()
+    expect(element.scrollTop).toBe(250)
+    room.max = 900; element.append('b'); await grown()
+    expect(element.scrollTop).toBe(400)
+    element.append('c'); element.scrollTop = 120; element.dispatchEvent(new Event('scroll')); await grown()
+    expect(element.scrollTop).toBe(120)
+    expect(localStorage.getItem('at')).toBe('120')
+    unmount()
+    element.scrollTop = 300; element.dispatchEvent(new Event('scroll'))
+    expect(localStorage.getItem('at')).toBe('120')
+  })
+
+  it('a reader who scrolls before it is reached is left alone; a scroller inside is found by its selector', async () => {
+    localStorage.setItem('in', '400')
+    const holder = document.createElement('div')
+    const { unmount } = renderHook(() => useStoredScroll({ current: holder }, 'in', '[data-scroll]', (element) => element.scrollTop * 2))
+    const room = { max: 100 }
+    const inner = scroller(room)
+    inner.dataset.scroll = ''
+    const other = document.createElement('div')
+    holder.append(inner, other); await grown()
+    expect(inner.scrollTop).toBe(100)
+    inner.dispatchEvent(new Event('wheel', { bubbles: true }))
+    room.max = 900; inner.append('more'); await grown()
+    expect(inner.scrollTop).toBe(100)
+    other.dispatchEvent(new Event('scroll'))   // not the one kept
+    expect(localStorage.getItem('in')).toBe('400')
+    inner.scrollTop = 30; inner.dispatchEvent(new Event('scroll'))
+    expect(localStorage.getItem('in')).toBe('60')
+    unmount()
   })
 })

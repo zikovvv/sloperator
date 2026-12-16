@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useKeptValue } from '../lib/resizable.ts'
 import { api } from '../lib/api.ts'
 import { agoText } from '../lib/relativeTime.ts'
 import { reportError, toast } from '../lib/toast.ts'
@@ -205,7 +206,9 @@ export function PullRequestsTab({
   // remembered tab. Holding the id in state alone left it stuck at '' forever, so nothing was ever
   // fetched while the picker showed a project (a select with an unmatched value shows its first
   // option). Only an explicit choice is state; the rest is derived, so it follows the projects in.
-  const [chosen, setProjectID] = useState('')
+  // A reload keeps what was being looked at; `asked` is where this one was opened from.
+  const asked = `prs.${defaultProjectID}.${initialQuery ?? ''}`
+  const [chosen, setProjectID] = useKeptValue(`${asked}.project`, '')
   const projectID = chosen || defaultProjectID || projects[0]?.id || ''
   const [result, setResult] = useState<PRResult>({ ok: true, viewer: null, prs: [], fetchedAt: 0, pending: false })
   const [loading, setLoading] = useState(false)
@@ -224,7 +227,7 @@ export function PullRequestsTab({
     next.has(state) ? next.delete(state) : next.add(state)
     return next
   })
-  const [query, setQuery] = useState(initialQuery ?? '')
+  const [query, setQuery] = useKeptValue(`${asked}.query`, initialQuery ?? '')
 
   // Two tiers: whatever is cached paints at once; the detailed rows replace it when they land.
   // The counter outlives renders so an answer to an older request can never overwrite a newer one.
@@ -304,7 +307,7 @@ export function PullRequestsTab({
   const countOf = (state: string) => all.filter((pr) => pr.state === state).length
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-3 overflow-y-auto p-5">
+    <div className="mx-auto w-full max-w-4xl space-y-3 overflow-y-auto p-5" data-scroll>
       <div className="flex flex-wrap items-center gap-2">
         <select className="field w-auto" value={projectID} aria-label="Project"
                 onChange={(event) => setProjectID(event.target.value)}>

@@ -8,7 +8,7 @@ import { api } from '../lib/api.ts'
 import { matchChanged } from '../lib/fileRef.ts'
 import { splitTotals } from '../../shared/testPaths.ts'
 import type { DiffFile, PRConversationResult } from '../../shared/types.ts'
-import { startDrag, useStoredValue } from '../lib/resizable.ts'
+import { readStored, startDrag, useKeptValue, useStoredValue, writePlace } from '../lib/resizable.ts'
 import { ensureProviders, languageFor, NAVIGATION_HINT, wireLanguageServers } from '../lib/lspProviders.ts'
 import { ancestorsOf, buildTree, splitTests, type TreeFile, type TreeNode } from '../lib/fileTree.ts'
 import type { ReviewComment } from './Chat.tsx'
@@ -96,8 +96,9 @@ export function ReviewPanel({
   const [failure, setFailure] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [fileText, setFileText] = useState('')
-  const [commentLine, setCommentLine] = useState<{ line: number; snippet: string } | null>(null)
-  const [commentBody, setCommentBody] = useState('')
+  // Half written when the page reloads, it is still there after; it belongs to the file it was started on.
+  const [draftComment, setCommentLine] = useKeptValue<{ line: number; snippet: string; path: string | null } | null>(`comment.${worktreeID}`, null)
+  const [commentBody, setCommentBody] = useKeptValue(`commentBody.${worktreeID}`, '')
   const [selection, setSelection] = useState<{ from: number; to: number; text: string } | null>(null)
   /** The turn "Last turn" shows, or null when none has finished in this worktree. */
   const [turn, setTurn] = useState<{ sessionID: string; endedAt: number } | null>(null)
@@ -216,6 +217,24 @@ export function ReviewPanel({
   }, [file, worktreePath, scope, baseBranch, isMain, commitSHA, generation])
   const totals = useMemo(() => splitTotals(files), [files])
   const shownPath = mode === 'file' && viewing ? viewing.path : file?.path ?? null
+  const commentLine = draftComment?.path === shownPath ? draftComment : null
+
+  /**
+   * The line at the top of the code, kept across reloads and panel toggles. `settled` calls back once the
+   * text is all there, which moves the lines a mounting editor was first scrolled to.
+   */
+  const keepPlace = (editor: any, name: string, settled: (done: () => void) => void) => {
+    const key = `orchestrator.reviewAt.${worktreeID}`
+    const saved = readStored<{ name: string; line: number } | null>(key, null)
+    let wanted = saved?.name === name && !(name.startsWith('diff:') && reveal) ? saved.line : 0   // a line asked for wins
+    const arrive = () => { if (wanted) editor.setScrollTop(editor.getTopForLineNumber(wanted)) }
+    arrive()
+    settled(() => { arrive(); wanted = 0 })
+    editor.onDidScrollChange(() => {
+      const line = editor.getVisibleRanges()[0]?.startLineNumber
+      if (!wanted && line) writePlace(key, { name, line })
+    })
+  }
 
   // The language servers answer for whatever is on screen; the providers are shared by every editor.
   const currentRef = useRef({ workspace: worktreePath, path: shownPath ? absolute(shownPath) : worktreePath })
@@ -329,7 +348,7 @@ export function ReviewPanel({
       if (event.target.type !== 3) return
       const line = event.target.position?.lineNumber
       if (!line) return
-      setCommentLine({ line: mapLine(line), snippet: editor.getModel()?.getLineContent(line) ?? '' })
+      setCommentLine({ path: shownPath, line: mapLine(line), snippet: editor.getModel()?.getLineContent(line) ?? '' })
       setCommentBody('')
     })
   }
@@ -438,6 +457,8 @@ export function ReviewPanel({
               onMount={(editor) => {
                 wireEditor(editor, (line) => line)
                 if (viewing.line) { editor.revealLineInCenter(viewing.line); editor.setPosition({ lineNumber: viewing.line, column: 1 }) }
+                // Its text can arrive after the editor does.
+                keepPlace(editor, `file:${viewing.path}`, (done) => { const heard = editor.onDidChangeModelContent(() => { heard.dispose(); done() }); setTimeout(done, 1500) })
               }}
               options={editorOptions}
             />
@@ -453,6 +474,8 @@ export function ReviewPanel({
               onMount={(editor) => {
                 wireEditor(editor.getModifiedEditor(), toFileLine, editor)
                 diffEditor.current = { path: file.path, editor: editor.getModifiedEditor() }
+                // The removed lines are drawn in once the diff is worked out.
+                keepPlace(editor.getModifiedEditor(), `diff:${file.path}`, (done) => { const heard = editor.onDidUpdateDiff(() => { heard.dispose(); done() }) })
                 revealIn(diffEditor.current, reveal)
               }}
             />

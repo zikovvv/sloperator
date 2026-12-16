@@ -1,14 +1,19 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useStoredScroll } from '../../lib/resizable.ts'
 import { clampRect, type Rect, type Screen, type SpaceWindow } from '../../../shared/spaces.ts'
 import type { Session, TranscriptItem } from '../../../shared/types.ts'
 import { loadTranscript } from '../../store.ts'
 import { mergeTranscript } from '../../lib/transcript.ts'
 
 type Mode = 'move' | 'size'
+const same = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
+/** After a drop was saved, how long another place the socket brings is taken for an older one still on its way. */
+const DROP_HELD_MS = 1500
 
 /**
  * A window on a screen: dragged by its title bar, sized from its corner, raised by a click. It moves
- * on screen as the pointer does and is saved once, where it is let go.
+ * on screen as the pointer does and is saved once, where it is let go; it stays there until the server's
+ * word on it arrives, however late, or goes back if it could not be saved.
  */
 export function WindowFrame({ window, title, kind, top, z, screens, currentScreen, children, onPlace, onRaise, onClose, onSend }: {
   window: SpaceWindow
@@ -20,7 +25,8 @@ export function WindowFrame({ window, title, kind, top, z, screens, currentScree
   screens: Screen[]
   currentScreen: string
   children: ReactNode
-  onPlace: (rect: Rect) => void
+  /** Resolves to whether it was saved. */
+  onPlace: (rect: Rect) => Promise<boolean>
   onRaise: () => void
   onClose: () => void
   onSend: (screenID: string) => void
@@ -29,10 +35,17 @@ export function WindowFrame({ window, title, kind, top, z, screens, currentScree
   const [menu, setMenu] = useState(false)
   const drag = useRef<{ mode: Mode; x: number; y: number; from: Rect; width: number; height: number; moved: boolean } | null>(null)
   const rect = live ?? window
+  const body = useRef<HTMLDivElement>(null)
+  useStoredScroll(body, `orchestrator.windowAt.${window.id}`, '[data-scroll]')
+  const drop = useRef(0)   // which drop is the newest: an older one's answer must not undo it
+  const overdue = useRef(false)   // saved a while ago: whatever the server says next is where the window is
+  const latest = useRef(window)
+  latest.current = window
+  useEffect(() => { if (live && !drag.current && (same(live, window) || overdue.current)) { overdue.current = false; setLive(null) } }, [live, window])
   const start = (mode: Mode) => (event: React.PointerEvent) => {
     if (event.button !== 0 || (event.target as HTMLElement).closest('button')) return
     const stage = (event.currentTarget as HTMLElement).closest('[data-testid="screen"]')!.getBoundingClientRect()
-    drag.current = { mode, x: event.clientX, y: event.clientY, from: { x: window.x, y: window.y, w: window.w, h: window.h }, width: Math.max(1, stage.width), height: Math.max(1, stage.height), moved: false }
+    drag.current = { mode, x: event.clientX, y: event.clientY, from: { x: rect.x, y: rect.y, w: rect.w, h: rect.h }, width: Math.max(1, stage.width), height: Math.max(1, stage.height), moved: false }
     ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
     event.preventDefault()
   }
@@ -47,8 +60,14 @@ export function WindowFrame({ window, title, kind, top, z, screens, currentScree
   const end = () => {
     const state = drag.current
     drag.current = null
-    if (state?.moved && live) onPlace(live)
-    setLive(null)
+    if (!live) return
+    if (!state?.moved) { if (same(live, window)) setLive(null); return }
+    const mine = ++drop.current
+    const before = latest.current
+    overdue.current = false
+    const letGo = () => { if (drop.current === mine && !drag.current) setLive(null) }
+    const settle = () => { if (latest.current !== before) letGo(); else if (drop.current === mine) overdue.current = true }
+    void onPlace(live).then((saved) => { if (saved) setTimeout(settle, DROP_HELD_MS); else letGo() })
   }
   const others = screens.filter((screen) => screen.id !== currentScreen)
   return (
@@ -68,7 +87,7 @@ export function WindowFrame({ window, title, kind, top, z, screens, currentScree
               <button key={screen.id} role="menuitem" onClick={() => { setMenu(false); onSend(screen.id) }}>To {screen.title}</button>))}
           </div>)}
       </div>
-      <div className="spaces-window-body">{children}</div>
+      <div className="spaces-window-body" ref={body}>{children}</div>
       <div className="spaces-grip" aria-label="Resize" onPointerDown={start('size')} onPointerMove={move} onPointerUp={end} onPointerCancel={end} />
     </div>)
 }

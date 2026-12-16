@@ -323,6 +323,11 @@ export async function checkoutOf(repo: string, branch: string): Promise<string |
   return match?.find((line) => line.startsWith('worktree '))?.slice('worktree '.length) ?? null
 }
 
+/** Every checkout git knows of this repository, the app's own or not. */
+export async function checkoutsOf(repo: string): Promise<string[]> {
+  return (await git(repo, ['worktree', 'list', '--porcelain'])).split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length))
+}
+
 export async function branchesInUse(repo: string): Promise<string[]> {
   const listing = await git(repo, ['worktree', 'list', '--porcelain'])
   return listing.split('\n')

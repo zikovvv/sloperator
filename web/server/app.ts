@@ -35,6 +35,7 @@ import { allowedRoots, fetchSiteIsAllowed, hostIsLocal, isInsideAny, originIsAll
 import { approveTool, askUserAnswer, handleMCP, PermissionBroker, PROMPT_SERVER, renameTool, type MCPTool } from './permissions.ts'
 import { CONTROL_OPERATIONS, runControl, type ControlContext } from './control.ts'
 import { mountSpaces, workspacePrompt } from './spaces.ts'
+import { stopAllRuns } from './artifacts.ts'
 import { parseScene, type Scene } from '../shared/scene.ts'
 import { projectsDir } from './worktrees.ts'
 import { findClaudeSession, listClaudeSessions, placeForResume, transcriptOf, type ClaudeSession } from './claudeSessions.ts'
@@ -905,6 +906,7 @@ export async function startServer(options: ServerOptions) {
     saveState(state)
     broadcast({ type: 'session', session })
     applyMidTurn(session, before)
+    if (session.isArchived) spaces.vacated(session.id)
     response.json(session)
   })
 
@@ -992,7 +994,7 @@ export async function startServer(options: ServerOptions) {
       claudeSessionID: null, codexThreadID: null,
       isPinned: false, isArchived: false,
       totalCostUSD: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0,
-      ...(baseline ? { engine: 'claude' as const, claudeSessionID: baseline.id, forkOnResume: true, title: baseline.title ?? DEFAULT_SESSION_TITLE } : {}),
+      ...(baseline ? { engine: 'claude' as const, claudeSessionID: baseline.id, forkOnResume: true, fromClaude: baseline.id, title: baseline.title ?? DEFAULT_SESSION_TITLE } : {}),
     }
     state.sessions.push(session)
     const history = baseline ? transcriptOf(baseline) : []
@@ -1217,9 +1219,12 @@ export async function startServer(options: ServerOptions) {
     response.json(await addProject(path))
   })
 
-  async function addProject(path: string) {
+  async function addProject(path: string, home?: { name: string }) {
     const known = state.projects.find((project) => project.path === path)
-    if (known) return { ok: true, alreadyAdded: true, id: known.id, path }
+    if (known) {
+      if (home && !known.isHome) { Object.assign(known, { isHome: true, name: home.name }); saveState(state); pushState() }   // an older build saving the state drops the mark
+      return { ok: true, alreadyAdded: true, id: known.id, path }
+    }
     let isGit = await gitService.isGitRepo(path)
     if (!isGit) {
       await gitService.git(path, ['init'])
@@ -1228,8 +1233,8 @@ export async function startServer(options: ServerOptions) {
       isGit = await gitService.isGitRepo(path)
     }
     const project = {
-      id: crypto.randomUUID(), name: basename(path), path, isGit, isExpanded: true,
-      worktreeGroups: [DEFAULT_GROUP],
+      id: crypto.randomUUID(), name: home?.name ?? basename(path), path, isGit, isExpanded: true,
+      worktreeGroups: [DEFAULT_GROUP], ...(home ? { isHome: true } : {}),
     }
     state.projects.push(project)
     state.worktrees.push({
@@ -1242,10 +1247,41 @@ export async function startServer(options: ServerOptions) {
     return { ok: true, id: project.id, path }
   }
 
-  /** Claude Code's own conversations on this Mac, for starting a session off one. */
-  app.get('/api/claude-sessions', (request, response) => {
-    response.json({ sessions: listClaudeSessions(typeof request.query.q === 'string' ? request.query.q : null).slice(0, 50)
-      .map(({ id, title, firstMessage, cwd, updatedAt }) => ({ id, title, firstMessage, cwd, updatedAt })) })
+  /** The app-wide manager: one session in a folder of the app's own, made the first time it is asked for and the same one after. */
+  async function globalManager(): Promise<Session> {
+    const path = join(dirname(RUNNING_RECORD), 'manager')
+    mkdirSync(path, { recursive: true })
+    const { id: projectID } = await addProject(path, { name: 'Sloperator' })
+    const home = state.worktrees.find((worktree) => worktree.projectID === projectID)!
+    const known = state.sessions.find((session) => session.worktreeID === home.id && !session.isArchived)
+    if (known) return known
+    const made = await selfCall('POST', `/api/worktree/${home.id}/session`)
+    const session = state.sessions.find((entry) => entry.id === made.id)!
+    // Set here, not through the route: what it starts with is not a choice new sessions should copy.
+    Object.assign(session, { title: 'Global manager', titleIsManual: true, accessMode: 'edits' })
+    saveState(state)
+    broadcast({ type: 'session', session })
+    return session
+  }
+  let findingManager: Promise<Session> | null = null   // two clicks at once find one
+  app.post('/api/manager', async (_request, response) => {
+    try {
+      response.json(await (findingManager ??= globalManager().finally(() => { findingManager = null })))
+    } catch (error) {
+      response.status(500).json({ error: (error as Error).message })
+    }
+  })
+
+  /** Claude Code's own conversations on this Mac, for starting a session off one; `project` keeps those held in any checkout of it. */
+  app.get('/api/claude-sessions', async (request, response) => {
+    const project = state.projects.find((candidate) => candidate.id === request.query.project)
+    if (request.query.project && !project) return response.status(404).json({ error: 'No such project' })
+    const found = listClaudeSessions(typeof request.query.q === 'string' ? request.query.q : null, project ? await worktreeService.checkoutsOf(project.path) : undefined)
+    // One the app ran itself is already a session here; one brought in says so.
+    const ours = new Set(state.sessions.flatMap((session) => (session.fromClaude ? [] : [session.claudeSessionID])))
+    const broughtIn = new Set(state.sessions.map((session) => session.fromClaude))
+    response.json({ sessions: found.filter((session) => !project || !ours.has(session.id)).slice(0, project ? 200 : 50)
+      .map(({ id, title, firstMessage, cwd, updatedAt }) => ({ id, title, firstMessage, cwd, updatedAt, ...(broughtIn.has(id) ? { broughtIn: true } : {}) })) })
   })
 
   app.delete('/api/project/:id', (request, response) => {
@@ -1711,6 +1747,7 @@ export async function startServer(options: ServerOptions) {
     delete state.drafts[request.params.id]
     saveState(state)
     pushState()
+    spaces.vacated(request.params.id)
     response.json({ ok: true })
   })
 
@@ -2117,7 +2154,7 @@ export async function startServer(options: ServerOptions) {
   const controlContext = (sessionID: string | null): ControlContext => ({
     sessionID,
     workspace: () => ({
-      projects: state.projects, worktrees: state.worktrees, sessions: state.sessions, stacks: state.stacks,
+      projects: state.projects.filter((project) => !project.isHome), worktrees: state.worktrees, sessions: state.sessions, stacks: state.stacks,
       running: [...running.keys()], spaces: state.workspaces, artifacts: state.artifacts,
     }),
     call: selfCall,
@@ -2318,7 +2355,7 @@ export async function startServer(options: ServerOptions) {
     const subscription = handle.process.onData((chunk) => socket.send(chunk, ignoreSendError))
     const exit = handle.process.onExit(({ exitCode }) => {
       socket.send(`\r\n[process exited with code ${exitCode}]\r\n`, ignoreSendError)
-      socket.close()
+      socket.close(4000, 'the shell ended')
     })
     socket.on('message', (raw) => {
       let message: any
@@ -2340,6 +2377,9 @@ export async function startServer(options: ServerOptions) {
   function windDown() {
     spaces.settle()
     closeAllTerminals()
+    stopAllRuns()
+    // Its transcript says the turn was cut off, so nobody waits for an answer that is not coming.
+    for (const [sessionID] of running) append(sessionID, { role: 'error', canRetry: true, text: 'The app restarted while this turn was running. Continue to pick it up from where it was.' })
     for (const [, active] of running) killTree(active.pid, 'SIGKILL')
     for (const [, engine] of engines) killTree(engine.pid, 'SIGKILL')
     stopAllLanguageServers()
@@ -2371,6 +2411,7 @@ export async function startServer(options: ServerOptions) {
 
   async function pollGitHubComments() {
     for (const project of state.projects) {
+      if (project.isHome) continue   // a folder of the app's own has no pull requests
       prCache.warm(project.id, project.path)
       const result = await listMyPRComments(project.path)
       if (!result.ok) continue
@@ -2413,6 +2454,8 @@ export async function startServer(options: ServerOptions) {
   await new Promise<void>((resolve) => server.listen(PORT, '127.0.0.1', () => resolve()))
   const boundPort = (server.address() as AddressInfo).port
   PORT = boundPort
+  // Where its agents and terminals find this copy, whatever copy it was itself started from.
+  process.env.SLOPERATOR_URL = `http://127.0.0.1:${boundPort}`
   console.log(`orchestrator server on http://127.0.0.1:${boundPort}`)
   // Where this server answers, for `sloperator` run from outside the app.
   writeFileSync(join(dirname(RUNNING_RECORD), 'server.json'), JSON.stringify({ url: `http://127.0.0.1:${boundPort}`, pid: process.pid }))

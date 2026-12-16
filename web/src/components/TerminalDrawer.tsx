@@ -3,7 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { api, type TerminalInfo } from '../lib/api.ts'
-import { quiet } from '../lib/quiet.ts'
+import { useKeptValue } from '../lib/resizable.ts'
 
 /** Shells belong to the worktree, not the session; several can be open at once. */
 export function TerminalDrawer({ worktreeID, worktreeName, onClose, signIn }: {
@@ -14,7 +14,7 @@ export function TerminalDrawer({ worktreeID, worktreeName, onClose, signIn }: {
   signIn?: { engine: 'claude' | 'codex'; nonce: number } | null
 }) {
   const [terminals, setTerminals] = useState<TerminalInfo[]>([])
-  const [activeID, setActiveID] = useState<string | null>(null)
+  const [activeID, setActiveID] = useKeptValue<string | null>(`terminal.${worktreeID}`, null)
   const [error, setError] = useState<string | null>(null)
 
   const refresh = () => api.terminals(worktreeID).then((result) => {
@@ -24,15 +24,14 @@ export function TerminalDrawer({ worktreeID, worktreeName, onClose, signIn }: {
     return result.terminals
   })
 
-  useEffect(() => {
-    // A worktree with no shell yet gets one: the drawer is for typing, not for clicking first.
-    void refresh().then((existing) => {
-      if (!existing.length) void api.openTerminal(worktreeID, { ifNone: true }).then(() => refresh()).catch((e) => setError(e.message))
-    }).catch((e) => setError(e.message))
-  }, [worktreeID])
+  // A worktree with no shell gets one: the drawer is for typing, not for clicking first.
+  const atLeastOne = () => refresh().then((existing) => {
+    if (!existing.length) return api.openTerminal(worktreeID, { ifNone: true }).then(() => refresh())
+  }).catch((e) => setError(e.message))
+  useEffect(() => { void atLeastOne() }, [worktreeID])
 
   useEffect(() => {
-    const gone = () => void refresh().catch(quiet)
+    const gone = () => void atLeastOne()
     window.addEventListener('orchestrator:terminal-gone', gone)
     return () => window.removeEventListener('orchestrator:terminal-gone', gone)
   }, [worktreeID])
@@ -96,14 +95,23 @@ function XTerm({ id, visible }: { id: string; visible: boolean }) {
     terminal.open(host)
     fit.fit()
 
-    const socket = new WebSocket(`${location.protocol.replace('http', 'ws')}//${location.host}/terminal?id=${encodeURIComponent(id)}`)
-    socket.onopen = () => socket.send(JSON.stringify({ type: 'resize', cols: terminal.cols, rows: terminal.rows }))
-    socket.onmessage = (event) => terminal.write(typeof event.data === 'string' ? event.data : '')
-    socket.onclose = (event) => {
-      terminal.write('\r\n\x1b[90m[disconnected]\x1b[0m\r\n')
-      // The shell is gone (server restarted): the tab must not linger.
-      if (event.code === 4004) window.dispatchEvent(new CustomEvent('orchestrator:terminal-gone', { detail: id }))
+    let socket: WebSocket
+    let retry: ReturnType<typeof setTimeout>
+    let disposed = false
+    const connect = () => {
+      socket = new WebSocket(`${location.protocol.replace('http', 'ws')}//${location.host}/terminal?id=${encodeURIComponent(id)}`)
+      // The server sends what the shell printed so far: after a drop it replaces what is shown, not doubles it.
+      socket.onopen = () => { terminal.reset(); socket.send(JSON.stringify({ type: 'resize', cols: terminal.cols, rows: terminal.rows })) }
+      socket.onmessage = (event) => terminal.write(typeof event.data === 'string' ? event.data : '')
+      socket.onclose = (event) => {
+        if (disposed) return
+        terminal.write('\r\n\x1b[90m[disconnected]\x1b[0m\r\n')
+        // The shell is gone (server restarted): the tab must not linger. One that ended keeps its last words on screen.
+        if (event.code === 4004) window.dispatchEvent(new CustomEvent('orchestrator:terminal-gone', { detail: id }))
+        else if (event.code !== 4000) retry = setTimeout(connect, 1000)
+      }
     }
+    connect()
     const input = terminal.onData((data) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'input', data }))
     })
@@ -113,7 +121,7 @@ function XTerm({ id, visible }: { id: string; visible: boolean }) {
     const observer = new ResizeObserver(() => fit.fit())
     observer.observe(host)
 
-    return () => { observer.disconnect(); input.dispose(); resize.dispose(); socket.close(); terminal.dispose() }
+    return () => { disposed = true; clearTimeout(retry); observer.disconnect(); input.dispose(); resize.dispose(); socket.close(); terminal.dispose() }
   }, [id])
 
   useEffect(() => { if (visible) setTimeout(() => fitRef.current?.fit(), 0) }, [visible])

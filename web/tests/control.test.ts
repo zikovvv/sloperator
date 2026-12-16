@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -76,7 +76,7 @@ describe('the operations, over HTTP', () => {
   it('lists what there is to call, and refuses a name it does not have', async () => {
     const listing = await json(await h.get('/api/control'))
     expect(listing.operations.map((operation: any) => operation.name)).toEqual(
-      ['list_workspace', 'update_session', 'update_worktree', 'create_session', 'create_worktree', 'manage_folder', 'manage_stack', 'list_board', 'update_board', 'add_presentation', 'read_session', 'session_activity', 'list_running', 'send_message', 'stop_session', 'retire_session', 'worktree_changes', 'list_pull_requests', 'open_pull_request', 'create_project', 'list_claude_sessions', 'add_project', 'get_settings', 'update_settings', 'list_workspaces', 'workspace_board', 'set_card', 'create_workspace', 'add_artifact', 'update_artifact', 'remove_artifact', 'place_window', 'start_subsession'])
+      ['list_workspace', 'update_session', 'update_worktree', 'create_session', 'create_worktree', 'manage_folder', 'manage_stack', 'list_board', 'update_board', 'add_presentation', 'read_session', 'session_activity', 'list_running', 'send_message', 'stop_session', 'retire_session', 'worktree_changes', 'list_pull_requests', 'open_pull_request', 'create_project', 'list_claude_sessions', 'import_claude_sessions', 'add_project', 'get_settings', 'update_settings', 'list_workspaces', 'workspace_board', 'set_card', 'create_workspace', 'arrange_screen', 'add_artifact', 'update_artifact', 'remove_artifact', 'place_window', 'start_subsession'])
     expect(listing.operations[1].inputSchema.properties.worktree.type).toBe('string')
     expect(listing.usage).toMatch(/POST \/api\/control/)
     await expect(run('delete_everything')).rejects.toThrow(/No such operation: delete_everything\. There is: list_workspace, /)
@@ -619,6 +619,22 @@ describe('sloperator, the command for sessions outside the app', () => {
     const viaJSON = await cli(['update_session', JSON.stringify({ session: id, pinned: false })])
     expect(JSON.parse(viaJSON.stdout).pinned).toBe(false)
     expect(JSON.parse((await cli(['list_workspace'])).stdout).current).toBeNull()
+  })
+
+  it('speaks to the always-on copy when several have run, and so does the skill', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'orch-home-'))
+    const support = join(home, 'Library/Application Support')
+    const ran = (name: string, url: string) => { mkdirSync(join(support, name), { recursive: true }); writeFileSync(join(support, name, 'server.json'), JSON.stringify({ url, pid: 1 })) }
+    const skill = /^URL=.*$/m.exec(readFileSync(join(__dirname, '../../skills/sloperator/SKILL.md'), 'utf8'))![0]
+    const picked = async () => (await promisify(execFile)('/bin/bash', ['-c', `${skill}; echo "$URL"`], { env: { HOME: home, PATH: process.env.PATH! } })).stdout.trim()
+    const bare = () => promisify(execFile)('node', [join(__dirname, '..', 'bin', 'sloperator.mjs')], { env: { HOME: home, PATH: process.env.PATH! } }).then((out) => out.stdout, (error) => error.stderr as string)
+    expect(await picked()).toBe('')
+    ran('ClaudeOrchestrator', h.base)
+    expect(await picked()).toBe(h.base)
+    expect(JSON.parse(await bare()).operations).toBeTruthy()
+    ran('Sloperator-Prod', 'http://127.0.0.1:1')
+    expect(await picked()).toBe('http://127.0.0.1:1')
+    expect(await bare()).toContain('http://127.0.0.1:1')
   })
 
   it('says what went wrong and exits 1', async () => {

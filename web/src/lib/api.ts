@@ -16,6 +16,9 @@ const post = (url: string, data?: unknown) =>
     body: JSON.stringify(data ?? {}),
   })
 
+/** A conversation Claude Code keeps on disk, as the app lists it. */
+export interface ClaudeConversation { id: string; title: string | null; firstMessage: string | null; cwd: string | null; updatedAt: number; broughtIn?: boolean }
+
 export interface PlanLimit {
   kind: string
   group: string
@@ -96,6 +99,10 @@ export const api = {
   workspaceManager: (id: string, fresh: boolean, screenID?: string) => post(`/api/workspace/${id}/manager`, { fresh, screenID }) as Promise<{ session: Session; workspace: Workspace }>,
   workspaceSession: (id: string, body: Record<string, unknown>) => post(`/api/workspace/${id}/session`, body) as Promise<{ session: Session; cardID: string | null; workspace: Workspace }>,
   adoptSession: (id: string, sessionID: string) => post(`/api/workspace/${id}/adopt`, { sessionID }),
+  importConversations: (id: string, conversations: string[]) => post(`/api/workspace/${id}/import`, { conversations }) as Promise<{ sessions: Session[] }>,
+  claudeSessions: (projectID: string) => json<{ sessions: ClaudeConversation[] }>(`/api/claude-sessions?project=${projectID}`),
+  /** The app-wide manager's session, made the first time. */
+  globalManager: () => post('/api/manager') as Promise<Session>,
   stopWorkspace: (id: string) => post(`/api/workspace/${id}/stop`) as Promise<{ stopped: string[] }>,
   createArtifact: (workspaceID: string, body: Record<string, unknown>) => post(`/api/workspace/${workspaceID}/artifact`, body) as Promise<{ artifact: Artifact; workspace: Workspace }>,
   artifact: (id: string) => json<{ artifact: Artifact; refreshing: boolean }>(`/api/artifact/${id}`),
@@ -250,9 +257,10 @@ export const api = {
   attention: (sessionID: string | null, focused: boolean) =>
     post('/api/attention', { sessionID, focused }),
   draft: (sessionID: string) => json<{ text: string }>(`/api/session/${sessionID}/draft`),
-  saveDraft: (sessionID: string, text: string) =>
+  /** `leaving`: the page is going away, and the request must outlive it. */
+  saveDraft: (sessionID: string, text: string, leaving = false) =>
     json(`/api/session/${sessionID}/draft`, {
-      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }),
+      ...(leaving ? { keepalive: true } : {}), method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }),
     }),
 
   voiceStatus: () => json<{ available: boolean; hint: string | null }>('/api/voice/status'),

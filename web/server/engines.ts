@@ -30,6 +30,8 @@ export function agentEnv(): NodeJS.ProcessEnv {
   delete env.CLAUDECODE
   delete env.CLAUDE_CODE_SSE_PORT
   delete env.CLAUDE_CODE_ENTRYPOINT
+  // This instance's ports and state are its own: a second copy started by an agent or in a terminal must not take them.
+  for (const name of ['PORT', 'ORCHESTRATOR_STATE_DIR', 'ORCHESTRATOR_WORKTREE_ROOT']) delete env[name]
   return env
 }
 

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useKeptValue } from '../lib/resizable.ts'
 import { api, type PlanUsageResponse, type UsageBucket, type UsageReport } from '../lib/api.ts'
 import { resetsIn, resetsOn } from '../lib/usageFormat.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
@@ -16,11 +17,11 @@ const CATEGORIES = [
 
 /** Browse and edit the Claude setup without digging through dotfiles. */
 export function InfraTab() {
-  const [category, setCategory] = useState('claudemd')
+  const [category, setCategory] = useKeptValue('infra.category', 'claudemd')
   // Navigating away from unsaved edits asks first; the navigation waits in here.
   const [pendingNav, setPendingNav] = useState<(() => void) | null>(null)
   const [items, setItems] = useState<any[]>([])
-  const [path, setPath] = useState<string | null>(null)
+  const [path, setPath] = useKeptValue<string | null>('infra.path', null)
   const [text, setText] = useState('')
   const [saved, setSaved] = useState('')
   const [modified, setModified] = useState<number | undefined>()
@@ -184,7 +185,7 @@ export function UsageTab() {
     .sort((a, b) => b.totalCostUSD - a.totalCostUSD)
 
   return (
-    <div className="mx-auto w-full max-w-4xl overflow-y-auto px-8 py-10 text-[15px]">
+    <div className="mx-auto w-full max-w-4xl overflow-y-auto px-8 py-10 text-[15px]" data-scroll>
       <div className="mb-10 inline-flex gap-1 rounded-lg border border-ink-800 p-1" role="tablist" aria-label="Engine">
         {(Object.keys(USAGE_WORDING) as EngineKind[]).map((kind) => (
           <button key={kind} role="tab" aria-selected={engine === kind} onClick={() => choose(kind)}
@@ -405,7 +406,8 @@ export function GitHubTab({ projects, defaultProjectID, onOpenSession, onChanged
   onOpenSession: (id: string) => void
   onChanged: () => void
 }) {
-  const [projectID, setProjectID] = useState(defaultProjectID ?? projects[0]?.id ?? '')
+  const [chosen, setProjectID] = useKeptValue('github.project', '')
+  const projectID = chosen || defaultProjectID || projects[0]?.id || ''   // follows the projects in, when the tab was here first
   const [result, setResult] = useState<any>({ ok: true, comments: [] })
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState<number | null>(null)
@@ -440,7 +442,7 @@ export function GitHubTab({ projects, defaultProjectID, onOpenSession, onChanged
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-3 overflow-y-auto p-5">
+    <div className="mx-auto w-full max-w-3xl space-y-3 overflow-y-auto p-5" data-scroll>
       <div className="flex items-center gap-2">
         <select className="field w-auto" value={projectID} aria-label="Project"
                 onChange={(event) => setProjectID(event.target.value)}>

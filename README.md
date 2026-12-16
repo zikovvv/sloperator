@@ -111,6 +111,11 @@ Project  (git repo; git init happens automatically when you add a non-git folder
   agent keeps written. Make one from a preset, from a command you try first, or by describing it
   to the manager. ⌥←/→ switch screens, ⌥1–9 jump, ⌥↑ shows all screens, ⌥↓ this screen's windows.
   Nothing is placed or reordered by itself; "Stop all" stops every turn in the workspace.
+  Every workspace is born with its manager. "+ From Claude Code…" in the Sessions menu brings in
+  conversations you already had in the project's folders. A reload puts back the screen, windows,
+  open review line, terminal tab and half-typed text.
+- **Global manager** (one click in every view): a session for the app itself. It makes projects and
+  sets up their workspaces, boards and artifacts when you ask.
   Right-click a folder to rename, open, fold, colour, link or ask the agent about it, or a node to
   open, link, ask about or remove it.
 - **Tell Sloperator**: the box at the bottom of the map takes a request for the app itself ("make
@@ -162,6 +167,11 @@ they never touch your real sessions. `CLAUDE.md` holds the rules changes are hel
 - `web/src` - the React interface. `web/electron` - the Mac app shell.
 - `Sources/`, `Tests/`, `Package.swift`, `scripts/build_app.sh` - the first, native Swift
   version of the app. It is kept for reference and no longer developed.
+
+## Two copies
+
+`web/scripts/prod.sh install` keeps a copy for daily use running on its own branch, ports and state,
+so agents can work on another one. See `docs/prod.md`.
 
 ## State
 

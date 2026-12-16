@@ -143,6 +143,8 @@ describe('the board', () => {
     const onShowSession = vi.fn(), onStartSession = vi.fn()
     render(<BoardWindow workspace={workspaceOf()} sessions={worktreeSessions} running={new Set(['s1'])} onShowSession={onShowSession} onStartSession={onStartSession} />)
     const todo = screen.getByRole('region', { name: 'To do' })
+    todo.scrollTop = 80; fireEvent.scroll(todo)   // each column is found where it was after a reload
+    expect(localStorage.getItem('orchestrator.boardAt.ws.todo')).toBe('80')
     expect(within(todo).getAllByTestId('card').map((card) => card.textContent)).toEqual([expect.stringContaining('Stop pods'), expect.stringContaining('Write up')])
     expect(within(todo).getByText(/an agent · 2h ago/)).toBeTruthy()
     const doing = screen.getByRole('region', { name: 'Doing' })
@@ -425,11 +427,14 @@ describe('a window frame', () => {
     mockAPI()
     vi.doMock('../../src/store.ts', () => ({ loadTranscript: async () => [] }))
     const { WindowFrame } = await import('../../src/components/spaces/WindowFrame.tsx')
-    const handlers = { onPlace: vi.fn(), onRaise: vi.fn(), onClose: vi.fn(), onSend: vi.fn() }
+    const answers: Array<(saved: boolean) => void> = []
+    const onPlace = vi.fn((_rect: unknown) => new Promise<boolean>((resolve) => answers.push(resolve)))
+    const answer = (index: number, saved: boolean) => act(async () => { answers[index](saved) })
+    const handlers = { onPlace, onRaise: vi.fn(), onClose: vi.fn(), onSend: vi.fn() }
     const screens = [{ id: 'sc1', title: 'Screen 1', windows: [] }, { id: 'sc2', title: 'Runs', windows: [] }]
     const win = { id: 'x', kind: 'usage' as const, ref: null, x: 10, y: 10, w: 40, h: 40 }
     const { rerender } = render(
-      <div data-testid="screen"><WindowFrame window={win} title="Usage" kind="usage" top={false} screens={screens} currentScreen="sc1" {...handlers}><p>body</p></WindowFrame></div>)
+      <div data-testid="screen"><WindowFrame window={win} title="Usage" kind="usage" z={0} top={false} screens={screens} currentScreen="sc1" {...handlers}><p>body</p></WindowFrame></div>)
     const stage = screen.getByTestId('screen')
     stage.getBoundingClientRect = () => ({ width: 1000, height: 500, left: 0, top: 0, right: 1000, bottom: 500, x: 0, y: 0, toJSON: () => ({}) })
     const frame = screen.getByTestId('window')
@@ -446,11 +451,60 @@ describe('a window frame', () => {
     expect(frame.style.top).toBe('20%')
     fireEvent.pointerUp(bar)
     expect(handlers.onPlace).toHaveBeenCalledWith({ x: 20, y: 20, w: 40, h: 40 })
-    expect(frame.style.left).toBe('10%')   // until the saved place comes back
-    // A click on the bar without a move saves nothing.
+    expect(frame.style.left).toBe('20%')   // where it was let go, never its old place in between
+    // A click on the bar without a move saves nothing, nor moves it.
     fireEvent.pointerDown(bar, { button: 0, clientX: 0, clientY: 0 })
     fireEvent.pointerUp(bar)
     expect(handlers.onPlace).toHaveBeenCalledTimes(1)
+    expect(frame.style.left).toBe('20%')
+    const saved = { x: 20, y: 20, w: 40, h: 40 }
+    const shown = (at: object) => rerender(<div data-testid="screen"><WindowFrame window={{ ...win, ...at }} title="Usage" kind="usage" z={0} top={false} screens={screens} currentScreen="sc1" {...handlers}><p>body</p></WindowFrame></div>)
+    shown(saved)
+    shown({ ...saved, x: 5 })   // the saved place arrived, so what comes after is followed
+    expect(frame.style.left).toBe('5%')
+    vi.useFakeTimers()
+    try {
+      await answer(0, true); act(() => { vi.advanceTimersByTime(2000) })
+      const drop = (to: number) => { fireEvent.pointerDown(bar, { button: 0, clientX: 0, clientY: 0 }); fireEvent.pointerMove(bar, { clientX: to, clientY: 0 }); fireEvent.pointerUp(bar) }
+      drop(100)
+      expect(frame.style.left).toBe('15%')
+      await answer(1, false)   // not saved: back where it is kept
+      expect(frame.style.left).toBe('5%')
+      drop(100); drop(100)
+      expect(frame.style.left).toBe('25%')   // the second starts from where the first left it
+      await answer(2, false)   // the older drop's answer does not undo the newer one
+      expect(frame.style.left).toBe('25%')
+      await answer(3, true)
+      expect(frame.style.left).toBe('25%')
+      act(() => { vi.advanceTimersByTime(2000) })   // saved, but nothing has come since: it does not jump back
+      expect(frame.style.left).toBe('25%')
+      shown({ ...saved, x: 5 })   // the server's word, late: that is where it is
+      expect(frame.style.left).toBe('5%')
+      drop(100)
+      shown({ ...saved, x: 6 })   // an older place still on its way does not show
+      expect(frame.style.left).toBe('15%')
+      await answer(4, true)
+      act(() => { vi.advanceTimersByTime(2000) })
+      expect(frame.style.left).toBe('6%')
+      drop(100); await answer(5, true); drop(50)
+      act(() => { vi.advanceTimersByTime(2000) })   // the older of two drops settles nothing
+      expect(frame.style.left).toBe('21%')
+      await answer(6, false)
+      expect(frame.style.left).toBe('6%')
+      shown({ ...saved, x: 5 })
+      // Held where the saved place already is, and clicked: nothing is left to hold on to.
+      drop(100)
+      fireEvent.pointerDown(bar, { button: 0, clientX: 0, clientY: 0 })
+      shown({ ...saved, x: 15 })
+      fireEvent.pointerUp(bar)
+      shown({ ...saved, x: 30 })
+      expect(frame.style.left).toBe('30%')
+      await answer(7, true); act(() => { vi.advanceTimersByTime(2000) })
+    } finally { vi.useRealTimers() }
+    shown({})
+    handlers.onPlace.mockClear()
+    fireEvent.pointerDown(bar, { button: 0, clientX: 0, clientY: 0 }); fireEvent.pointerUp(bar)   // a plain click, nothing held
+    expect(handlers.onPlace).not.toHaveBeenCalled()
     const grip = screen.getByLabelText('Resize')
     fireEvent.pointerDown(grip, { button: 0, clientX: 0, clientY: 0 })
     fireEvent.pointerMove(grip, { clientX: -900, clientY: 100 })
@@ -464,7 +518,7 @@ describe('a window frame', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'To Runs' }))
     expect(handlers.onSend).toHaveBeenCalledWith('sc2')
     expect(screen.queryByRole('menu')).toBeNull()
-    rerender(<div data-testid="screen"><WindowFrame window={win} title="Usage" kind="usage" top screens={screens.slice(0, 1)} currentScreen="sc1" {...handlers}><p>body</p></WindowFrame></div>)
+    rerender(<div data-testid="screen"><WindowFrame window={win} title="Usage" kind="usage" z={0} top screens={screens.slice(0, 1)} currentScreen="sc1" {...handlers}><p>body</p></WindowFrame></div>)
     expect(screen.queryByLabelText('Move to another screen')).toBeNull()   // one screen: nowhere to send it
     expect(frame.className).toContain('spaces-window-top')
     const raised = handlers.onRaise.mock.calls.length
@@ -489,5 +543,65 @@ describe('a window frame', () => {
     unmount()   // an answer after the window closed is dropped
     await act(async () => {})
     expect(loads).toBe(3)
+  })
+})
+
+describe('bringing in Claude Code conversations', () => {
+  const conversations = [
+    { id: 'c1', title: 'Pods', firstMessage: 'which pods', cwd: '/w/gpu', updatedAt: Date.now() },
+    { id: 'c2', title: null, firstMessage: 'compare the runs', cwd: null, updatedAt: Date.now(), broughtIn: true },
+    { id: 'c3', title: null, firstMessage: null, cwd: '/w/gpu', updatedAt: Date.now() },
+  ]
+  const open = async (impl: Record<string, any>) => {
+    const api = { claudeSessions: vi.fn(async () => ({ sessions: conversations })), importConversations: vi.fn(async (_w: string, ids: string[]) => ({ sessions: ids.map((id) => ({ id })) })), ...impl }
+    vi.doMock('../../src/lib/api.ts', () => ({ api }))
+    const { ImportDialog } = await import('../../src/components/spaces/ImportDialog.tsx')
+    const handlers = { onClose: vi.fn(), onChanged: vi.fn() }
+    render(<ImportDialog projectID="p" workspaceID="ws" {...handlers} />)
+    return { api, ...handlers }
+  }
+  const heard: string[] = []
+  const hear = (event: Event) => heard.push((event as CustomEvent).detail.text)
+  beforeEach(() => { heard.length = 0; window.addEventListener('orchestrator:toast', hear) })
+  afterEach(() => window.removeEventListener('orchestrator:toast', hear))
+
+  it('lists the project\'s, brings in the ones ticked, and says where they went', async () => {
+    const { api, onClose, onChanged } = await open({})
+    expect(screen.getByText('Looking…')).toBeTruthy()
+    const boxes = await screen.findAllByRole('checkbox')
+    expect(api.claudeSessions).toHaveBeenCalledWith('p')
+    expect(boxes.map((box) => box.closest('label')!.textContent)).toEqual([
+      expect.stringMatching(/^Podsgpu · /), expect.stringMatching(/^compare the runs.* · already here$/), expect.stringMatching(/^Untitledgpu/)])
+    expect(screen.getByRole('button', { name: 'Bring in' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.click(boxes[0]); fireEvent.click(boxes[1]); fireEvent.click(boxes[2]); fireEvent.click(boxes[1])
+    fireEvent.click(screen.getByRole('button', { name: 'Bring in 2' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(api.importConversations).toHaveBeenCalledWith('ws', ['c1', 'c3'])
+    expect(onChanged).toHaveBeenCalled()
+    expect(heard).toEqual(['Brought in 2 conversations: they are under Sessions.'])
+    cleanup(); vi.resetModules()
+    const one = await open({})
+    fireEvent.click((await screen.findAllByRole('checkbox'))[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Bring in 1' }))
+    await waitFor(() => expect(one.onClose).toHaveBeenCalled())
+    expect(heard[1]).toContain('1 conversation:')
+  })
+
+  it('says when there are none or it failed, and closes on Escape, Cancel or a click outside', async () => {
+    const { onClose } = await open({ claudeSessions: async () => { throw new Error('no such project') } })
+    await screen.findByText(/No conversations/)
+    expect(heard).toEqual(['no such project'])
+    const dialog = screen.getByRole('dialog')
+    fireEvent.keyDown(dialog, { key: 'a' })
+    fireEvent.click(screen.getByRole('heading'))   // inside
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.keyDown(dialog, { key: 'Escape' }); fireEvent.click(dialog); fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onClose).toHaveBeenCalledTimes(3)
+    cleanup(); vi.resetModules()
+    await open({ importConversations: async () => { throw new Error('disk full') } })
+    fireEvent.click((await screen.findAllByRole('checkbox'))[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Bring in 1' }))
+    await waitFor(() => expect(heard).toContain('disk full'))
+    expect(screen.getByRole('button', { name: 'Bring in 1' }).hasAttribute('disabled')).toBe(false)   // can be tried again
   })
 })

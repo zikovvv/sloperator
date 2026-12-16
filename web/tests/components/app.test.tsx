@@ -807,5 +807,87 @@ describe('Spaces', () => {
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Add project' })).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('dialog', { name: 'Add project' })).toBeNull()
   })
-})
 
+  const home: Project = { id: 'h', name: 'Sloperator', path: '/state/manager', isGit: false, isExpanded: true, worktreeGroups: ['main'], isHome: true }
+  const homeTree: Worktree = { ...main, id: 'hw', projectID: 'h', name: 'manager', path: '/state/manager', branch: null }
+  const quiet = { skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) }
+
+  it('the global manager is one click away in every interface, and its folder is never listed as a project', async () => {
+    const boss = sessionOf('g', 'Global manager', { worktreeID: 'hw' })
+    const withHome = { ...spacesStore(), projects: [home, project], worktrees: [homeTree, main], sessions: [boss, ...baseStore().sessions], running: new Set(['g']), asking: new Set<string>() }
+    const globalManager = vi.fn(async () => boss)
+    // Spaces: opens in the full window, without the review, terminal and worktree parts a checkout has.
+    await mountApp(withHome, { settings: spacesOn, spaces: async () => ({ workspaces: [workspace], artifacts: [] }), globalManager, ...quiet })
+    await waitFor(() => expect(screen.getByTestId('spaces')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+    expect(screen.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual(['acme'])
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+    const button = screen.getByRole('button', { name: 'Global manager' })
+    expect(button.querySelector('.dot-running')).toBeTruthy()
+    fireEvent.click(button)
+    await waitFor(() => expect(screen.getByTestId('map-window').textContent).toContain('Global manager › makes projects and sets up their workspaces'))
+    expect(globalManager).toHaveBeenCalledTimes(1)
+    expect(within(screen.getByTestId('map-window')).queryByTestId('review')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Show review panel' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Worktree…' })).toBeNull()
+    cleanup(); vi.resetModules(); localStorage.clear()
+    // Classic: not in the sidebar, nor what it lands on; the button, and the palette.
+    await mountApp({ ...withHome, running: new Set(), asking: new Set(['g']) }, { globalManager, ...quiet })
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('orchestrator.view')!).sessionID).toBe('s1'))
+    expect(screen.queryByText('Sloperator', { selector: 'nav *' })).toBeNull()
+    const waiting = screen.getByRole('button', { name: /^Global manager/ })
+    expect(waiting.getAttribute('title')).toBe('The global manager needs you')
+    fireEvent.click(waiting)
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('orchestrator.view')!).sessionID).toBe('g'))
+    fireEvent.keyDown(window, { key: 'k', metaKey: true })
+    const input = screen.getByPlaceholderText(/Jump to a session/)
+    fireEvent.change(input, { target: { value: 'manager' } })
+    expect(screen.queryByText(/New session in Sloperator/)).toBeNull()
+    fireEvent.change(input, { target: { value: 'Global manager' } }); fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(globalManager.mock.calls.length).toBeGreaterThanOrEqual(2))
+    cleanup(); vi.resetModules(); localStorage.clear()
+    // The map, before there is one: the click makes it; why it could not be is said.
+    const heard: string[] = []
+    window.addEventListener('orchestrator:toast', (event) => heard.push((event as CustomEvent).detail.text))
+    await mountApp(spacesStore(), { settings: async () => ({ ...(await tabDefaults.settings()), mapMode: true }), board: async () => ({ regions: [], nodes: [], edges: [] }), live: async () => ({ sessions: {}, previews: {} }),
+      globalManager: async () => { throw new Error('read-only disk') }, ...quiet })
+    await waitFor(() => expect(screen.getByTestId('map-shell')).toBeTruthy())
+    const plain = screen.getByRole('button', { name: 'Global manager' })
+    expect(plain.querySelector('.dot-running')).toBeNull()
+    fireEvent.click(plain)
+    await waitFor(() => expect(heard).toContain('read-only disk'))
+    cleanup(); vi.resetModules(); localStorage.clear()
+    // The map, with one: its window says whose it is, not a folder's name.
+    await mountApp(withHome, { settings: async () => ({ ...(await tabDefaults.settings()), mapMode: true }), board: async () => ({ regions: [], nodes: [], edges: [] }), live: async () => ({ sessions: {}, previews: {} }), globalManager, ...quiet })
+    await waitFor(() => expect(screen.getByTestId('map-shell')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Global manager' }))
+    await waitFor(() => expect(within(screen.getByTestId('map-window')).getByText('Global manager')).toBeTruthy())
+  })
+
+  it('comments waiting for the next message stay with their session, through a look elsewhere and a reload', async () => {
+    const { calls } = await mountApp(baseStore(), quiet)
+    fireEvent.click(await screen.findByText('add-comment'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove comment' })).toBeTruthy())
+    cleanup(); vi.resetModules()
+    await mountApp(baseStore(), quiet)
+    expect(await screen.findByRole('button', { name: 'Remove comment' })).toBeTruthy()
+    act(() => { window.dispatchEvent(new CustomEvent('orchestrator:open', { detail: { sessionID: 's2' } })) })
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove comment' })).toBeNull())
+    act(() => { window.dispatchEvent(new CustomEvent('orchestrator:open', { detail: { sessionID: 's1' } })) })
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove comment' }))
+    expect(JSON.parse(localStorage.getItem('orchestrator.comments')!)).toEqual({})
+    fireEvent.click(screen.getByText('add-comment'))
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'see it' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('orchestrator.comments')!)).toEqual({}))
+    expect(calls).toBeTruthy()
+    // Those of a session that is gone go too, once the state says so and not a moment before.
+    const waiting = JSON.stringify({ gone: [{ id: 'c', file: 'a.py', line: 1, snippet: 'x', body: 'y' }] })
+    cleanup(); vi.resetModules(); localStorage.setItem('orchestrator.comments', waiting)
+    await mountApp({ ...baseStore(), sessions: [], worktrees: [] }, quiet)
+    expect(localStorage.getItem('orchestrator.comments')).toBe(waiting)
+    cleanup(); vi.resetModules()
+    await mountApp(baseStore(), quiet)
+    await waitFor(() => expect(localStorage.getItem('orchestrator.comments')).toBe('{}'))
+  })
+})

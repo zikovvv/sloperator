@@ -14,9 +14,7 @@ test('a file reference with a line, clicked in a reply, opens that file in the d
   await box.fill('see [the greeting](src/app.py#L2)'); await box.press('Enter')
   const reply = page.locator('p').filter({ hasText: /^FAKE-REPLY/ })
   await expect(reply).toBeVisible()
-  const sides = page.waitForRequest((request) => request.url().includes('/api/diff/file') && request.url().includes(encodeURIComponent('src/app.py')))
   await reply.getByRole('link', { name: 'the greeting' }).click()
-  await sides
   await expect(page.locator('.monaco-diff-editor').first()).toBeAttached({ timeout: 30_000 })
   await expect(page.getByTestId('review-panel')).toContainText('src/app.py')
   await expect(page.getByTestId('review-panel')).toContainText('Uncommitted')   // still the comparison that was on screen

@@ -69,7 +69,7 @@ describe('TerminalDrawer', () => {
     class FakeSocket { static OPEN = 1; readyState = 1; onopen: any; onmessage: any; onclose: any; sent: string[] = []; constructor(public url: string) { sockets.push(this); setTimeout(() => this.onopen?.(), 0) } send(data: string) { this.sent.push(data) } close() { this.onclose?.({ code: 1000 }) } }
     vi.stubGlobal('WebSocket', FakeSocket)
     const dispose = { dispose: vi.fn() }
-    vi.doMock('@xterm/xterm', () => ({ Terminal: class { cols = 80; rows = 24; loadAddon() {} open() {} write = vi.fn(); onData(cb: any) { (this as any).data = cb; return dispose } onResize(cb: any) { (this as any).resize = cb; return dispose } dispose() {} } }))
+    vi.doMock('@xterm/xterm', () => ({ Terminal: class { cols = 80; rows = 24; loadAddon() {} open() {} write = vi.fn(); reset = vi.fn(); onData(cb: any) { (this as any).data = cb; return dispose } onResize(cb: any) { (this as any).resize = cb; return dispose } dispose() {} } }))
     vi.doMock('@xterm/addon-fit', () => ({ FitAddon: class { fit() {} } }))
     vi.doMock('@xterm/xterm/css/xterm.css', () => ({}))
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
@@ -86,7 +86,20 @@ describe('TerminalDrawer', () => {
     sockets[0].onmessage?.({ data: 'hello' }); sockets[0].onmessage?.({ data: 5 })
     fireEvent.click(screen.getByRole('tab', { name: /Terminal 2/ }).querySelector('[aria-label="Close terminal"]')!)
     await waitFor(() => expect(screen.queryByRole('tab', { name: /Terminal 2/ })).toBeNull())
+    // A dropped connection comes back by itself, to the same shell; one that ended does not.
+    vi.useFakeTimers()
+    const before = sockets.length
+    act(() => { sockets[0].onclose?.({ code: 1006 }); vi.advanceTimersByTime(1000) })
+    expect(sockets).toHaveLength(before + 1)
+    expect(sockets.at(-1).url).toBe(sockets[0].url)
+    act(() => { sockets.at(-1).onclose?.({ code: 4000 }); vi.advanceTimersByTime(5000) })
+    expect(sockets).toHaveLength(before + 1)
+    vi.useRealTimers()
+    // The server restarted and the shell is gone: its tab goes, and a new shell takes its place.
+    terminals.length = 0
+    const opened = impl.openTerminal.mock.calls.length
     act(() => { sockets[0].onclose?.({ code: 4004 }) })
+    await waitFor(() => expect(impl.openTerminal.mock.calls.length).toBe(opened + 1))
     fireEvent.click(screen.getByRole('button', { name: 'Hide terminal' })); expect(onClose).toHaveBeenCalled()
     impl.openTerminal = vi.fn(async () => { throw new Error('no shell') })
     fireEvent.click(screen.getByRole('button', { name: 'New terminal' }))

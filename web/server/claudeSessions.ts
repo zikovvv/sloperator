@@ -39,10 +39,14 @@ function describe(file: string): ClaudeSession {
   return { id: basename(file, '.jsonl'), title, firstMessage, cwd, updatedAt: stats.mtimeMs, file }
 }
 
-/** Claude Code's conversations, newest first, narrowed to those whose name, id or first message holds the query. */
-export function listClaudeSessions(query?: string | null): ClaudeSession[] {
+/**
+ * Claude Code's conversations, newest first, narrowed to those whose name, id or first message holds
+ * the query, and to those held in one of the checkouts given, however old.
+ */
+export function listClaudeSessions(query?: string | null, checkouts?: string[]): ClaudeSession[] {
   if (!existsSync(root())) return []
-  const files = readdirSync(root(), { withFileTypes: true }).filter((entry) => entry.isDirectory())
+  const held = checkouts && new Set(checkouts.map((path) => basename(claudeProjectDir(path))))
+  const files = readdirSync(root(), { withFileTypes: true }).filter((entry) => entry.isDirectory() && (!held || held.has(entry.name)))
     .flatMap((dir) => readdirSync(join(root(), dir.name)).filter((name) => name.endsWith('.jsonl')).map((name) => join(root(), dir.name, name)))
     .map((file) => ({ file, at: statSync(file).mtimeMs })).sort((a, b) => b.at - a.at).slice(0, SCAN_LIMIT)
   // A conversation copied next to a session that resumes it is still one conversation: the newest file speaks for it.
@@ -59,6 +63,10 @@ export function listClaudeSessions(query?: string | null): ClaudeSession[] {
 /** The one conversation a reference names: its id, the start of its id, or its exact name. */
 export function findClaudeSession(reference: string): ClaudeSession {
   const wanted = reference.trim().toLowerCase()
+  // A whole id is found wherever it is, also past the newest few hundred the list stops at.
+  const held = /^[0-9a-f-]{36}$/.test(wanted) && existsSync(root())
+    ? readdirSync(root()).map((dir) => join(root(), dir, `${wanted}.jsonl`)).filter((file) => existsSync(file)) : []
+  if (held.length) return describe(held.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0])
   const all = listClaudeSessions()
   const exact = all.filter((session) => session.id === wanted || session.title?.toLowerCase() === wanted)
   const matches = exact.length ? exact : all.filter((session) => wanted.length >= 6 && session.id.startsWith(wanted))

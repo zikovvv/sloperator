@@ -9,6 +9,7 @@ import { PR_STATE_TONE, PullRequestsTab } from './components/PullRequests.tsx'
 import { CommandPalette, type Command } from './components/CommandPalette.tsx'
 import { NewWorktreeDialog, SettingsDialog } from './components/NewWorktreeDialog.tsx'
 import { WorktreeSetup } from './components/WorktreeSetup.tsx'
+import { GlobalManagerButton } from './components/GlobalManagerButton.tsx'
 import { FolderPicker } from './components/FolderPicker.tsx'
 import { readStored, startDrag, useStoredFlag, useStoredNumber, useStoredValue, writeStored } from './lib/resizable.ts'
 import { FALLBACK_CATALOG, type ModelCatalog } from '../shared/models.ts'
@@ -53,7 +54,14 @@ export default function App() {
   const [openRequest, setOpenRequest] = useState<{ path: string; line?: number; nonce: number; worktreeID: string } | null>(null)
   const [history, setHistory] = useState<Record<string, TranscriptItem[]>>({})
   const [attention, setAttention] = useState<Set<string>>(new Set())
-  const [comments, setComments] = useState<ReviewComment[]>([])
+  // Comments waiting to go with a session's next message, by session: a reload or a look elsewhere keeps them.
+  const [commentsBySession, setCommentsBySession] = useStoredValue<Record<string, ReviewComment[]>>('orchestrator.comments', {})
+  const comments = commentsBySession[sessionID ?? ''] ?? []
+  const setComments = (change: (current: ReviewComment[]) => ReviewComment[]) => setCommentsBySession((all) => {
+    const { [sessionID!]: mine = [], ...others } = all
+    const next = change(mine)
+    return next.length ? { ...others, [sessionID!]: next } : others
+  })
   const [skills, setSkills] = useState<any[]>([])
   const [showReview, setShowReview] = useStoredFlag('orchestrator.showReview', true)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -91,6 +99,11 @@ export default function App() {
     (candidate) => candidate.id === (session?.worktreeID ?? worktreeID)) ?? null
   const project = store.projects.find((candidate) => candidate.id === worktree?.projectID) ?? null
   const isRunning = !!session && store.running.has(session.id)
+  // The app's own folder, where the global manager works, is not one of the person's projects.
+  const projects = useMemo(() => store.projects.filter((candidate) => !candidate.isHome), [store.projects])
+  const homeWorktreeID = store.worktrees.find((entry) => !projects.some((candidate) => candidate.id === entry.projectID) && store.projects.some((candidate) => candidate.id === entry.projectID))?.id
+  const manager = homeWorktreeID ? store.sessions.find((entry) => entry.worktreeID === homeWorktreeID && !entry.isArchived) : undefined
+  const atHome = !!worktree && worktree.id === homeWorktreeID
 
   // The palette is applied to the document, so every rule using it follows along at once.
   const [appearance] = useStoredValue<Appearance>('orchestrator.appearance', DEFAULT_APPEARANCE)
@@ -111,6 +124,13 @@ export default function App() {
 
   useEffect(() => { writeStored('orchestrator.view', { tab, sessionID, worktreeID }) }, [tab, sessionID, worktreeID])
 
+  // Comments for a session that is gone have nowhere to go; worktrees on hand say the state has arrived.
+  useEffect(() => {
+    if (store.worktrees.length && Object.keys(commentsBySession).some((id) => !store.sessions.some((entry) => entry.id === id))) {
+      setCommentsBySession((all) => Object.fromEntries(Object.entries(all).filter(([id]) => store.sessions.some((entry) => entry.id === id))))
+    }
+  }, [store.worktrees, store.sessions, commentsBySession])
+
   // Land on something useful without a click; a remembered id that is gone or archived is let go of.
   useEffect(() => {
     const loaded = store.sessions.length > 0 || store.worktrees.length > 0
@@ -119,21 +139,21 @@ export default function App() {
     if (worktreeID && !store.worktrees.some((entry) => entry.id === worktreeID)) { setWorktreeID(null); return }
     if (worktree?.isArchived) { setSessionID(null); setWorktreeID(null); return }
     if (sessionID || worktreeID || mapMode !== false || spacesMode) return   // the map and Spaces are places of their own: nothing opens by itself
-    const shown = new Set(store.worktrees.filter((entry) => !entry.isArchived).map((entry) => entry.id))
+    const shown = new Set(store.worktrees.filter((entry) => !entry.isArchived && entry.id !== homeWorktreeID).map((entry) => entry.id))
     const session = store.sessions.find((entry) => !entry.isArchived && shown.has(entry.worktreeID))
     if (session) { setSessionID(session.id); return }
     if (shown.size) setWorktreeID([...shown][0])
-  }, [store.sessions, store.worktrees, sessionID, worktreeID, worktree, mapMode, spacesMode])
+  }, [store.sessions, store.worktrees, sessionID, worktreeID, worktree, mapMode, spacesMode, homeWorktreeID])
 
   // The map shows one project; its board comes once from the server, then by the socket as it changes.
   // Projects by recency: the last one opened first, then the newest added; both menus list them the same way.
   const [recentProjects, setRecentProjects] = useStoredValue<string[]>('orchestrator.recentProjects', [])
-  const byRecency = [...store.projects].map((candidate, index) => ({ candidate, index })).sort((a, b) => {
+  const byRecency = [...projects].map((candidate, index) => ({ candidate, index })).sort((a, b) => {
     const ra = recentProjects.indexOf(a.candidate.id), rb = recentProjects.indexOf(b.candidate.id)
     if (ra !== rb) return ra === -1 ? 1 : rb === -1 ? -1 : ra - rb
     return b.index - a.index
   }).map(({ candidate }) => candidate)
-  const mapProject = store.projects.find((candidate) => candidate.id === mapProjectID) ?? byRecency[0] ?? null
+  const mapProject = projects.find((candidate) => candidate.id === mapProjectID) ?? byRecency[0] ?? null
   const mapProjectShown = mapProject?.id
   useEffect(() => {
     if (mapProjectShown) setRecentProjects((current) => (current[0] === mapProjectShown ? current : [mapProjectShown, ...current.filter((id) => id !== mapProjectShown)].slice(0, 50)))
@@ -192,11 +212,9 @@ export default function App() {
       : []),
     [sessionID, history, store.transcripts])
 
-  // Everything below is per session: without this the draft, the comment chips and the open
-  // source file follow you into the next session and are sent or resolved against the wrong one.
-  // A new session starts with no comments; a file asked for in another checkout is not re-opened here.
+  // A file asked for in another checkout is not re-opened here.
   const shownWorktreeID = worktree?.id ?? null
-  useEffect(() => { setComments([]); setOpenRequest((current) => (current?.worktreeID === shownWorktreeID ? current : null)) }, [sessionID, shownWorktreeID])
+  useEffect(() => { setOpenRequest((current) => (current?.worktreeID === shownWorktreeID ? current : null)) }, [sessionID, shownWorktreeID])
 
   // The server needs to know what is on screen: a turn you watched finish should not also ping.
   useEffect(() => {
@@ -214,8 +232,8 @@ export default function App() {
   // Both side panels remember their width and whether they are tucked away.
   const [sidebarWidth, setSidebarWidth] = useStoredNumber('orchestrator.sidebarWidth', 240, 160, 520)
   const [sidebarCollapsed, setSidebarCollapsed] = useStoredFlag('orchestrator.sidebarCollapsed', false)
-  /** A branch to open the Pull Requests tab already narrowed to; not persisted. */
-  const [prQuery, setPRQuery] = useState<string | null>(null)
+  /** A branch to open the Pull Requests tab already narrowed to. */
+  const [prQuery, setPRQuery] = useStoredValue<string | null>('orchestrator.prQuery', null)
   const [projectPRs, setProjectPRs] = useState<PRRow[]>([])
   const [reviewWidth, setReviewWidth] = useStoredNumber('orchestrator.reviewWidth', 560, 320, 1100)
   /** "a.py:12" is a.py at line 12; a path written against another checkout of this project is read in the given one. */
@@ -236,6 +254,11 @@ export default function App() {
     setWorktreeID(id); setSessionID(null); setTab('sessions')
     void api.newSession(id).then((created: any) => { refresh(); if (created?.id) openSession(created.id) }).catch(reportError)
   }, [store.sessions, openSession, refresh])
+
+  /** The app-wide manager, in the full window; the first click makes it. */
+  const openManager = useCallback(() => void api.globalManager().then((made) => openSession(made.id)).catch(reportError), [openSession])
+  const managerButton = (className: string) => (
+    <GlobalManagerButton className={className} onOpen={openManager} working={!!manager && store.running.has(manager.id)} asking={!!manager && store.asking.has(manager.id)} />)
 
   // Clicking a notification lands on what it was about.
   useEffect(() => {
@@ -258,7 +281,7 @@ export default function App() {
         run: () => openSession(candidate.id),
       })
     }
-    for (const entry of store.worktrees.filter((candidate) => !candidate.isArchived)) {
+    for (const entry of store.worktrees.filter((candidate) => !candidate.isArchived && candidate.id !== homeWorktreeID)) {
       list.push({
         id: `worktree-${entry.id}`, group: 'Worktree', label: entry.name,
         hint: entry.branch ?? undefined,
@@ -269,7 +292,7 @@ export default function App() {
         run: () => void api.newSession(entry.id).then(refresh),
       })
     }
-    for (const entry of store.projects) {
+    for (const entry of projects) {
       list.push({
         id: `new-worktree-${entry.id}`, group: 'New', label: `New worktree in ${entry.name}`,
         run: () => void api.newWorktree(entry.id).then(refresh),
@@ -313,13 +336,14 @@ export default function App() {
       })
     }
     list.push({ id: 'settings', group: 'Go to', label: 'Settings', run: () => setSettingsOpen(true) })
+    list.push({ id: 'global-manager', group: 'Go to', label: 'Global manager', run: openManager })
     for (const [id, label] of [['sessions', 'Sessions'], ['infra', 'Claude Infra'],
                                ['usage', 'Usage'], ['prs', 'Pull Requests'],
                                ['github', 'GitHub comments'], ['tasks', 'Tasks and subagents']] as const) {
       list.push({ id: `tab-${id}`, group: 'Go to', label, run: () => setTab(id) })
     }
     return list
-  }, [store.sessions, store.worktrees, store.projects, session, openSession, openWorktree, refresh, catalog])
+  }, [store.sessions, store.worktrees, projects, homeWorktreeID, session, openSession, openWorktree, openManager, refresh, catalog])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -372,7 +396,7 @@ export default function App() {
             <PullRequestsTab
               key={prQuery ?? 'all'}
               initialQuery={prQuery ?? ''}
-              projects={store.projects}
+              projects={projects}
               worktrees={store.worktrees}
               sessions={store.sessions}
               defaultProjectID={worktree?.projectID ?? null}
@@ -384,7 +408,7 @@ export default function App() {
                       onStopSession={(id) => void api.stop(id).catch(quiet)} />)}
           {tab === 'github' && (
             <GitHubTab
-              projects={store.projects}
+              projects={projects}
               defaultProjectID={worktree?.projectID ?? null}
               onOpenSession={openSession}
               onChanged={refresh}
@@ -397,7 +421,7 @@ export default function App() {
                   <CollapsedStrip side="left" onClick={() => setChatCollapsed(false)}
                                   label="Show chat" title="Show the chat" />)}
                 <div className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${chatCollapsed ? 'hidden' : 'flex-1'}`} data-testid="chat-column">
-                {project && (
+                {project && !atHome && (
                   <WorktreeSetup
                     key={worktree.id}
                     leading={<PanelToggle collapsed={false} onClick={() => setChatCollapsed(true)}
@@ -420,7 +444,7 @@ export default function App() {
                   comments={comments}
                   onRemoveComment={(id) =>
                     setComments((current) => current.filter((comment) => comment.id !== id))}
-                  onClearComments={() => setComments([])}
+                  onClearComments={() => setComments(() => [])}
                   onContinue={() => void api.retry(session.id).catch(reportError)}
                   onSignIn={() => { setSignIn({ engine: session.engine, nonce: Date.now() }); setShowTerminal(true) }}
                   density={density}
@@ -482,7 +506,7 @@ export default function App() {
                           aria-label="Toggle terminal" aria-pressed={showTerminal}
                           title="Terminal in this worktree (⌘J)"
                           onClick={() => setShowTerminal((value) => !value)}>⌨ Terminal</button>
-                  {(() => {
+                  {!atHome && (() => {
                     const mine = projectPRs.find((row) => row.headRefName === worktree.branch)
                     const tone = mine ? PR_STATE_TONE[mine.state] ?? PR_STATE_TONE.open : null
                     return (
@@ -502,15 +526,15 @@ export default function App() {
                                     onClose={() => setShowTerminal(false)} />
                   </div>)}
                 </div>
-                {!showReview && (
+                {!showReview && !atHome && (
                   <CollapsedStrip side="right" onClick={() => setShowReview(true)}
                                   label="Show review panel" title="Show the review panel (⌘⇧R)" />)}
-                {showReview && !chatCollapsed && (
+                {showReview && !atHome && !chatCollapsed && (
                   <div className="w-1.5 shrink-0 cursor-col-resize border-x border-ink-800 bg-ink-900 hover:bg-accent/40"
                        role="separator" aria-label="Resize review panel" aria-orientation="vertical"
                        onMouseDown={(event) => startDrag(event, reviewWidth, -1, setReviewWidth)}
                        onDoubleClick={() => setReviewWidth(560)} />)}
-                {showReview && (
+                {showReview && !atHome && (
                   <div className={`flex flex-col ${chatCollapsed ? 'min-w-0 flex-1' : 'shrink-0'}`}
                        style={chatCollapsed ? undefined : { width: reviewWidth }} data-testid="review-column">
                     <ReviewPanel
@@ -569,6 +593,7 @@ export default function App() {
           <SpacesView key={mapProject.id} project={mapProject} projects={byRecency} worktrees={store.worktrees} sessions={store.sessions}
                       running={store.running} asking={store.asking} transcripts={store.transcripts} connected={store.connected} skills={skills} density={density}
                       storeWorkspaces={store.workspaces[mapProject.id]} storeArtifacts={store.artifacts}
+                      globalManager={managerButton('spaces-pill')}
                       generation={generation} fullSessionID={mapWindow && tab === 'sessions' ? session!.id : null}
                       onSwitchProject={(id) => { setMapProjectID(id); closeWindow() }} onAddProject={() => setAddingProject(true)}
                       onOpenSession={openSession}
@@ -590,7 +615,7 @@ export default function App() {
         {mapWindow && (
           <div className="map-window z-40" data-testid="map-window">
             <div className="flex items-center gap-2 border-b border-ink-800/80 px-3 py-1.5 text-[12px] text-ink-300">
-              <span className="truncate">{[mapProject?.name, worktree?.name, session?.title].join(' › ')}</span>
+              <span className="truncate">{atHome ? 'Global manager › makes projects and sets up their workspaces' : [mapProject?.name, worktree?.name, session?.title].join(' › ')}</span>
               <button className="icon-button ml-auto" aria-label="Back to the workspace" title="Back to the workspace (Esc)" onClick={closeWindow}>✕</button>
             </div>
             <div className="flex min-h-0 flex-1">{mainPane}</div>
@@ -601,7 +626,7 @@ export default function App() {
 
   if (mapMode) {
     const TABS: Array<[Tab, string]> = [['infra', 'Claude Infra'], ['usage', 'Usage'], ['prs', 'Pull Requests'], ['github', 'GitHub'], ['tasks', 'Tasks']]
-    const place = [mapProject?.name, worktree?.name, session?.title].filter(Boolean).join(' › ')
+    const place = atHome ? 'Global manager' : [mapProject?.name, worktree?.name, session?.title].filter(Boolean).join(' › ')
     return (
       <div className="relative h-full w-full overflow-hidden" data-testid="map-shell">
         <div className="titlebar absolute inset-x-0 top-0 z-20 h-9" />
@@ -659,6 +684,7 @@ export default function App() {
                           // The new project is the one the map shows next.
                           void api.addProject(path).then((added: { id: string }) => { setMapProjectID(added.id); closeWindow(); refresh() }).catch(reportError)
                         }} />)}
+        {managerButton('map-glass absolute right-14 top-2 z-30 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px]')}
         <button className="map-glass absolute right-3 top-2 z-30 rounded-full px-2.5 py-1.5 text-[14px]" aria-label="Settings" title="Settings"
                 onClick={() => setSettingsOpen(true)}>⚙</button>
         {mapWindow && (
@@ -694,7 +720,9 @@ export default function App() {
               onClick={() => { if (id === 'prs') setPRQuery(null); setTab(id as Tab) }}
             >{label}</button>))}
         </div>
-        <button className="chip-button ml-auto" onClick={() => setPaletteOpen(true)}>⌘K</button>
+        <span className="ml-auto" />
+        {managerButton('chip-button flex items-center gap-1.5')}
+        <button className="chip-button" onClick={() => setPaletteOpen(true)}>⌘K</button>
         <button className="icon-button" aria-label="Settings" title="Settings"
                 onClick={() => setSettingsOpen(true)}>⚙</button>
       </header>
@@ -710,7 +738,7 @@ export default function App() {
                            label="Hide sidebar" title="Hide the sidebar" />
             </div>
           <Sidebar
-            projects={store.projects}
+            projects={projects}
             worktrees={store.worktrees}
             sessions={store.sessions}
             stacks={store.stacks}

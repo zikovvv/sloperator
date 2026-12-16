@@ -25,6 +25,14 @@ let mounted: any = null
 let fileMounted: any = null
 let diffOptions: any = null
 let diffProps: any = null
+/** Where an editor is scrolled to, and what the panel listens for. */
+const place = { line: 1, scrolledTo: [] as number[], scroll: () => {}, updated: () => {}, content: () => {}, disposed: 0 }
+const placing = () => ({
+  setScrollTop: (top: number) => { place.scrolledTo.push(top) }, getTopForLineNumber: (line: number) => line * 10,
+  getVisibleRanges: () => (place.line ? [{ startLineNumber: place.line }] : []),
+  onDidScrollChange: (run: () => void) => { place.scroll = run },
+  onDidChangeModelContent: (run: () => void) => { place.content = run; return { dispose: () => { place.disposed += 1 } } },
+})
 const sideEditors = { original: { updateOptions: vi.fn() }, modified: { updateOptions: vi.fn() } }
 const providers: Record<string, any> = {}
 const wiring = { registerDefinitionProvider: vi.fn((_l: string, p: any) => { providers.definition = p }),
@@ -40,11 +48,12 @@ beforeEach(() => {
       beforeMount?.({ languages: wiring }); diffOptions = options; diffProps = { original, modified }
       // Tests hand in the modified editor they need; both sides also take the gutter options.
       mounted = (stub: any) => onMount({ ...stub,
+        onDidUpdateDiff: (run: () => void) => { place.updated = run; return { dispose: () => { place.disposed += 1 } } },
         getOriginalEditor: () => Object.assign(stub.getOriginalEditor?.() ?? {}, { updateOptions: sideEditors.original.updateOptions }),
-        getModifiedEditor: () => Object.assign(stub.getModifiedEditor(), { updateOptions: sideEditors.modified.updateOptions }) })
+        getModifiedEditor: () => Object.assign(stub.getModifiedEditor(), placing(), { updateOptions: sideEditors.modified.updateOptions }) })
       return <div data-testid="diff" />
     },
-    default: ({ onMount, beforeMount, value }: any) => { beforeMount?.({ languages: wiring }); fileMounted = onMount; return <pre data-testid="file">{value}</pre> },
+    default: ({ onMount, beforeMount, value }: any) => { beforeMount?.({ languages: wiring }); fileMounted = (stub: any) => onMount(Object.assign(stub, placing())); return <pre data-testid="file">{value}</pre> },
   }))
   vi.doMock('../../src/lib/monaco.ts', () => ({}))
 })
@@ -235,6 +244,73 @@ describe('the review panel', () => {
     rerender(<ReviewPanel {...props} open={{ path: 'test_a.py', nonce: 3 }} />)
     await waitFor(() => expect(JSON.parse(localStorage.getItem('orchestrator.review.w1')!).selected).toBe('tests/test_a.py'))
     expect(next.revealLineInCenter).toHaveBeenCalledTimes(1)
+  })
+
+  const quietEditor = () => ({ onDidChangeCursorSelection: vi.fn(), addAction: vi.fn(), addCommand: vi.fn(), onMouseDown: vi.fn(), revealLineInCenter: vi.fn(), setPosition: vi.fn() })
+  const reload = () => { cleanup(); vi.resetModules(); mounted = null; fileMounted = null; Object.assign(place, { line: 1, scrolledTo: [], disposed: 0 }) }
+
+  it('comes back to the line that was at the top, in the diff and in a file, and goes to a line asked for instead', async () => {
+    const at = () => JSON.parse(localStorage.getItem('orchestrator.reviewAt.w1')!)
+    reload()
+    await mount()
+    await waitFor(() => expect(mounted).toBeTruthy())
+    act(() => { mounted({ getModifiedEditor: quietEditor }) })
+    act(() => { place.updated() })
+    expect(place.scrolledTo).toEqual([])   // nowhere to come back to yet
+    place.line = 0; place.scroll()         // nothing laid out: nothing to keep
+    expect(localStorage.getItem('orchestrator.reviewAt.w1')).toBeNull()
+    place.line = 37; place.scroll()
+    expect(at()).toEqual({ name: 'diff:src/deep/a.py', line: 37 })
+    reload()
+    await mount()
+    await waitFor(() => expect(mounted).toBeTruthy())
+    act(() => { mounted({ getModifiedEditor: quietEditor }) })
+    expect(place.scrolledTo).toEqual([370])
+    place.line = 2; place.scroll()         // still settling: the place is not lost
+    expect(at().line).toBe(37)
+    act(() => { place.updated() })         // the removed lines are in, so it is taken up once more
+    expect(place.scrolledTo).toEqual([370, 370]); expect(place.disposed).toBe(1)
+    place.line = 40; place.scroll()
+    expect(at().line).toBe(40)
+    // A line the chat points at wins over where the diff was.
+    reload()
+    await mount({}, { open: { path: '/w/src/deep/a.py', line: 3, nonce: 1 } })
+    await waitFor(() => expect(mounted).toBeTruthy())
+    const asked = quietEditor()
+    act(() => { mounted({ getModifiedEditor: () => asked }) })
+    expect(asked.revealLineInCenter).toHaveBeenCalledWith(3)
+    expect(place.scrolledTo).toEqual([])
+    // A plain file, whose text may arrive after the editor.
+    reload()
+    localStorage.setItem('orchestrator.reviewAt.w1', JSON.stringify({ name: 'file:src/untouched.py', line: 12 }))
+    await mount({}, { open: { path: '/w/src/untouched.py', nonce: 2 } })
+    await waitFor(() => expect(fileMounted).toBeTruthy())
+    vi.useFakeTimers()
+    try {
+      act(() => { fileMounted(quietEditor()) })
+      act(() => { place.content() })
+      expect(place.scrolledTo).toEqual([120, 120])
+      act(() => { vi.advanceTimersByTime(2000) })
+      expect(place.scrolledTo).toEqual([120, 120])   // once there, it is the reader's
+    } finally { vi.useRealTimers() }
+  })
+
+  it('a half-written comment is there after a reload, on its own file only', async () => {
+    reload()
+    const write = { ...quietEditor(), getModel: () => ({ getLineContent: () => 'x = 1' }), onMouseDown: (cb: any) => { (write as any).click = cb } }
+    await mount()
+    await waitFor(() => expect(mounted).toBeTruthy())
+    act(() => { mounted({ getModifiedEditor: () => write }) })
+    act(() => { (write as any).click({ target: { type: 3, position: { lineNumber: 2 } } }) })
+    fireEvent.change(screen.getByPlaceholderText('What about this line?'), { target: { value: 'why is' } })
+    const kept = { ...localStorage }
+    reload()
+    for (const [key, value] of Object.entries(kept)) localStorage.setItem(key, value as string)   // a reload unmounts nothing
+    await mount()
+    expect((screen.getByPlaceholderText('What about this line?') as HTMLTextAreaElement).value).toBe('why is')
+    openSidebar()
+    fireEvent.click(screen.getByText('b.py'))
+    await waitFor(() => expect(screen.queryByPlaceholderText('What about this line?')).toBeNull())
   })
 
   it('quotes a selection and comments from the line numbers, in the diff and in a file', async () => {

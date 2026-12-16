@@ -47,10 +47,12 @@ describe('a failure from the engine can be picked back up', () => {
     expect(refused.status).toBe(400)
     expect(refused.body.error).toMatch(/no message was sent/)
 
-
+    // The failed turn shows its error a moment before it is over; only the next one may be taken for the running one.
+    const atWork = async () => (await json(await h.get('/api/tasks'))).body.tasks.some((task: any) => task.sessionID === sessionID)
+    await waitFor(async () => !await atWork())
     // A turn that is genuinely still running: the fake engine sleeps on SLOW.
     await h.post(`/api/session/${sessionID}/send`, { text: 'take your time, this is SLOW' })
-    await waitFor(async () => (await json(await h.get('/api/tasks'))).body.tasks.some((task: any) => task.sessionID === sessionID))
+    await waitFor(atWork)
     expect((await h.post(`/api/session/${sessionID}/retry`, {})).status).toBe(409)
     await h.post(`/api/session/${sessionID}/stop`, {})
   })

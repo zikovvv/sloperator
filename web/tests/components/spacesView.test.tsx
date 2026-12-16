@@ -72,7 +72,7 @@ async function mount(over: Record<string, any> = {}, impl: Record<string, any> =
   const props = {
     project, projects: [project, { ...project, id: 'p2', name: 'beta' }], worktrees, sessions, running: new Set(['m', 's2']), asking: new Set(['m']),
     transcripts: { m: [{ id: 't1', role: 'assistant' as const, text: 'the pods are up', timestamp: 1 }] }, connected: true, skills: [], density: 'compact' as const,
-    storeWorkspaces: undefined, storeArtifacts: {}, generation: 4, fullSessionID: null, ...handlers, ...over,
+    storeWorkspaces: undefined, storeArtifacts: {}, generation: 4, fullSessionID: null, globalManager: <button>Global manager</button>, ...handlers, ...over,
   }
   const view = render(<SpacesView {...props} />)
   await waitFor(() => expect(screen.getByTestId('spaces').getAttribute('style')).toContain('--space-color'))
@@ -288,7 +288,7 @@ describe('Spaces', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Sessions 2/ }))
     const picker = () => screen.getByTestId('picker')
     expect(within(picker()).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      '+ New session…', 'Manager · Mainmanager', 'Sweeperworker', 'Infra fixerin Infra', 'Looseacme', 'Lost elsewherein another workspace'])
+      '+ New session…', '+ From Claude Code…', 'Manager · Mainmanager', 'Sweeperworker', 'Infra fixerin Infra', 'Looseacme', 'Lost elsewherein another workspace'])
     expect(picker().querySelectorAll('.dot-running')).toHaveLength(2)
     fireEvent.click(within(picker()).getByText('Sweeper'))
     fireEvent.click(screen.getByRole('button', { name: /^Sessions/ }))
@@ -372,6 +372,53 @@ describe('Spaces', () => {
     }
   })
 
+  it('says who manages, changes what a session may do, has the way to the global manager, and brings conversations in', async () => {
+    const { calls, handlers } = await mount({}, {
+      patchSession: async () => { throw new Error('busy') },
+      claudeSessions: async () => ({ sessions: [{ id: 'c1', title: 'Pods', firstMessage: null, cwd: '/w', updatedAt: 1 }] }),
+      importConversations: async () => ({ sessions: [{ id: 'n' }] }),
+    })
+    const heard: string[] = []
+    window.addEventListener('orchestrator:toast', (event) => heard.push((event as CustomEvent).detail.text))
+    expect(screen.getByRole('button', { name: 'Global manager' })).toBeTruthy()
+    const kinds = screen.getAllByTestId('window').filter((element) => element.getAttribute('data-kind') === 'session').map((element) => element.querySelector('.spaces-kind')!.textContent)
+    expect(kinds.sort()).toEqual(['manager', 'session'])
+    const access = screen.getByLabelText('Access mode') as HTMLSelectElement
+    expect(access.value).toBe('edits')
+    expect([...access.options].map((option) => option.textContent)).toEqual(['Read only', 'Auto edits', 'Full access'])
+    fireEvent.change(access, { target: { value: 'full' } })
+    await waitFor(() => expect(heard).toEqual(['busy']))
+    expect(calls.find(([name]) => name === 'patchSession')![1]).toEqual(['m', { accessMode: 'full' }])
+    for (const close of [() => fireEvent.click(screen.getByRole('button', { name: 'Cancel' })), async () => {
+      fireEvent.click(await screen.findByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: 'Bring in 1' }))
+    }]) {
+      fireEvent.click(screen.getByRole('button', { name: /^Sessions/ }))
+      fireEvent.click(screen.getByText('+ From Claude Code…'))
+      expect(screen.getByRole('dialog', { name: 'Claude Code conversations' })).toBeTruthy()
+      await close()
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Claude Code conversations' })).toBeNull())
+    }
+    expect(calls.find(([name]) => name === 'importConversations')![1]).toEqual(['ws', ['c1']])
+    expect(handlers.onChanged).toHaveBeenCalled()
+  })
+
+  it('keeps the overview and a half-typed question across a reload, and what the socket brought across a reconnection', async () => {
+    const changed = workspaceOf({ title: 'Renamed' })
+    const { view, props, SpacesView } = await mount()
+    await waitFor(() => expect(screen.getByText('Art a1')).toBeTruthy())
+    view.rerender(<SpacesView {...props} storeWorkspaces={[changed, second]} storeArtifacts={{ a1: artifact('a1', { title: 'Newer' }) }} />)
+    await waitFor(() => expect(screen.getByText('Newer')).toBeTruthy())
+    // The socket dropped and the store starts over: what it last said stands until fetched again.
+    view.rerender(<SpacesView {...props} connected={false} storeWorkspaces={undefined} storeArtifacts={{}} />)
+    expect(screen.getByRole('button', { name: /^Renamed/ })).toBeTruthy()
+    expect(screen.getByText('Newer')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Ask the manager'), { target: { value: 'what is' } })
+    alt({ key: 'ArrowUp' })
+    render(<SpacesView {...props} />)   // as a reload does: nothing was unmounted
+    await waitFor(() => expect(screen.getAllByTestId('all-screens')).toHaveLength(2))
+    expect((screen.getAllByLabelText('Ask the manager')[1] as HTMLInputElement).value).toBe('what is')
+  })
+
   it('starts a session from a card on the board, with the card as its brief', async () => {
     const card = { id: 'c2', title: 'Stop pods', detail: 'two idle', column: 'todo' as const, sessionID: null, updatedAt: 1, by: 'person' }
     const bare = { ...card, id: 'c3', title: 'Bare', detail: '' }
@@ -407,6 +454,21 @@ describe('Spaces', () => {
     ])
     fireEvent.click(within(art).getByRole('button', { name: 'Edit' }))
     expect(screen.getByRole('dialog', { name: 'Edit artifact' })).toBeTruthy()
+  })
+
+  it('a change that is not saved is said, and the window goes back to where it is kept', async () => {
+    const heard: string[] = []
+    const listen = (event: Event) => heard.push((event as CustomEvent).detail.text)
+    window.addEventListener('orchestrator:toast', listen)
+    await mount({ storeWorkspaces: [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('b', 'board', 'ws')] }] })] }, { workspaceOp: async () => { throw new Error('server away') } })
+    screen.getByTestId('screen').getBoundingClientRect = () => ({ width: 1000, height: 1000, left: 0, top: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) })
+    const board = screen.getByTestId('window')
+    const bar = board.querySelector('.spaces-titlebar')!
+    fireEvent.pointerDown(bar, { button: 0, clientX: 0, clientY: 0 }); fireEvent.pointerMove(bar, { clientX: 100, clientY: 100 }); fireEvent.pointerUp(bar)
+    expect(board.style.left).toBe('11%')
+    await waitFor(() => expect(board.style.left).toBe('1%'))
+    expect(heard).toContain('server away')
+    window.removeEventListener('orchestrator:toast', listen)
   })
 
   it('the workspace menu: rename, colour, a fresh manager, delete after asking; a new workspace; the project menu', async () => {

@@ -13,6 +13,8 @@ export interface Project {
   /// Sub-directories the user has made under the worktree root, e.g. "work", "review".
   /// Empty by default: nothing is created until they ask for it.
   worktreeGroups: string[]
+  /** The app's own folder, where the global manager works; not one of the person's projects, so no list shows it. */
+  isHome?: boolean
 }
 
 export interface Worktree {
@@ -49,6 +51,8 @@ export interface Session {
   titleIsManual?: boolean
   /** Started off another Claude Code conversation: the first turn branches from it and leaves it as it was. */
   forkOnResume?: boolean
+  /** The Claude Code conversation it was brought in from. */
+  fromClaude?: string
   /** The Spaces workspace it works in, and what it is there for. */
   workspaceID?: string | null
   role?: import('./spaces.ts').SessionRole | null

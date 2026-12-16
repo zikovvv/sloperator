@@ -199,8 +199,8 @@ test('review: quote a selection to chat with cmd-Enter; the chat column tucks aw
   await page.getByTestId('tree-file').filter({ hasText: 'app.py' }).first().click({ force: true })
   const editor = page.locator('.monaco-diff-editor .view-line').first()
   await expect(editor).toBeAttached({ timeout: 30_000 })
-  const input = page.locator('.monaco-diff-editor textarea.inputarea').last()
-  await input.focus()
+  // On a line with text: as the diff arrives the caret can be left on the file's empty last line, where nothing is selected.
+  await page.locator('.monaco-diff-editor .modified .view-line').filter({ hasText: 'greet' }).click()
   await page.keyboard.press('End'); await page.keyboard.press('Shift+Home')
   await expect(page.getByRole('button', { name: /Quote → chat/ })).toBeVisible()
   await page.getByRole('button', { name: /Quote → chat/ }).click()

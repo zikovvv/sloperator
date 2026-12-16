@@ -8,11 +8,16 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const stateDir = process.env.ORCHESTRATOR_STATE_DIR ?? join(homedir(), 'Library/Application Support/ClaudeOrchestrator')
+// The copy given; else the always-on one, else the original.
+const support = join(homedir(), 'Library/Application Support')
+const stateDirs = process.env.ORCHESTRATOR_STATE_DIR ? [process.env.ORCHESTRATOR_STATE_DIR] : [join(support, 'Sloperator-Prod'), join(support, 'ClaudeOrchestrator')]
 
 function serverURL() {
   if (process.env.SLOPERATOR_URL) return process.env.SLOPERATOR_URL
-  try { return JSON.parse(readFileSync(join(stateDir, 'server.json'), 'utf8')).url } catch { return null }
+  for (const dir of stateDirs) {
+    try { return JSON.parse(readFileSync(join(dir, 'server.json'), 'utf8')).url } catch { /* that one never ran */ }
+  }
+  return null
 }
 
 /** key=value pairs, where true and false mean what they say; or one JSON object. */

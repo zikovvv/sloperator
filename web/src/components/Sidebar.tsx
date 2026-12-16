@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useStoredValue } from '../lib/resizable.ts'
+import { useKeptValue, useStoredValue } from '../lib/resizable.ts'
 import { reportError, toast } from '../lib/toast.ts'
 import type { LayerResult, Project, Session, StackView, Worktree } from '../../shared/types.ts'
 import { api } from '../lib/api.ts'
@@ -74,7 +74,7 @@ export function Sidebar({
   projects, worktrees, sessions, stacks = [], running, attention, asking, onNewWorktree, onQuickWorktree,
   selectedSession, selectedWorktree, onSelectSession, onSelectWorktree, onChanged,
 }: Props) {
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const [collapsed, setCollapsed] = useStoredValue<string[]>('orchestrator.collapsedProjects', [])
   const report = reportError
   const [ask, setAsk] = useState<
     { title: string; label: string; initial?: string; placeholder?: string; run: (value: string) => void } | null>(null)
@@ -92,17 +92,13 @@ export function Sidebar({
     return next
   })
   const toggle = (id: string) =>
-    setCollapsed((current) => {
-      const next = new Set(current)
-      next.has(id) ? next.delete(id) : next.add(id)
-      return next
-    })
+    setCollapsed((current) => (current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]))
 
   // Worktrees start folded; the one holding the open session unfolds itself until it is folded by hand.
   const [folds, setFolds] = useStoredValue<Record<string, boolean>>('orchestrator.worktreeFolds', {})
   const openWorktreeID = selectedSession ? sessions.find((entry) => entry.id === selectedSession)?.worktreeID ?? null : null
   // One box narrows worktrees (by name or branch) and sessions (by title); folds are ignored while it is in use.
-  const [filter, setFilter] = useState('')
+  const [filter, setFilter] = useKeptValue('sidebar.filter', '')
   const needle = filter.trim().toLowerCase()
   const matches = (text: string | null | undefined) => (text ?? '').toLowerCase().includes(needle)
 
@@ -286,7 +282,7 @@ export function Sidebar({
               <div className="group flex items-center gap-1 px-1 py-1">
                 <button className="icon-button h-5 w-5" aria-label="Toggle project"
                         onClick={() => toggle(project.id)}>
-                  {collapsed.has(project.id) ? '›' : '⌄'}
+                  {collapsed.includes(project.id) ? '›' : '⌄'}
                 </button>
                 <span className="flex-1 truncate text-[12px] font-semibold uppercase tracking-wide text-ink-300">
                   {project.name}
@@ -318,7 +314,7 @@ export function Sidebar({
                 ]} />
               </div>
 
-              {!collapsed.has(project.id) && projectStacks.map((stack) => {
+              {!collapsed.includes(project.id) && projectStacks.map((stack) => {
                 const layers = stack.layers.map((id) => projectWorktrees.find((worktree) => worktree.id === id))
                   .filter((worktree): worktree is Worktree => !!worktree)
                 if (needle && !layers.length) return null
@@ -356,7 +352,7 @@ export function Sidebar({
                   </div>)
               })}
 
-              {!collapsed.has(project.id) && groups.map((groupName) => {
+              {!collapsed.includes(project.id) && groups.map((groupName) => {
                 const inGroup = projectWorktrees.filter(
                   (worktree) => (worktree.group || 'main') === groupName && !stackedIDs.has(worktree.id))
                 if (needle && !inGroup.length) return null
@@ -409,7 +405,7 @@ export function Sidebar({
                 </div>)
               })}
 
-              {!collapsed.has(project.id) && archivedSessions.length > 0 && (
+              {!collapsed.includes(project.id) && archivedSessions.length > 0 && (
                 <details className="px-2 pt-1">
                   <summary className="cursor-pointer text-[11px] text-ink-500">
                     Archived sessions ({archivedSessions.length})
@@ -424,7 +420,7 @@ export function Sidebar({
                     </div>))}
                 </details>)}
 
-              {!collapsed.has(project.id) && archivedWorktrees.length > 0 && (
+              {!collapsed.includes(project.id) && archivedWorktrees.length > 0 && (
                 <details className="px-2 pt-1">
                   <summary className="cursor-pointer text-[11px] text-ink-500">
                     Archived worktrees ({archivedWorktrees.length})
