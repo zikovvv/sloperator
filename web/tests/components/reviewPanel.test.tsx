@@ -293,6 +293,15 @@ describe('the review panel', () => {
       act(() => { vi.advanceTimersByTime(2000) })
       expect(place.scrolledTo).toEqual([120, 120])   // once there, it is the reader's
     } finally { vi.useRealTimers() }
+    // Asked for at a line, the file shows that line and not where it was left.
+    reload()
+    localStorage.setItem('orchestrator.reviewAt.w1', JSON.stringify({ name: 'file:src/untouched.py', line: 12 }))
+    await mount({}, { open: { path: '/w/src/untouched.py', line: 90, nonce: 3 } })
+    await waitFor(() => expect(fileMounted).toBeTruthy())
+    const file = quietEditor()
+    act(() => { fileMounted(file) })
+    expect(file.revealLineInCenter).toHaveBeenCalledWith(90)
+    expect(place.scrolledTo).toEqual([])
   })
 
   it('a half-written comment is there after a reload, on its own file only', async () => {

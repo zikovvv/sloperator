@@ -8,7 +8,7 @@ import { api } from '../lib/api.ts'
 import { matchChanged } from '../lib/fileRef.ts'
 import { splitTotals } from '../../shared/testPaths.ts'
 import type { DiffFile, PRConversationResult } from '../../shared/types.ts'
-import { readStored, startDrag, useKeptValue, useStoredValue, writePlace } from '../lib/resizable.ts'
+import { forgetStored, readStored, startDrag, useKeptValue, useStoredValue, writePlace } from '../lib/resizable.ts'
 import { ensureProviders, languageFor, NAVIGATION_HINT, wireLanguageServers } from '../lib/lspProviders.ts'
 import { ancestorsOf, buildTree, splitTests, type TreeFile, type TreeNode } from '../lib/fileTree.ts'
 import type { ReviewComment } from './Chat.tsx'
@@ -167,16 +167,18 @@ export function ReviewPanel({
   const absolute = useCallback((path: string) => (path.startsWith('/') ? path : `${worktreePath}/${path}`), [worktreePath])
   const relative = useCallback((path: string) => (path.startsWith(`${worktreePath}/`) ? path.slice(worktreePath.length + 1) : path), [worktreePath])
 
+  const placeKey = `orchestrator.reviewAt.${worktreeID}`
   // A file outside the diff: read it as it is, with the tree opened to it.
   const showFile = useCallback((path: string, line?: number) => {
     const rel = relative(path)
+    if (line) forgetStored(placeKey)   // the line asked for, not where this file was last left
     setState((current) => ({
       ...current, mode: 'file', treeMode: 'all', viewing: { path: rel, line }, selected: rel,
       history: current.viewing ? [...current.history, current.viewing].slice(-30) : current.history,
       future: [],
       folds: current.folds.filter((fold) => !ancestorsOf(rel).includes(fold)),
     }))
-  }, [relative, setState])
+  }, [relative, setState, placeKey])
 
   useEffect(() => {
     if (mode !== 'file' || !viewing) return
@@ -224,15 +226,14 @@ export function ReviewPanel({
    * text is all there, which moves the lines a mounting editor was first scrolled to.
    */
   const keepPlace = (editor: any, name: string, settled: (done: () => void) => void) => {
-    const key = `orchestrator.reviewAt.${worktreeID}`
-    const saved = readStored<{ name: string; line: number } | null>(key, null)
+    const saved = readStored<{ name: string; line: number } | null>(placeKey, null)
     let wanted = saved?.name === name && !(name.startsWith('diff:') && reveal) ? saved.line : 0   // a line asked for wins
     const arrive = () => { if (wanted) editor.setScrollTop(editor.getTopForLineNumber(wanted)) }
     arrive()
     settled(() => { arrive(); wanted = 0 })
     editor.onDidScrollChange(() => {
       const line = editor.getVisibleRanges()[0]?.startLineNumber
-      if (!wanted && line) writePlace(key, { name, line })
+      if (!wanted && line) writePlace(placeKey, { name, line })
     })
   }
 

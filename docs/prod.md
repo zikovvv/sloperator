@@ -33,7 +33,7 @@ web/scripts/prod.sh stop
 2. Copies `state.json` to `backups/` in the state folder, keeping the last 20.
 3. Merges into `prod`. The page reloads itself for interface changes; server changes restart the server.
 4. Waits until both ports answer. If they do not, or the packages do not install, prod goes back to the
-   commit and the state it was on.
+   commit, the packages and the state it was on.
 
 Prod that was stopped stays stopped. A promotion asked for inside a session of prod itself goes on by
 itself once no session there is at work, and says in the log how it went.

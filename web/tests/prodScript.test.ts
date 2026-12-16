@@ -34,7 +34,7 @@ beforeEach(() => {
   for (const dir of ['bin', 'fake', 'home', 'app']) mkdirSync(join(root, dir))
   const tool = (name: string, body: string) => { writeFileSync(join(root, 'bin', name), `#!/bin/bash\n${body}\n`); chmodSync(join(root, 'bin', name), 0o755) }
   tool('sleep', 'exit 0')
-  tool('npm', 'echo "npm $*" >> "$FAKE/calls"; [ ! -f "$PROD/web/uninstallable" ]')
+  tool('npm', 'echo "npm $*" >> "$FAKE/calls"; [ ! -f "$PROD/web/uninstallable" ] && [ ! -f "$FAKE/offline" ] && rm -rf node_modules && mkdir node_modules')
   tool('launchctl', `echo "launchctl $1" >> "$FAKE/calls"
 case $1 in
   print) [ -f "$FAKE/loaded" ] ;;
@@ -46,6 +46,7 @@ esac`)
 case "$*" in *api/tasks*) cat "$FAKE/tasks" 2>/dev/null || echo '{"tasks":[]}' ;; esac`)
   git(repo, 'init', '-qb', 'main'); git(repo, 'config', 'user.email', 'jane@example.com'); git(repo, 'config', 'user.name', 'Jane')
   mkdirSync(join(repo, 'web/scripts'), { recursive: true }); cpSync(SCRIPT, join(repo, 'web/scripts/prod.sh'))
+  writeFileSync(join(repo, '.gitignore'), 'node_modules/\n')
   commit('web/src/page.txt', 'one')
   git(repo, 'checkout', '-qb', 'dev/v3')
 })
@@ -100,12 +101,26 @@ describe('the script that keeps the person\'s own copy', () => {
     expect(run(['promote'])).toMatchObject({ code: 1, said: expect.stringContaining(`back on ${good.slice(0, 7)}`) })
     expect(at(prod)).toBe(good)
     expect(existsSync(fake('loaded'))).toBe(true)   // never left down
+    // The same with nothing to install from any more: what worked is put back, not fetched again.
+    writeFileSync(join(prod, 'web/node_modules/mark'), 'works'); writeFileSync(fake('offline'), '')
+    git(repo, 'rm', '-q', 'web/uninstallable'); commit('web/package.json', '{"a":1}')
+    expect(run(['promote'])).toMatchObject({ code: 1, said: expect.stringContaining(`back on ${good.slice(0, 7)}`) })
+    expect(readFileSync(join(prod, 'web/node_modules/mark'), 'utf8')).toBe('works')
+    expect(existsSync(fake('loaded'))).toBe(true)
+    run(['stop'])   // and stopped, it stays stopped, on what it had
+    expect(run(['promote'])).toMatchObject({ code: 1, said: expect.stringContaining('still stopped') })
+    expect(at(prod)).toBe(good)
+    expect(readFileSync(join(prod, 'web/node_modules/mark'), 'utf8')).toBe('works')
+    rmSync(fake('offline'))
+    expect(run(['promote'])).toMatchObject({ code: 0 })   // tried again, it goes in
+    expect(at(prod)).toBe(at(repo))
     expect(readFileSync(join(state, 'state.json'), 'utf8')).toBe('{"kept":1}')
   })
 
   it('leaves a stopped copy stopped, and starts it with what was brought in', () => {
     run(['install'])
     expect(run(['stop']).said).toContain('stopped')
+    expect(existsSync(join(state, 'server.json'))).toBe(false)   // agents outside find the copy that does run
     commit('web/server/a.ts', 'x')
     expect(run(['promote'])).toMatchObject({ code: 0, said: expect.stringContaining('prod is stopped') })
     expect(at(prod)).toBe(at(repo))

@@ -375,9 +375,10 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   /** The checkout a conversation was held in, taken into the app if only git knows it; the project's own when it is gone. */
   async function checkoutFor(workspace: Workspace, cwd: string | null): Promise<Worktree> {
     const home = homeOf(workspace)
-    const [, ...others] = await checkoutsOf(home.path)
-    const held = `${realPath(cwd ?? '')}/`
-    const path = others.find((entry) => existsSync(entry) && held.startsWith(`${entry}/`))
+    if (!cwd) return home
+    const held = `${realPath(cwd)}/`
+    // The innermost: a worktree can lie inside another checkout.
+    const [path] = (await checkoutsOf(home.path)).filter((entry) => existsSync(entry) && held.startsWith(`${entry}/`)).sort((a, b) => b.length - a.length)
     if (!path) return home
     const known = state.worktrees.find((entry) => entry.projectID === workspace.projectID && realPath(entry.path) === path)
     if (known) { known.isArchived = false; return known }
@@ -523,7 +524,11 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   /** A session was archived or deleted: a workspace it managed gets a new manager. */
   const vacated = (sessionID: string) => {
     const left = state.workspaces.find((entry) => entry.managerID === sessionID)
-    if (left) void staffed(left.projectID)
+    if (!left) return
+    const gone = state.sessions.find((entry) => entry.id === sessionID)
+    if (gone) gone.role = 'worker'   // brought back, it must not be a second manager
+    commit({ ...left, managerID: null })
+    void staffed(left.projectID)
   }
 
   return { settle, vacated, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }

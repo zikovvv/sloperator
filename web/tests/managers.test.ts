@@ -9,7 +9,7 @@ import { findClaudeSession } from '../server/claudeSessions.ts'
 import { agentEnv } from '../server/engines.ts'
 import type { Session } from '../shared/types.ts'
 import type { Workspace } from '../shared/spaces.ts'
-import { startHarness, type Harness } from './helpers/server.ts'
+import { makeRepo, startHarness, type Harness } from './helpers/server.ts'
 
 let h: Harness
 let projectID = ''
@@ -131,6 +131,26 @@ describe('a project\'s Claude Code conversations', () => {
     expect(loaded.projects.find((project) => project.isHome)!.name).toBe('Sloperator')
   })
 
+  it('go on in git\'s own first checkout too, when the project is one of its worktrees', async () => {
+    const first = realpathSync(makeRepo())
+    const linked = `${first}-linked`
+    execFileSync('git', ['-C', first, 'worktree', 'add', '-q', '-b', 'linked', linked])
+    const { id } = await json(await h.post('/api/project', { path: linked }))
+    const [workspace] = (await json(await h.get(`/api/project/${id}/spaces`))).workspaces
+    conversation(first, '88888888-8888-4888-8888-888888888888', 'Held in the first checkout')
+    const { sessions } = await json(await h.post(`/api/workspace/${workspace.id}/import`, { conversations: ['88888888-8888-4888-8888-888888888888'] }))
+    expect((await appState()).worktrees.find((entry: any) => entry.id === sessions[0].worktreeID).path).toBe(first)
+    // One inside another checkout is that one's; a folder that is gone leaves the project's own.
+    const inner = join(first, '.claude', 'worktrees', 'inner')
+    execFileSync('git', ['-C', first, 'worktree', 'add', '-q', '-b', 'inner', inner])
+    conversation(inner, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'Held inside')
+    conversation('/gone/for/good', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Held nowhere now')
+    const more = (await json(await h.post(`/api/workspace/${workspace.id}/import`, { conversations: ['bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'] }))).sessions
+    const { worktrees } = await appState()
+    expect(more.map((session: any) => worktrees.find((entry: any) => entry.id === session.worktreeID).path)).toEqual([inner, linked])
+    await h.del(`/api/project/${id}`)
+  })
+
   it('are found by their whole id wherever they are, the newest copy speaking for them', () => {
     expect(findClaudeSession(elsewhere).cwd).toBe('/w/elsewhere')
     conversation('/w/copy', elsewhere, 'The copy')
@@ -188,6 +208,8 @@ describe('a workspace whose manager goes', () => {
       const [old] = await managersOf(first.id)
       await Promise.all([go(old.id), spaces(), h.post(`/api/workspace/${first.id}/manager`), spaces()])
       expect(await replaced(first.id, old.id)).toHaveLength(1)
+      // Taken out of the archive, the old one is an ordinary session.
+      if (go === ways[0]) { await h.patch(`/api/session/${old.id}`, { isArchived: false }); expect(await managersOf(first.id)).toHaveLength(1) }
     }
     expect(await managersOf(second.id)).toHaveLength(1)
     await h.del(`/api/workspace/${second.id}`)

@@ -71,6 +71,21 @@ describe('Chat odds and ends', () => {
     expect(saveDraft).toHaveBeenLastCalledWith('s1', 'last words', false)
   })
 
+  it('an older save that fails late does not bring its text back over a newer one', async () => {
+    const answers: Array<{ text: string; resolve: () => void; reject: (error: Error) => void }> = []
+    const saveDraft = vi.fn((_id: string, text: string) => new Promise((resolve, reject) => answers.push({ text, resolve: () => resolve({}), reject })))
+    await mountChat([], { draft: async () => ({ text: 'old' }), saveDraft })
+    await waitFor(() => expect(box().value).toBe('old'))
+    for (const text of ['one', 'one two', 'one two three']) {
+      fireEvent.change(box(), { target: { value: text } })
+      await waitFor(() => expect(answers.at(-1)?.text).toBe(text), { timeout: 3000 })
+    }
+    await act(async () => { answers[2].resolve(); answers[1].resolve(); answers[0].reject(new Error('lost')) })
+    expect(localStorage.getItem('orchestrator.typed.s1')).toBeNull()
+    window.dispatchEvent(new Event('pagehide'))   // all of it is saved: nothing to leave behind
+    expect(answers).toHaveLength(3)
+  })
+
   it('keeps in the browser what the server may not have got, and that is what comes back', async () => {
     const note = () => JSON.parse(localStorage.getItem('orchestrator.typed.s1') ?? 'null')
     let down = false

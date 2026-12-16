@@ -28,6 +28,18 @@ working() { curl -sf -m 10 "$API/api/tasks" | node -e 'let s="";process.stdin.on
 # launchd can refuse for a moment after letting the job go.
 start() { for _ in 1 2 3 4 5; do launchctl bootstrap "gui/$(id -u)" "$PLIST" && return 0; sleep 2; done; return 1; }
 packages() { (cd "$PROD/web" && npm ci); }
+# The packages that worked are set aside while new ones install, so that going back never needs the network.
+ASIDE="$HOME/.sloperator-prod/node_modules.before"
+new_packages() {
+  echo "$CHANGED" | grep -q '^web/package' || return 0
+  mkdir -p "$(dirname "$ASIDE")" || return 1
+  [ ! -d "$PROD/web/node_modules" ] || mv "$PROD/web/node_modules" "$ASIDE" || return 1
+  packages
+}
+go_back() {
+  git -C "$PROD" reset --hard "$BEFORE" >/dev/null   # its tree was clean, so this only undoes the merge
+  [ ! -d "$ASIDE" ] || { rm -rf "$PROD/web/node_modules"; mv "$ASIDE" "$PROD/web/node_modules"; }
+}
 stop() {
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
   for _ in $(seq 30); do loaded || return 0; sleep 1; done
@@ -119,26 +131,29 @@ PLIST
     fi
     backup
     OLD_PID=$(server_pid)
+    rm -rf "$ASIDE"
     git -C "$PROD" merge --no-edit "$FROM" >/dev/null || { git -C "$PROD" merge --abort; die "$FROM does not merge cleanly into $BRANCH; nothing changed"; }
     if ! loaded; then   # stopped by the person: it stays stopped
-      packages
+      new_packages || { go_back; die "the packages of $FROM did not install; prod is still stopped, on ${BEFORE:0:7}"; }
+      rm -rf "$ASIDE"
       say "merged $(git -C "$PROD" log -1 --format='%h %s'); prod is stopped, '$0 restart' starts it"
       exit 0
     fi
     UP=1
     if [ -n "$ANEW" ]; then
       stop
-      { ! echo "$CHANGED" | grep -q '^web/package' || packages; } && start || UP=
+      new_packages && start || UP=
     elif [ -n "$RESTARTS" ]; then
       for _ in $(seq 30); do [ "$(server_pid)" != "$OLD_PID" ] && break; sleep 1; done
     fi
     if [ -z "$UP" ] || ! wait_healthy; then
-      git -C "$PROD" reset --hard "$BEFORE" >/dev/null   # its tree was clean, so this only undoes the merge
       stop
+      go_back
       [ -z "$SAVED" ] || cp "$SAVED" "$STATE_DIR/state.json"   # the older code drops what it does not know when it saves
-      packages >/dev/null && start && wait_healthy || die "prod is down and going back to ${BEFORE:0:7} did not help; see $LOG"
+      start && wait_healthy || die "prod is down and going back to ${BEFORE:0:7} did not help; see $LOG"
       die "$FROM did not come up in prod, which is back on ${BEFORE:0:7}; see $LOG"
     fi
+    rm -rf "$ASIDE"
     say "now on $(git -C "$PROD" log -1 --format='%h %s')"
     ;;
 
@@ -149,6 +164,7 @@ PLIST
     ;;
 
   restart) backup; stop; start; wait_healthy && say "running" || die "it did not come up; see $LOG" ;;
-  stop) backup; stop; say "stopped until the next install or restart" ;;
+  stop) backup; stop; rm -f "$STATE_DIR/server.json"   # so that nothing takes it for the copy to speak to
+    say "stopped until the next install or restart" ;;
   *) echo "usage: $0 install | promote [--force] | status | restart | stop" >&2; exit 2 ;;
 esac

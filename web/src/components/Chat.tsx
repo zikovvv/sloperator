@@ -356,6 +356,7 @@ export function Chat({
   const note = useRef(readStored<{ text: string; whole: boolean } | null>(noteKey, null))
   const sent = useRef<string | null>(null)   // last asked to be saved
   const kept = useRef('')                    // last known to be saved
+  const saves = useRef(0)                    // an older save's answer says nothing once a newer one is on its way
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>
     let left = false
@@ -382,10 +383,11 @@ export function Chat({
   const latestDraft = useRef(draft)
   latestDraft.current = draft
   const saveDraft = (text: string, leaving = false) => {
+    const mine = ++saves.current
     sent.current = text
     api.saveDraft(session.id, text, leaving).then(
-      () => { kept.current = text; if (!leaving) forgetStored(noteKey) },
-      () => { sent.current = null; writeStored(noteKey, { text, whole: true }) })
+      () => { if (mine !== saves.current) return; kept.current = text; if (!leaving) forgetStored(noteKey) },
+      () => { if (mine !== saves.current) return; sent.current = null; writeStored(noteKey, { text, whole: true }) })
   }
   useEffect(() => {
     if (!draftLoaded.current || draft === sent.current) return

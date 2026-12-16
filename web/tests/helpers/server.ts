@@ -49,7 +49,8 @@ export async function startHarness(): Promise<Harness> {
   const { startServer } = await import('../../server/app.ts')
   const started = await startServer({ port: 0, background: false, signals: false })
   const base = `http://127.0.0.1:${started.port}`
-  const headers = { 'content-type': 'application/json', Origin: base }
+  // A connection of its own: a kept one can time out while the test blocks on git, and is then reused as it closes.
+  const headers = { 'content-type': 'application/json', Origin: base, connection: 'close' }
   const send = (method: string) => (path: string, body?: unknown) =>
     fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
   return {

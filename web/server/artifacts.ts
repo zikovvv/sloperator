@@ -5,7 +5,8 @@ import type { Artifact, ArtifactRun } from '../shared/spaces.ts'
 export const OUTPUT_LIMIT = 64 * 1024
 export const RUN_TIMEOUT_MS = Number(process.env.ORCHESTRATOR_ARTIFACT_TIMEOUT_MS ?? 30_000)
 const runs = new Set<number>()
-const killGroup = (pid: number) => { try { process.kill(-pid, 'SIGKILL') } catch { /* already gone */ } }
+// Stopped first: a shell whose running step is killed a moment before it is would start the next one.
+const killGroup = (pid: number) => { try { process.kill(-pid, 'SIGSTOP'); process.kill(-pid, 'SIGKILL') } catch { /* already gone */ } }
 /** Commands still running when the app stops would otherwise go on with nobody to read them. */
 export function stopAllRuns() { for (const pid of runs) killGroup(pid) }
 const tail = (text: string) => (text.length > OUTPUT_LIMIT ? text.slice(-OUTPUT_LIMIT) : text)
