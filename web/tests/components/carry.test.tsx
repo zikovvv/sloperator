@@ -18,7 +18,7 @@ function setup() {
   const stage = { current: { getBoundingClientRect: () => ({ left: 0, top: 50, right: 1000, bottom: 850 }) } as HTMLElement }
   const ghost = { current: document.createElement('div') }
   return renderHook(() => {
-    const [screens, setScreens] = useState([screen('a', ['w']), screen('b'), screen('c')])
+    const [screens, setScreens] = useState([screen('a', ['w']), screen('b'), screen('c', ['v'])])
     const [current, setCurrent] = useState('a')
     const [open, setOpen] = useState(false)
     const look = setCurrent
@@ -145,6 +145,27 @@ describe('a window carried over the edge', () => {
     act(() => result.current.move('w', 997, 400))
     await wait(HOLD_MS)
     expect(result.current.current).toBe('b')
+  })
+
+  it('past either end only from a screen with something on it, the window in hand aside', async () => {
+    const { result } = setup()
+    const at = (x: number) => act(() => result.current.move('w', x, 400))
+    at(2)
+    expect(result.current.carry!.edge).toBeNull()   // a holds only the window in hand
+    act(() => result.current.look('b')); at(998); at(2)
+    expect(result.current.carry!.edge).toBe('left')
+    act(() => result.current.look('c')); at(998)
+    expect(result.current.carry!.edge).toBe('new')
+  })
+
+  it('past the first screen, from one with more on it than the window in hand', async () => {
+    const { result: fuller } = setup()
+    act(() => fuller.current.look('c')); act(() => fuller.current.move('v', 500, 400)); act(() => fuller.current.look('a')); act(() => fuller.current.move('v', 2, 400))
+    expect(fuller.current.carry!.edge).toBe('new-left')
+    await wait(HOLD_MS)
+    expect(fuller.current).toMatchObject({ current: 'new0', ids: ['new0', 'a', 'b', 'c'] })
+    act(() => fuller.current.move('v', 3, 400))
+    expect(fuller.current.carry!.edge).toBeNull()   // the new one is empty: no more
   })
 
   it('a new screen it is let go on stays', async () => {

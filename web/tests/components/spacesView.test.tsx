@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Artifact, SpaceWindow, Workspace } from '../../shared/spaces.ts'
 import type { Project, Session, Worktree } from '../../shared/types.ts'
+import { GAP_MS } from '../../src/components/spaces/swipe.ts'
 
 beforeEach(() => { vi.resetModules(); localStorage.clear() })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
@@ -395,6 +396,38 @@ describe('Spaces', () => {
     // Its session previews: a manager that is not working shows what it said last; a quiet one nothing.
   })
 
+  it('two fingers sideways switch screens, and past the end make one only from a screen with something on it', async () => {
+    const animate = (Element.prototype as any).animate
+    ;(Element.prototype as any).animate = () => ({ cancel: () => {}, effect: { getComputedTiming: () => ({ progress: 1 }) } })
+    try {
+      const grown = workspaceOf({ screens: [{ id: 'n', title: 'New', windows: [] }, ...workspaceOf().screens] })
+      const { calls, view } = await mount({}, { workspaceOp: async (_id: string, body: any) => ({ workspace: body.op === 'add_screen' ? grown : workspaceOf() }) })
+      const root = view.container.querySelector('.spaces')!
+      const at = () => screen.getByRole('main').getAttribute('aria-label')
+      const swipe = async (deltas: number[]) => {
+        for (const deltaX of deltas) fireEvent(root.querySelector('[data-testid="screen"]')!, new WheelEvent('wheel', { deltaX, bubbles: true, cancelable: true }))
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, GAP_MS + 30)) })
+      }
+      await swipe([5, 5])
+      expect(view.container.querySelectorAll('[data-testid="pane"]')).toHaveLength(1)   // the one pulled in is gone again
+      await swipe([10, 10, 10])
+      expect(at()).toBe('Runs')
+      await swipe([10, 10, 10, 10])   // Runs is empty: nothing past it
+      expect([at(), ops(calls).filter((change) => change.op === 'add_screen')]).toEqual(['Runs', []])
+      await swipe([-10, -10, -10])
+      expect(at()).toBe('Screen 1')
+      await swipe([-10, -10, -10])
+      expect(ops(calls).at(-1)).toEqual({ op: 'add_screen', index: 0 })
+      // Past the last, from one with windows: after it.
+      view.unmount()
+      localStorage.clear()
+      const one = workspaceOf({ screens: [workspaceOf().screens[0]] })
+      const alone = await mount({ storeWorkspaces: [one] })
+      for (const deltaX of [10, 10, 10]) fireEvent(alone.view.container.querySelector('[data-testid="screen"]')!, new WheelEvent('wheel', { deltaX, bubbles: true, cancelable: true }))
+      expect(ops(calls).at(-1)).toEqual({ op: 'add_screen', index: 1 })   // the api of the first mount: modules are kept
+    } finally { (Element.prototype as any).animate = animate }
+  })
+
   it('adds a screen past either end or at an edge and goes there; removes one and goes to the one beside it', async () => {
     const said: string[] = []
     window.addEventListener('orchestrator:toast', (event) => said.push((event as CustomEvent).detail.text))
@@ -420,7 +453,7 @@ describe('Spaces', () => {
     expect(ops(calls).at(-1)).toEqual({ op: 'add_screen', index: 1 })
     await arrive()
     // Under a window that fills the screen there are no edges to press.
-    now = { ...now, screens: now.screens.map((entry, at) => (at === 1 ? { ...entry, windows: [{ ...win('f', 'usage', null), full: true as const }] } : entry)) }
+    now = { ...now, screens: now.screens.map((entry, at) => (at === 1 ? { ...entry, windows: [{ ...win('f', 'usage', null), full: true as const }] } : at === now.screens.length - 1 ? { ...entry, windows: [win('g', 'usage', null)] } : entry)) }
     view.rerender(<SpacesView {...props} storeWorkspaces={[now, second]} />)
     expect(screen.queryByRole('button', { name: 'New screen on the right' })).toBeNull()
     // In the overview too: it stays open, and the new one is the one outlined.
@@ -430,6 +463,10 @@ describe('Spaces', () => {
     expect(ops(calls).at(-1)).toEqual({ op: 'add_screen', index: 5 })
     await arrive()
     expect(screen.getByTestId('all-screens').querySelector('.spaces-thumb-current')!.textContent).toContain('New 5')
+    // From an empty screen at the end nothing more is made, however often it is asked.
+    const asked = calls.length
+    alt({ key: 'ArrowRight' }); alt({ key: 'ArrowRight' })
+    expect(calls).toHaveLength(asked)
     // ⌥⌫: this screen goes, its neighbour is shown, and where its windows went is said.
     alt({ key: 'Backspace', repeat: true })
     alt({ key: 'Backspace' })
@@ -802,6 +839,10 @@ describe('Spaces', () => {
       expect(stage.getAttribute('aria-label')).toBe('Runs')
       expect(board.isConnected).toBe(true)
       expect([board.dataset.carried, board.style.zIndex]).toEqual(['true', '999'])
+      expect(screen.queryByTestId('carry-edge')).toBeNull()   // Runs is empty: nothing is made past it
+      alt({ code: 'Digit1' })
+      fireEvent.pointerMove(bar, { clientX: 2, clientY: 100 })
+      expect(screen.getByTestId('carry-edge').dataset.edge).toBe('new-left')
       expect(screen.getByTestId('carry-edge').textContent).toBe('New screen')
       fireEvent.pointerMove(bar, { clientX: 500, clientY: 20 })
       expect(screen.getByTestId('carry-edge').dataset.edge).toBe('top')

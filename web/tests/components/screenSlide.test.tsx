@@ -117,6 +117,40 @@ describe('screens slide like macOS Spaces', () => {
     expect(panes()).toEqual(['c 0%'])
   })
 
+  it('fingers move the screens and pull in the next one; the slide goes on from where they left it, or they go back', () => {
+    const handle: { current: any } = { current: null }
+    const pulled = (current: string, peek?: string) => (
+      <ScreenSlide screens={screens} current={current} covered={false} peek={peek} handle={handle}>{(entry, away) => <Window id={entry.id} away={away} />}</ScreenSlide>)
+    const { rerender, container } = render(pulled('a'))
+    const row = container.querySelector<HTMLElement>('.spaces-row')!
+    handle.current.back()   // nothing moved: nothing to go back from
+    expect(runs).toHaveLength(0)
+    rerender(pulled('a', 'b'))
+    expect(panes()).toEqual(['a 0%', 'b 100%'])
+    handle.current.nudge(-12)
+    expect(row.style.transform).toBe('translateX(-12px)')
+    handle.current.nudge(0)
+    expect(row.style.transform).toBe('')
+    handle.current.nudge(-12)
+    handle.current.back()
+    expect([row.style.transform, runs[0].from, runs[0].options.duration]).toEqual(['', 'translateX(-12px)', 220])
+    handle.current.nudge(-20)
+    rerender(pulled('b', 'b'))
+    expect(row.style.transform).toBe('')
+    expect(runs[1].from).toBe('translateX(calc(100% + -20px))')
+    handle.current.nudge(-5)   // the slide runs: the fingers wait
+    handle.current.bounce(1)
+    expect(runs).toHaveLength(2)
+    finish()
+    rerender(pulled('b'))
+    expect(panes()).toEqual(['b 0%'])
+    handle.current.bounce(-1)   // nowhere to go: it gives a little the way it was pushed, and comes back
+    expect([runs.length, runs.at(-1)!.to, runs.at(-1)!.options.easing]).toEqual([3, 'translateX(28px)', 'ease-out'])
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce') }))
+    handle.current.nudge(-30)   // nothing moves under the fingers with less motion asked for
+    expect(row.style.transform).toBe('')
+  })
+
   it('the one sliding out is removed on the way: the current one is simply there', () => {
     const { rerender } = render(slide('a'))
     rerender(slide('b'))

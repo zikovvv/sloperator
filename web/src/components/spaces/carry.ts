@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import type { Rect, Screen } from '../../../shared/spaces.ts'
+import { growsPast, type Rect, type Screen } from '../../../shared/spaces.ts'
 import { SLIDE_MS } from './ScreenSlide.tsx'
 
 /** Held at an edge this long, a window goes over it. */
 export const HOLD_MS = 600
 const EDGE_PX = 6
 
-export type CarryEdge = 'left' | 'right' | 'new' | 'top'
+export type CarryEdge = 'left' | 'right' | 'new' | 'new-left' | 'top'
 export interface Carry {
   id: string
   /** The screen it was taken from: it stays mounted there until it is let go. */
@@ -48,13 +48,14 @@ export function useCarry({ stage, ghost, screens, current, open, look, addScreen
   }
   const at = () => now.current.screens.findIndex((screen) => screen.id === now.current.current)
 
-  const edgeAt = ({ x, y, made }: Doing): CarryEdge | null => {
+  const edgeAt = ({ x, y, id }: Doing): CarryEdge | null => {
     const box = stage.current!.getBoundingClientRect()
     if (y < box.top) return 'top'
-    if (x <= box.left + EDGE_PX) return at() > 0 ? 'left' : null
-    if (x < box.right - EDGE_PX) return null
-    if (at() < now.current.screens.length - 1) return 'right'
-    return made.includes(now.current.current!) ? null : 'new'   // holding on does not make them without end
+    const left = x <= box.left + EDGE_PX
+    if (!left && x < box.right - EDGE_PX) return null
+    if (left ? at() > 0 : at() < now.current.screens.length - 1) return left ? 'left' : 'right'
+    // Holding on past the end makes one screen, not one after another.
+    return growsPast(now.current.screens[at()], id) ? left ? 'new-left' : 'new' : null
   }
   const tidy = (ids: string[], keep?: string) => {
     for (const id of ids) if (id !== keep && !now.current.screens.find((screen) => screen.id === id)?.windows.length) void op({ op: 'remove_screen', id })
@@ -63,8 +64,8 @@ export function useCarry({ stage, ghost, screens, current, open, look, addScreen
     const held = doing.current!
     const from = now.current.current!
     if (held.edge === 'top') pick(true)
-    else if (held.edge !== 'new') look(now.current.screens[at() + (held.edge === 'left' ? -1 : 1)].id)
-    else void addScreen(at() + 1).then((id) => {
+    else if (held.edge === 'left' || held.edge === 'right') look(now.current.screens[at() + (held.edge === 'left' ? -1 : 1)].id)
+    else void addScreen(held.edge === 'new' ? at() + 1 : 0).then((id) => {
       if (!id) return
       held.made.push(id)
       if (doing.current !== held) { look(held.gaveUp ? held.home : from); tidy([id]) }   // let go while it was being made

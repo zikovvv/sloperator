@@ -18,6 +18,8 @@
     --ui-font-size: 13px;
   }
   html, body, #root { height: 100%; }
+  /* Two fingers sideways switch screens in Spaces: never the browser's swipe back. */
+  html:has(.spaces), html:has(.spaces) body { overscroll-behavior-x: none; }
   input, progress { accent-color: rgb(var(--accent)); }
   body {
     @apply bg-ink-950 text-ink-100 antialiased;
@@ -438,9 +440,10 @@ em[data-status] { color: var(--status); }
 [data-testid="window-chip"][data-carried] { opacity: 0.35; }
 /* An edge a dragged window is held at: it lights up as long as holding on takes. */
 .spaces-carry-edge { @apply pointer-events-none absolute flex items-center; z-index: 1001; background: linear-gradient(var(--to), transparent, rgb(var(--accent) / 0.7)); animation: carry-fill 600ms ease-in both; }
-.spaces-carry-edge[data-edge="left"] { --to: to left; inset: 0 auto 0 0; width: 72px; }
+.spaces-carry-edge[data-edge="left"], .spaces-carry-edge[data-edge="new-left"] { --to: to left; inset: 0 auto 0 0; width: 72px; }
 .spaces-carry-edge[data-edge="right"], .spaces-carry-edge[data-edge="new"] { --to: to right; inset: 0 0 0 auto; width: 72px; justify-content: end; }
 .spaces-carry-edge[data-edge="top"] { --to: to top; inset: 0 0 auto 0; height: 72px; }
+.spaces-carry-edge[data-edge="new-left"] > span { @apply rounded-l-none rounded-r-md; }
 .spaces-carry-edge > span { @apply rounded-l-md bg-accent px-2 py-1 text-[12px] font-semibold text-on-accent; writing-mode: vertical-rl; }
 @keyframes carry-fill { from { opacity: 0.15; } to { opacity: 1; } }
 .spaces-carry-ghost { @apply pointer-events-none fixed left-0 top-0 flex h-[110px] w-[180px] items-start gap-1.5 overflow-hidden rounded-lg border border-accent bg-ink-900/90 p-2 text-[12px] font-semibold text-ink-100; z-index: 60; margin: -12px 0 0 -90px; box-shadow: 0 14px 44px rgb(0 0 0 / 0.4); }

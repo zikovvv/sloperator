@@ -83,6 +83,18 @@ one in the person's hand, and on while it is held there, past the last one to a 
 screens come up: let go over one, it goes there as it is. Esc puts it back, and takes a screen made for it away. Its
 own screen stays mounted until it is let go, so what is in it goes on; on the new screen it is loaded anew.
 
+Two fingers sideways on the trackpad switch screens (`swipe.ts`): the row follows the fingers with the screen beside
+pulled in, and after `swipePx` (24 by default, 8 to 160, in the dock settings) it slides on. One gesture switches once,
+its momentum included; a gesture ends after 140 ms without wheel events, or when a rising push follows a tail (five
+falls in a row) that has died down to a quarter. A sideways scroll that something under the pointer can use (a table,
+code, an editor) is that thing's for the whole gesture; only a fresh gesture at its edge moves screens. Sideways means
+clearly so (twice the vertical); vertical never switches. `overscroll-behavior-x: none` on the page keeps Chrome's
+swipe-back from firing.
+
+Past the first or last screen, by swipe, ⌥←/→ or a window held at the edge, a new screen is made only when the screen
+being left has something on it (a window in hand does not count, `growsPast`). From an empty one the row gives (up to
+56 px under the fingers, a short bounce for a key) and nothing is made, so no gesture or key piles up empty screens.
+
 Screens slide, however they are switched: to a higher one the row moves left, to a lower one right, in
 280 ms (`ScreenSlide.tsx`, one transform on one row). The screen left behind stays mounted until the slide
 ends. Nothing slides under an overview, from a removed screen, or with the system's reduced motion on.

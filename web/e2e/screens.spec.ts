@@ -29,9 +29,9 @@ test('screens are added at the edges and past the ends, by keys and in the overv
   await page.keyboard.press('Alt+ArrowLeft')
   await expect(main(page)).toHaveAttribute('aria-label', 'Screen 3')
   expect((await screens(page)).map((screen) => screen.title)).toEqual(['Screen 3', 'Screen 1', 'Screen 2'])
-  // In the overview: past the last one. ⌥↓ goes into the windows of the outlined screen, again back to it.
+  // In the overview: to the last one, and past it nothing, it being empty. ⌥↓ goes into the windows of the outlined screen, again back to it.
   await page.keyboard.press('Alt+ArrowUp')
-  for (const expected of ['Screen 1', 'Screen 2', 'Screen 4']) {
+  for (const expected of ['Screen 1', 'Screen 2', 'Screen 2']) {
     await page.keyboard.press('Alt+ArrowRight')
     await expect(page.locator('.spaces-thumb-current')).toContainText(expected)
   }
@@ -40,7 +40,8 @@ test('screens are added at the edges and past the ends, by keys and in the overv
   await page.keyboard.press('Alt+ArrowDown')
   await expect(page.getByTestId('all-screens')).toHaveCount(0)
   await expect(page.getByTestId('expose')).toHaveCount(0)
-  await expect(main(page)).toHaveAttribute('aria-label', 'Screen 4')
+  await expect(main(page)).toHaveAttribute('aria-label', 'Screen 2')
+  expect((await screens(page)).map((screen) => screen.title)).toEqual(['Screen 3', 'Screen 1', 'Screen 2'])
   // ⌥⌫ on the one with the windows: they go to its left neighbour, and so do we.
   await page.keyboard.press('Alt+Digit2')
   await expect(main(page)).toHaveAttribute('aria-label', 'Screen 1')
@@ -49,7 +50,7 @@ test('screens are added at the edges and past the ends, by keys and in the overv
   await expect(main(page)).toHaveAttribute('aria-label', 'Screen 3')
   await expect(windowOf(page, 'Board')).toBeVisible()
   await expect(page.getByText(`Its ${held} windows are on Screen 3.`)).toBeVisible()
-  expect((await screens(page)).map((screen) => `${screen.title}: ${screen.windows.length}`)).toEqual([`Screen 3: ${held}`, 'Screen 2: 0', 'Screen 4: 0'])
+  expect((await screens(page)).map((screen) => `${screen.title}: ${screen.windows.length}`)).toEqual([`Screen 3: ${held}`, 'Screen 2: 0'])
 })
 
 test('the overview zooms out of the screen and back into it', async ({ page }) => {

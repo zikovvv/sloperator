@@ -403,7 +403,8 @@ export function ReviewPanel({
     renderOverviewRuler: true, overviewRulerLanes: 3, overviewRulerBorder: false,
     hideCursorInOverviewRuler: false, selectionHighlight: true,
     occurrencesHighlight: 'singleFile' as const,
-    scrollbar: { horizontal: 'auto' as const, verticalScrollbarSize: 14, horizontalScrollbarSize: 8 },
+    // What it cannot scroll any further goes on to the page: a sideways swipe there moves screens.
+    scrollbar: { horizontal: 'auto' as const, verticalScrollbarSize: 14, horizontalScrollbarSize: 8, alwaysConsumeMouseWheel: false },
   }
 
   /**

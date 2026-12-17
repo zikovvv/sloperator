@@ -147,6 +147,22 @@ test('Spaces with 10 screens of 12 windows stays within its budgets', async ({ p
   const slid = report.slid = await timed(page, 90, 150, async () => {
     for (const key of ['Alt+ArrowRight', 'Alt+ArrowRight', 'Alt+ArrowRight', 'Alt+ArrowLeft', 'Alt+ArrowLeft', 'Alt+ArrowLeft']) { await page.keyboard.press(key); await page.waitForTimeout(500) }
   })
+  // Two fingers sideways, there and back, each with its momentum.
+  // Sent from the page one a frame, as the trackpad does: from outside, a busy page gets them late and apart.
+  const swiped = report.swiped = await timed(page, 90, 150, () => page.evaluate(async () => {
+    const under = document.querySelector('[data-testid="screen"]')!
+    const to: string[] = (window as any).swipedTo = []
+    for (const by of [1, 1, 1, -1, -1, -1]) {
+      for (const delta of [2, 4, 8, 14, 22, 30, 26, 22, 18, 14, 10, 7, 5, 3, 2, 1, 1]) {
+        under.dispatchEvent(new WheelEvent('wheel', { deltaX: by * delta, bubbles: true, cancelable: true }))
+        await new Promise(requestAnimationFrame)
+      }
+      await new Promise((resolve) => setTimeout(resolve, 450))
+      to.push(under.getAttribute('aria-label')!)
+    }
+  }))
+  expect(await page.evaluate(() => (window as any).swipedTo)).toEqual(['Screen 2', 'Screen 3', 'Screen 4', 'Screen 3', 'Screen 2', 'Screen 1'])
+
   // All windows side by side, and all screens with their 120 windows live in them, while everything streams.
   const spread = report.spread = await timed(page, 90, 150, async () => { for (let time = 0; time < 4; time++) { await page.keyboard.press('Alt+ArrowDown'); await page.waitForTimeout(500) } })
   await page.keyboard.press('Alt+ArrowUp')
@@ -180,12 +196,13 @@ test('Spaces with 10 screens of 12 windows stays within its budgets', async ({ p
   expect.soft(streamed.total, 'components drawn while everything streams').toBeLessThan(12_000)
   expect.soft(dragged.total, 'components drawn while a window is dragged').toBeLessThan(12_000)
   expect.soft(slid.total, 'components drawn by six slides').toBeLessThan(60_000)
+  expect.soft(swiped.total, 'components drawn by six swipes').toBeLessThan(60_000)
   expect.soft(spread.total, 'components drawn by spreading the windows four times').toBeLessThan(60_000)
   expect.soft(overview.total, 'components drawn while everything streams in 120 small windows').toBeLessThan(40_000)
   expect.soft(small.total, 'components drawn for one line in a chat that five screens show small').toBeLessThan(150)
   expect.soft(opened.longest, 'ms the page did not answer while all screens filled').toBeLessThan(250)
   // Of 20 frames 19 within 50 ms (90 in a slide), and no stretch of 120 ms (150) without an answer.
-  for (const [name, what] of Object.entries({ streamed, dragged, slid, spread, overview })) expect.soft(what.within, `${name} keeps up: ${what.slow} ms a frame, ${what.longest} ms the longest stretch`).toBe(true)
+  for (const [name, what] of Object.entries({ streamed, dragged, slid, swiped, spread, overview })) expect.soft(what.within, `${name} keeps up: ${what.slow} ms a frame, ${what.longest} ms the longest stretch`).toBe(true)
   expect.soft(start.elements, 'elements on the page with 12 windows').toBeLessThan(8000)
   expect.soft(after.elements, 'elements after all that was said').toBeLessThan(8000)
   expect.soft(start.listeners, 'listeners').toBeLessThan(1000)

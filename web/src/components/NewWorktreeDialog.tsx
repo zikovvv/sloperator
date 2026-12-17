@@ -1,4 +1,4 @@
-import { dockOf, type DockSettings } from '../../shared/spaces.ts'
+import { dockOf, SWIPE_LEAST, SWIPE_MOST, type DockSettings } from '../../shared/spaces.ts'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useStoredValue } from '../lib/resizable.ts'
 import { applyAppearance, DEFAULT_APPEARANCE, FONTS, lookOf, THEMES, type Appearance, type ThemeName } from '../lib/theme.ts'
@@ -287,6 +287,14 @@ function DockSettingsRow({ dock, onChange }: { dock: DockSettings; onChange: (ch
         <label className="col-span-2 flex cursor-pointer items-center gap-2 text-[12px] text-ink-300">
           <input type="checkbox" aria-label="Hide the dock until the mouse touches its edge" checked={dock.autoHide} onChange={(event) => onChange({ autoHide: event.target.checked })} />
           Hide the dock until the mouse touches its edge. Holding ⌥ over a kind lists its windows at once.
+        </label>
+        <label className="flex cursor-pointer items-center gap-2 text-[12px] text-ink-300">
+          <input type="checkbox" aria-label="Two fingers sideways switch screens" checked={dock.swipe} onChange={(event) => onChange({ swipe: event.target.checked })} />
+          Two fingers sideways on the trackpad switch screens
+        </label>
+        <label className="block">
+          <span className="label">Switch after {dock.swipePx} px of swipe</span>
+          <input className="mt-2 w-full" type="range" min={SWIPE_LEAST} max={SWIPE_MOST} step={2} aria-label="Swipe distance" disabled={!dock.swipe} value={dock.swipePx} onChange={(event) => onChange({ swipePx: Number(event.target.value) })} />
         </label>
       </div>
     </div>)

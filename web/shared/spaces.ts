@@ -155,6 +155,10 @@ function freeSpot(windows: Rect[], size: { w: number; h: number }): Rect {
   }
   return best.rect
 }
+/** How far two fingers go before the screen switches: the least and the most the setting allows. */
+export const SWIPE_LEAST = 8, SWIPE_MOST = 160
+/** Going on past the first or last screen makes a new one only from a screen with something on it, a window in hand aside. */
+export const growsPast = (screen: Screen, carried?: string) => screen.windows.some((window) => window.id !== carried)
 /** How the dock behaves; kept with the app's settings. */
 export interface DockSettings {
   side: 'bottom' | 'left' | 'right'
@@ -166,15 +170,20 @@ export interface DockSettings {
   peekMs: number
   /** Where a window just opened goes: the free part of this screen, a step from the front one, or a screen of its own. */
   newWindows: 'free' | 'cascade' | 'screen'
+  /** Two fingers sideways on the trackpad switch screens, once they went this many pixels. */
+  swipe: boolean
+  swipePx: number
 }
 const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): T => (allowed.includes(value as T) ? value as T : allowed[0])
 /** Whatever was stored, as settings that can be relied on. */
 export function dockOf(raw: unknown): DockSettings {
   const given = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   const peek = Number(given.peekMs)
+  const swipePx = Number(given.swipePx)
   return {
     side: oneOf(given.side, ['bottom', 'left', 'right'] as const), autoHide: given.autoHide !== false, click: oneOf(given.click, ['cycle', 'thumbs'] as const),
     peekMs: Number.isFinite(peek) && given.peekMs != null ? Math.min(2000, Math.max(0, Math.round(peek))) : 400, newWindows: oneOf(given.newWindows, ['free', 'cascade', 'screen'] as const),
+    swipe: given.swipe !== false, swipePx: Number.isFinite(swipePx) && given.swipePx != null ? Math.min(SWIPE_MOST, Math.max(SWIPE_LEAST, Math.round(swipePx))) : 24,
   }
 }
 /** A page a browser window may show: http and https only. */

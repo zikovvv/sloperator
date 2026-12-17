@@ -2,7 +2,7 @@ import { ContextMenu } from '../ContextMenu.tsx'
 import type { ReviewComment } from '../Chat.tsx'
 import { documentOf, documentRef, isMarkdown } from '../../../shared/documents.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { LAUNCHERS, reviewName, reviewOf, reviewRef, WINDOW_KINDS, WINDOWS, windowStatus, type Artifact, type Card, type Screen, type SpaceWindow, type WindowKind, type Workspace } from '../../../shared/spaces.ts'
+import { growsPast, LAUNCHERS, reviewName, reviewOf, reviewRef, WINDOW_KINDS, WINDOWS, windowStatus, type Artifact, type Card, type Screen, type SpaceWindow, type WindowKind, type Workspace } from '../../../shared/spaces.ts'
 import { calls, worst } from '../../../shared/notices.ts'
 import type { Project, Session, Worktree } from '../../../shared/types.ts'
 import { api } from '../../lib/api.ts'
@@ -10,6 +10,7 @@ import type { LogDensity } from '../../lib/density.ts'
 import type { ModelCatalog } from '../../../shared/models.ts'
 import { SessionControls } from '../SessionControls.tsx'
 import { useDock } from '../../lib/dock.ts'
+import { moves } from '../../lib/motion.ts'
 import { setInView } from '../../lib/notice.ts'
 import { quiet } from '../../lib/quiet.ts'
 import { useKeptValue, useStoredValue } from '../../lib/resizable.ts'
@@ -39,6 +40,7 @@ import { AlertDot, WindowIcon, type WindowStatus } from './WindowIcon.tsx'
 import { WindowThumb } from './WindowThumb.tsx'
 import { Expose, useExpose } from './Expose.tsx'
 import { useCarry } from './carry.ts'
+import { NEW_SCREEN, useSwipe, type SlideHandle } from './swipe.ts'
 
 const commentQuote = ({ file, line, snippet, body }: ReviewComment): NewQuote => ({ label: `${file}:${line}`, text: snippet, note: body })
 
@@ -202,6 +204,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
 
   const look = (screenID: string) => setRemembered((current) => ({ ...current, screen: { ...current.screen, [workspace!.id]: screenID } }))
   const go = (next: number) => look(workspace!.screens[Math.max(0, Math.min(workspace!.screens.length - 1, next))].id)
+  const slide = useRef<SlideHandle | null>(null)
   const adding = useRef(false)   // a key pressed twice makes one screen
   /** A new screen at a place among the others, and there we go. */
   const addScreen = (at: number): Promise<string | null> => {
@@ -215,7 +218,9 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const step = (by: -1 | 1, held: boolean) => {
     const next = index + by
     if (next >= 0 && next < workspace!.screens.length) go(next)
-    else if (!held) void addScreen(next < 0 ? 0 : next)
+    else if (held) return
+    else if (growsPast(screen!)) void addScreen(next < 0 ? 0 : next)
+    else slide.current?.bounce(by)
   }
   /** Its windows go to the screen beside it, where we go too if we were on it. */
   const removeScreen = (gone: Screen) => {
@@ -230,7 +235,12 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const choose = (workspaceID: string) => { setRemembered((current) => ({ ...current, workspaceID })); setOverview(null) }
   const op = (change: Record<string, unknown>) => api.workspaceOp(workspace!.id, change).then(() => true, (error) => { reportError(error); return false })   // only reachable with a workspace on screen
   const ghost = useRef<HTMLDivElement>(null)
+  const [root, setRoot] = useState<HTMLElement | null>(null)
+  const [peeked, setPeeked] = useState<{ from: string; to: string } | null>(null)   // pulled in beside `from` while it is the one in view
   const { carry, move: carryTo, drop: letGo, cancel: giveUp } = useCarry({ stage, ghost, screens: workspace?.screens ?? [], current: screen?.id, open: overview === 'all', look, addScreen, pick: (open) => setOverview(open ? 'all' : null), op })
+  useSwipe({ root, on: dock.swipe && overview === null && zoom.shown === null && !carry && !covered, threshold: dock.swipePx, slide, peek: (to) => setPeeked(to && moves() ? { from: screen!.id, to } : null),
+    go: (to, by) => to === NEW_SCREEN ? void addScreen(by < 0 ? 0 : index + 1) : look(to),
+    neighbour: (by) => workspace?.screens[index + by]?.id ?? (growsPast(screen!) ? NEW_SCREEN : null) })
   /** On this screen where the settings say: its free part, a step from the window in front, or a screen of its own. What is here already only comes forward. */
   const place = (kind: WindowKind, ref: string | null) => {
     const front = screen!.windows.at(-1)
@@ -457,7 +467,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   }
 
   return (
-    <div className="spaces" data-testid="spaces" style={{ ['--space-color' as string]: workspace.color }}>
+    <div ref={setRoot} className="spaces" data-testid="spaces" style={{ ['--space-color' as string]: workspace.color }}>
       <header className="spaces-top titlebar">
         <div className="relative" data-menus>
           <button className="spaces-pill" aria-label="Projects" aria-expanded={menu === 'project'} onClick={() => setMenu(menu === 'project' ? null : 'project')}>
@@ -532,7 +542,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
 
       <div className="spaces-stage" data-dock={dock.autoHide ? undefined : dock.side}>
       <main ref={stage} className="spaces-screen" data-testid="screen" aria-label={screen.title} data-spread={spread ? true : undefined}>
-        <ScreenSlide key={workspace.id} screens={workspace.screens} current={screen.id} covered={overview !== null || zoom.shown !== null} keep={carry?.home}>{(pane, away, at) => (
+        <ScreenSlide key={workspace.id} screens={workspace.screens} current={screen.id} covered={overview !== null || zoom.shown !== null} keep={carry?.home} peek={peeked?.from === screen.id ? peeked.to : undefined} handle={slide}>{(pane, away, at) => (
           <>
             {!pane.windows.length && (
               <div className="spaces-empty">
@@ -557,7 +567,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
           <Expose spread={spread} title={screen.title} titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} onClose={() => setOverview(null)}
                   onPick={(id) => { used(id); setOverview(null); void op({ op: 'raise_window', id }) }}
                   onOrder={(order) => void op({ op: 'order_windows', screenID: screen.id, ids: order })} />)}
-        {carry?.edge && <div key={carry.edge + screen.id} className="spaces-carry-edge" data-testid="carry-edge" data-edge={carry.edge} style={{ animationDuration: `${carry.wait}ms` }}>{carry.edge === 'new' && <span>New screen</span>}</div>}
+        {carry?.edge && <div key={carry.edge + screen.id} className="spaces-carry-edge" data-testid="carry-edge" data-edge={carry.edge} style={{ animationDuration: `${carry.wait}ms` }}>{carry.edge.startsWith('new') && <span>New screen</span>}</div>}
         {/* Not over a window that fills the screen: its scrollbar is there. */}
         {!spread && !screen.windows.at(-1)?.full && (
           <>
