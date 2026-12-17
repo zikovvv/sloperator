@@ -82,6 +82,11 @@ async function createWindow() {
     return { action: 'deny' }
   })
 
+  // Full screen hides the window buttons: the page gives their room back.
+  const fullScreen = () => window.webContents.executeJavaScript(`document.documentElement.toggleAttribute('data-fullscreen', ${window.isFullScreen()})`).catch(() => {})
+  window.on('enter-full-screen', fullScreen)
+  window.on('leave-full-screen', fullScreen)
+  window.webContents.on('did-finish-load', fullScreen)
   await window.loadURL(url)
   if (isDev) window.webContents.openDevTools({ mode: 'detach' })
 }

@@ -94,6 +94,8 @@
 /* The header is the window's title bar in the packaged app: drag it to move the window, double-click
    it to fill the screen (macOS zoom, not the full-screen space). Its controls stay clickable. */
 .titlebar { -webkit-app-region: drag; }
+/* Room for the Mac window buttons, only in the desktop app and not in full screen. */
+html[data-shell='mac']:not([data-fullscreen]) .titlebar-inset { padding-left: 84px; }
 .titlebar button, .titlebar [role='tab'] { -webkit-app-region: no-drag; }
 .map-no-drag { -webkit-app-region: no-drag; }
 .map-tell-chip { animation: map-caption-in 200ms ease-out; } .map-tell { animation: map-window-in 160ms ease-out; }
@@ -248,8 +250,8 @@
 .spaces { @apply flex h-full w-full flex-col; overflow: clip; background:
   radial-gradient(1200px 600px at 20% -10%, color-mix(in srgb, var(--space-color) 14%, transparent), transparent 70%),
   linear-gradient(180deg, rgb(var(--ink-950)), rgb(var(--ink-900))); }
-.spaces-top { @apply flex h-10 shrink-0 items-center gap-1.5 px-3 text-[13px]; padding-left: 84px; }
-.spaces-pill { @apply flex items-center gap-1.5 rounded-full px-2.5 py-1 text-ink-200 transition-colors hover:bg-lift/10 disabled:opacity-50 disabled:hover:bg-transparent; }
+.spaces-top { @apply flex h-10 shrink-0 items-center gap-1 px-3 text-[13px]; container: top / inline-size; }
+.spaces-pill { @apply flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-ink-200 transition-colors hover:bg-lift/10 disabled:opacity-50 disabled:hover:bg-transparent; }
 .spaces-pill[aria-pressed="true"] { @apply bg-lift/10 text-lift; }
 .spaces-ws { @apply flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-ink-300 transition-colors hover:bg-lift/10; }
 .spaces-ws i { width: 8px; height: 8px; border-radius: 9999px; background: var(--ws); }
@@ -257,10 +259,17 @@
 .spaces-dots { @apply flex shrink-0 items-center gap-1 px-1; }
 .spaces-dots button { @apply flex h-6 min-w-6 items-center justify-center gap-1.5 rounded-full bg-lift/5 px-2 text-[11px] font-semibold text-ink-300 transition-colors hover:bg-lift/15 hover:text-lift; }
 .spaces-dots .spaces-dot-current { color: rgb(var(--lift)); background: color-mix(in srgb, var(--space-color) 45%, transparent); }
-.spaces-dots .spaces-dot-current span { @apply max-w-[140px] truncate font-normal; }
+.spaces-dots .spaces-dot-current span { @apply max-w-[240px] truncate font-normal; }
 .spaces-dots button[data-alert] { box-shadow: 0 0 0 2px var(--status); }
-.spaces-ask { @apply mx-2 flex min-w-[120px] flex-1 items-center gap-1 rounded-full bg-ink-900/80 py-0.5 pl-0.5 pr-3 ring-1 ring-lift/5 focus-within:ring-accent/60; }
+.spaces-ask { @apply mx-1 flex min-w-[96px] flex-1 items-center gap-1 rounded-full bg-ink-900/80 py-0.5 pl-0.5 pr-3 ring-1 ring-lift/5 focus-within:ring-accent/60; }
 .spaces-ask input { @apply min-w-0 flex-1 bg-transparent py-1 text-[13px] text-ink-100 outline-none placeholder:text-ink-500; }
+/* A narrow window keeps every pill whole: the long words go first, then the ask box gives way. */
+@container top (max-width: 1180px) { .spaces-top .pill-wide { display: none; } }
+.spaces-top .pill-short { display: none; }
+@container top (max-width: 1000px) {
+  .spaces-ask { @apply min-w-0 flex-none pr-0.5; } .spaces-ask input { display: none; }
+  .spaces-top .pill-long { display: none; } .spaces-top .pill-short { display: inline; }
+}
 .spaces-manager { @apply flex items-center gap-1.5 whitespace-nowrap rounded-full bg-ink-800 px-2.5 py-1 text-[12px] font-semibold text-ink-200 hover:bg-ink-700; }
 .spaces-menu { @apply absolute top-full z-40 mt-1 flex min-w-[200px] flex-col rounded-xl border border-lift/10 bg-ink-900/95 p-1 text-[13px] shadow-2xl backdrop-blur; }
 .spaces-menu > button { @apply rounded-lg px-2.5 py-1.5 text-left hover:bg-lift/10; }

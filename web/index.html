@@ -9,6 +9,8 @@
         root.style.background = 'rgb(20 17 14)'
         try { root.style.cssText = JSON.parse(localStorage.getItem('orchestrator.page')) || root.style.cssText } catch {}
         root.dataset.light = String(root.style.colorScheme === 'light')
+        // The desktop app on a Mac draws its window buttons over the top left; its shell says when they are away (full screen).
+        if (/Electron/.test(navigator.userAgent) && /Mac/.test(navigator.userAgent)) root.dataset.shell = 'mac'
       }
     </script>
     <title>Sloperator</title>

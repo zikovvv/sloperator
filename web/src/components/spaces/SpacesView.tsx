@@ -468,7 +468,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
 
   return (
     <div ref={setRoot} className="spaces" data-testid="spaces" style={{ ['--space-color' as string]: workspace.color }}>
-      <header className="spaces-top titlebar">
+      <header className="spaces-top titlebar titlebar-inset">
         <div className="relative" data-menus>
           <button className="spaces-pill" aria-label="Projects" aria-expanded={menu === 'project'} onClick={() => setMenu(menu === 'project' ? null : 'project')}>
             <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-ok' : 'bg-bad'}`} />{project.name}
@@ -484,7 +484,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
               <button role="menuitem" className="text-ink-400" onClick={() => { setMenu(null); onAddProject() }}>+ Add project…</button>
             </div>)}
         </div>
-        <nav className="relative flex min-w-0 items-center gap-1" aria-label="Workspaces" data-menus>
+        <nav className="relative flex shrink-0 items-center gap-1" aria-label="Workspaces" data-menus>
           {workspaces.map((entry) => (
             entry.id === workspace.id && renaming ? (
               <input key={entry.id} autoFocus className="map-rename" aria-label="Workspace name" defaultValue={entry.title}
@@ -525,15 +525,15 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
           <input aria-label="Ask the manager" value={ask} onChange={(event) => setAsk(event.target.value)}
                  placeholder={`Ask the manager of ${workspace.title}: "put the GPU use on screen 2", "what is left?"`} />
         </form>
-        <button className="spaces-pill" aria-pressed={overview === 'expose'} title="This screen's windows (⌥↓)" onClick={() => setOverview(overview === 'expose' ? null : 'expose')}>Windows</button>
-        <button className="spaces-pill" aria-pressed={overview === 'all'} title="All screens (⌥↑)" onClick={() => setOverview(overview === 'all' ? null : 'all')}>Screens</button>
+        <button className="spaces-pill" aria-pressed={overview === 'expose'} title="This screen's windows (⌥↓)" aria-label="Windows" onClick={() => setOverview(overview === 'expose' ? null : 'expose')}><span className="pill-short">▦</span><span className="pill-long">Windows</span></button>
+        <button className="spaces-pill" aria-pressed={overview === 'all'} title="All screens (⌥↑)" aria-label="Screens" onClick={() => setOverview(overview === 'all' ? null : 'all')}><span className="pill-short">▤</span><span className="pill-long">Screens</span></button>
         {waiting.length > 0 && (
           <button className="spaces-pill text-accent" title={`Waiting for you: ${waiting.map((session) => session.title).join(', ')}`} onClick={() => place('session', waiting[0].id)}>
             <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />Needs you{waiting.length > 1 ? ` (${waiting.length})` : ''}
           </button>)}
-        <button className={`spaces-pill ${busy.length ? 'text-bad' : 'text-ink-500'}`} disabled={!busy.length} title="Stop every turn in this workspace"
+        <button className={`spaces-pill ${busy.length ? 'text-bad' : 'text-ink-500'}`} disabled={!busy.length} title="Stop every turn in this workspace" aria-label={`Stop all${busy.length ? ` (${busy.length})` : ''}`}
                 onClick={() => void api.stopWorkspace(workspace.id).then((reply) => toast(`Stopped ${reply.stopped.length} ${reply.stopped.length === 1 ? 'session' : 'sessions'}.`, 'info')).catch(reportError)}>
-          ■ Stop all{busy.length ? ` (${busy.length})` : ''}
+          ■<span className="pill-wide">Stop all</span>{busy.length ? ` (${busy.length})` : ''}
         </button>
         {globalManager}
         {bell}

@@ -717,8 +717,7 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="titlebar flex items-center gap-2 border-b border-ink-800 bg-ink-900 px-3 py-1.5"
-              style={{ paddingLeft: 84 }} data-testid="titlebar">
+      <header className="titlebar titlebar-inset flex items-center gap-2 border-b border-ink-800 bg-ink-900 px-3 py-1.5" data-testid="titlebar">
         <span className="text-[12px] font-semibold">Sloperator</span>
         <span className={`h-1.5 w-1.5 rounded-full ${store.connected ? 'bg-ok' : 'bg-bad'}`}
               title={store.connected ? 'Connected' : 'Reconnecting…'} />
