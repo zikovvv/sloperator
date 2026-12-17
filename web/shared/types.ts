@@ -269,6 +269,9 @@ export interface PullRequest {
   additions: number
   deletions: number
   changedFiles: number
+  /** GitHub's verdict over all reviews: APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or null when none is asked for. */
+  reviewDecision: string | null
+  conflicts: boolean
   checks: 'pass' | 'fail' | 'pending' | ''
   /** Every check on the head commit, so a failure can be named without opening GitHub. */
   checkRuns: CheckRun[]

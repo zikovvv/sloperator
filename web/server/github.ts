@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { agentEnv, binary } from './engines.ts'
+import { GitHubLimit, quotaOf } from './githubLimit.ts'
 import { splitTotals } from '../shared/testPaths.ts'
 import type {
   CheckResult, CheckRun, GitHubUser, Participant, PRActivity, PRState, PullRequest, SplitTotals,
@@ -46,11 +47,25 @@ export function pullRequestBaseFor(branch: string | null, prs: PullRequest[]): s
   return pr?.baseRefName || null
 }
 
+const runGh = async (cwd: string | undefined, args: string[], timeout: number): Promise<string> =>
+  (await run(binary('gh'), args, { cwd, env: agentEnv(), maxBuffer: 32 * 1024 * 1024, timeout })).stdout
+
+/** One for the whole app: whoever finds a quota used up, nobody asks for more of it until it is back. */
+export const githubLimit = new GitHubLimit((quota) =>
+  runGh(undefined, quota === 'core' ? ['api', 'user', '-i'] : ['api', 'graphql', '-i', '-f', 'query={viewer{login}}'], 15_000)
+    .catch((error: { stdout: string }) => error.stdout))
+
 async function gh(cwd: string, args: string[], timeout = 0): Promise<string> {
   // ENOENT from execFile is ambiguous between a missing binary and a missing cwd.
   if (!existsSync(cwd)) throw new Error(`Project folder is missing: ${cwd}`)
-  const { stdout } = await run(binary('gh'), args, { cwd, env: agentEnv(), maxBuffer: 32 * 1024 * 1024, timeout })
-  return stdout
+  githubLimit.check(quotaOf(args))
+  try {
+    return await runGh(cwd, args, timeout)
+  } catch (error) {
+    await githubLimit.hold(quotaOf(args), (error as { stderr: string }).stderr)
+    githubLimit.check(quotaOf(args))
+    throw error
+  }
 }
 
 /** The words gh or git used for a failure, rather than Node's "Command failed" wrapper. */
@@ -87,13 +102,13 @@ export async function retargetPullRequest(projectPath: string, number: number, b
 }
 
 const viewerCache = new Map<string, string>()
-export function resetGitHubCaches() { viewerCache.clear(); repoCache.clear() }
+export function resetGitHubCaches() { viewerCache.clear(); repoCache.clear(); feeds.clear(); githubLimit.forget() }
 
 /** The logged-in GitHub user, so "mine" and "foreign" can be told apart. */
 export async function viewerLogin(projectPath: string): Promise<string | null> {
   if (viewerCache.has(projectPath)) return viewerCache.get(projectPath)!
   try {
-    const login = (await gh(projectPath, ['api', 'user', '--jq', '.login'])).trim()
+    const login = (await gh(projectPath, ['api', 'graphql', '-f', 'query={viewer{login}}', '--jq', '.data.viewer.login'])).trim()
     if (login) viewerCache.set(projectPath, login)
     return login || null
   } catch {
@@ -107,7 +122,7 @@ query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: [OPEN, MERGED, CLOSED], first: 60, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
-        number title url isDraft state mergedAt closedAt createdAt updatedAt headRefName baseRefName
+        number title url isDraft state reviewDecision mergeable mergedAt closedAt createdAt updatedAt headRefName baseRefName
         additions deletions changedFiles
         author { login avatarUrl }
         assignees(first: 5) { nodes { login avatarUrl } }
@@ -127,22 +142,22 @@ query($owner: String!, $name: String!) {
   }
 }`
 
-const DETAIL_QUERY = `
+/** Half a point of the hourly quota for each pull request, so only those that changed are asked about, by number. */
+const detailQuery = (numbers: number[]) => `
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
-    pullRequests(states: [OPEN, MERGED, CLOSED], first: 60, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      nodes {
-        number bodyText
-        author { login }
-        files(first: 100) { nodes { path additions deletions } }
-        commits(last: 100) { nodes { commit { author { user { login } } } } }
-        comments(last: 50) { nodes { author { __typename login avatarUrl } } }
-        reviews(last: 50) { nodes { author { __typename login avatarUrl } state } }
-        reviewThreads(first: 50) {
-          nodes { isResolved comments(first: 20) { nodes { author { __typename login avatarUrl } } } }
-        }
-      }
-    }
+    ${numbers.map((number) => `pr${number}: pullRequest(number: ${number}) { ...details }`).join('\n    ')}
+  }
+}
+fragment details on PullRequest {
+  number bodyText
+  author { login }
+  files(first: 100) { nodes { path additions deletions } }
+  commits(last: 100) { nodes { commit { author { user { login } } } } }
+  comments(last: 50) { nodes { author { __typename login avatarUrl } } }
+  reviews(last: 50) { nodes { author { __typename login avatarUrl } state } }
+  reviewThreads(first: 50) {
+    nodes { isResolved comments(first: 20) { nodes { author { __typename login avatarUrl } } } }
   }
 }`
 
@@ -162,11 +177,26 @@ export function linearURL(key: string | null, workspace: string | null): string 
   return key && workspace ? `https://linear.app/${workspace}/issue/${key}` : null
 }
 
+const feeds = new Map<string, { tag: string; body: string }>()
+
+/** A REST answer asked for with the mark of the last one: "nothing new" costs nothing of the quota. */
+async function feed(projectPath: string, path: string): Promise<string> {
+  const last = feeds.get(path)
+  const answer = await gh(projectPath, ['api', path, '-i', ...(last ? ['-H', `If-None-Match: ${last.tag}`] : [])])
+    .catch((error: { stdout: string }) => { if (last && /^HTTP\S* 304/.test(error.stdout)) return null; throw error })
+  if (answer === null) return last!.body
+  const split = /\r?\n\r?\n/.exec(answer)
+  const [head, body] = split ? [answer.slice(0, split.index), answer.slice(split.index + split[0].length)] : ['', answer]
+  const tag = /^etag:\s*(.+?)\s*$/im.exec(head)?.[1]
+  if (tag) feeds.set(path, { tag, body })
+  return body
+}
+
 /** Unread GitHub notifications, counted per pull request. Needs the notifications scope. */
 async function unreadByPR(projectPath: string, repo: { owner: string; name: string }) {
   const counts = new Map<number, number>()
   try {
-    const raw = JSON.parse(await gh(projectPath, ['api', '/notifications?per_page=100']))
+    const raw = JSON.parse(await feed(projectPath, '/notifications?per_page=100'))
     const prefix = `/repos/${repo.owner}/${repo.name}/pulls/`
     for (const entry of raw as any[]) {
       if (!entry?.unread || entry.subject?.type !== 'PullRequest') continue
@@ -240,6 +270,7 @@ export async function listPullRequests(projectPath: string, linearWorkspace: str
         lastCommitAt: head?.committedDate ?? null,
         commitCount: raw.commits?.totalCount ?? 0,
         additions: raw.additions ?? 0, deletions: raw.deletions ?? 0, changedFiles: raw.changedFiles ?? 0,
+        reviewDecision: raw.reviewDecision ?? null, conflicts: raw.mergeable === 'CONFLICTING',
         checks: checksOf(head?.statusCheckRollup?.state),
         checkRuns: checkRunsOf(head?.statusCheckRollup?.contexts?.nodes ?? []),
         unread: unread.get(raw.number) ?? 0,
@@ -292,18 +323,18 @@ export function participantsOf(pr: any, viewer: string): Participant[] {
 }
 
 /**
- * The second tier: files, commits, comments and threads per PR. Also learns the Linear
- * workspace from any linear.app link in a body, so keys alone can be turned into links.
+ * The second tier: files, commits, comments and threads of the pull requests given. Also learns the
+ * Linear workspace from any linear.app link in a body, so keys alone can be turned into links.
  */
-export async function pullRequestDetails(projectPath: string, viewer: string): Promise<
+export async function pullRequestDetails(projectPath: string, viewer: string, numbers: number[]): Promise<
   { details: Map<number, PRDetails>; linearWorkspace: string | null }
 > {
   const details = new Map<number, PRDetails>()
   let linearWorkspace: string | null = null
   const repo = await repoOf(projectPath)
   const payload = JSON.parse(await gh(projectPath, [
-    'api', 'graphql', '-f', `query=${DETAIL_QUERY}`, '-F', `owner=${repo.owner}`, '-F', `name=${repo.name}`]))
-  for (const pr of payload.data?.repository?.pullRequests?.nodes ?? []) {
+    'api', 'graphql', '-f', `query=${detailQuery(numbers)}`, '-F', `owner=${repo.owner}`, '-F', `name=${repo.name}`]))
+  for (const pr of Object.values<any>(payload.data?.repository ?? {})) {
     if (!pr?.number) continue
     const mine = (node: any) => node?.author?.login === viewer
     const reviews = (pr.reviews?.nodes ?? []).filter(mine)

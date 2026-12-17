@@ -18,7 +18,7 @@ afterEach(() => { process.env.ORCHESTRATOR_BIN_DIR = join(process.cwd(), 'tests/
 describe('listMyPRComments on thin payloads', () => {
   it('reads a pull request with no reviews and no threads, and a payload with no search at all', async () => {
     fakeGH(`
-if [ "$1" = "api" ] && [ "$2" = "user" ]; then echo "me"; exit 0; fi
+if [[ "$*" == *"query={viewer{login}}"* ]]; then echo "me"; exit 0; fi
 if [ "$1" = "repo" ]; then echo '{"owner":{"login":"o"},"name":"r"}'; exit 0; fi
 if [ "$1" = "api" ] && [ "$2" = "graphql" ]; then
   echo '{"data":{"search":{"nodes":[{"number":5,"title":"t","headRefName":"h","comments":{"nodes":[{"id":"c","author":{"login":"alice"},"body":"look","url":"u","createdAt":"2026-01-01T00:00:00Z"}]}}]}}}'
@@ -31,7 +31,7 @@ exit 2`)
     expect(withNothing.comments.map((comment: any) => comment.id)).toEqual(['discussion-c'])
 
     fakeGH(`
-if [ "$1" = "api" ] && [ "$2" = "user" ]; then echo "me"; exit 0; fi
+if [[ "$*" == *"query={viewer{login}}"* ]]; then echo "me"; exit 0; fi
 if [ "$1" = "repo" ]; then echo '{"owner":{"login":"o"},"name":"r"}'; exit 0; fi
 echo '{"data":{}}'`)
     resetGitHubCaches()

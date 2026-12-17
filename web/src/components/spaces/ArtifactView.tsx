@@ -1,3 +1,4 @@
+import { limitNote } from '../../../shared/githubLimit.ts'
 import { artifactName } from '../../../shared/quotes.ts'
 import { useEffect, useState } from 'react'
 import { parseOutput, type Rendered } from '../../../shared/artifactView.ts'
@@ -90,7 +91,7 @@ export function ArtifactWindow({ artifact, onEdit, onQuote, looking = true }: { 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="artifact-window">
       <div className="spaces-artifact-bar">
-        <span className={`h-1.5 w-1.5 rounded-full ${running ? 'dot-running bg-accent' : artifact.last && !artifact.last.ok ? 'bg-bad' : 'bg-ok'}`} />
+        <span className={`h-1.5 w-1.5 rounded-full ${running ? 'dot-running bg-accent' : artifact.last?.until ? 'bg-warn' : artifact.last && !artifact.last.ok ? 'bg-bad' : 'bg-ok'}`} />
         <span className="truncate" title={artifact.command ?? artifact.description}>
           {running ? 'running…' : artifact.command ? (artifact.last ? `${since(artifact.last.at, now)}${artifact.every ? ` · every ${artifact.every}s` : ' · on request'}` : 'not run yet') : `written by an agent · ${since(artifact.updatedAt, now)}`}
         </span>
@@ -99,7 +100,8 @@ export function ArtifactWindow({ artifact, onEdit, onQuote, looking = true }: { 
                 onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); onQuote({ x: box.left, y: box.bottom + 4 }) }}>Quote</button>
         <button className="chip-button" onClick={onEdit}>Edit</button>
       </div>
-      {artifact.last && !artifact.last.ok && <p className="spaces-artifact-error">Last run failed{artifact.last.exitCode !== null ? ` (exit ${artifact.last.exitCode})` : ''}.</p>}
+      {artifact.last?.until ? <p className="spaces-artifact-limit">{limitNote(artifact.last.until, now)}.{artifact.last.output && ' Below is the last answer.'}</p>
+        : artifact.last && !artifact.last.ok && <p className="spaces-artifact-error">Last run failed{artifact.last.exitCode !== null ? ` (exit ${artifact.last.exitCode})` : ''}.</p>}
       <div className="min-h-0 flex-1 overflow-auto" data-scroll data-quote-label={artifactName(artifact)}><Rendering rendered={rendered} history={artifact.history} /></div>
     </div>)
 }

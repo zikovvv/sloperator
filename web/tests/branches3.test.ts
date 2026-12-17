@@ -53,7 +53,7 @@ describe('github leftovers (fake gh with edge payloads)', () => {
   afterEach(() => { process.env.ORCHESTRATOR_BIN_DIR = join(process.cwd(), 'tests/fixtures/bin') })
   it('handles an empty viewer, null connections, unknown check states and junk notifications', async () => {
     writeFileSync(join(BIN, 'gh'), `#!/bin/bash
-if [ "$1" = "api" ] && [ "$2" = "user" ]; then echo ""; exit 0; fi
+if [[ "$*" == *"query={viewer{login}}"* ]]; then echo ""; exit 0; fi
 if [ "$1" = "repo" ]; then echo '{"owner":{"login":"o"},"name":"r"}'; exit 0; fi
 if [ "$1" = "api" ] && [[ "$2" == /notifications* ]]; then echo '[null,{"unread":true,"subject":null},{"unread":true,"subject":{"type":"PullRequest","url":"https://api.github.com/repos/o/r/pulls/1"}}]'; exit 0; fi
 if [ "$1" = "api" ] && [ "$2" = "graphql" ] && [[ "$*" == *reviewRequests* ]]; then echo '{"data":{"repository":{"pullRequests":{"nodes":[null,{"number":1,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"WEIRD"}}}]},"author":null,"assignees":null,"reviewRequests":{"nodes":[null,{"requestedReviewer":{}}]}},{"number":2,"commits":null,"author":{"login":"x"}}]}}}}'; exit 0; fi
@@ -71,11 +71,11 @@ exit 2
   })
   it('lists comments when the viewer exists and the payload is sparse; a failed first tier reports gh’s words; sparse details count as zero', async () => {
     writeFileSync(join(BIN, 'gh'), `#!/bin/bash
-if [ "$1" = "api" ] && [ "$2" = "user" ]; then echo "me"; exit 0; fi
+if [[ "$*" == *"query={viewer{login}}"* ]]; then echo "me"; exit 0; fi
 if [ "$1" = "repo" ]; then echo '{"owner":{"login":"o"},"name":"r"}'; exit 0; fi
 if [ "$1" = "api" ] && [[ "$2" == /notifications* ]]; then echo 'not even json'; exit 0; fi
 if [ "$1" = "api" ] && [ "$2" = "graphql" ] && [[ "$*" == *search=* ]]; then echo '{"data":{"search":{"nodes":[null,{"number":5,"title":"x","headRefName":"h","comments":null,"reviews":{"nodes":[{"id":"r","author":null,"body":"anon","url":"u","createdAt":"2026-01-01T00:00:00Z"}]},"reviewThreads":{"nodes":[{"comments":null}]}}]}}}'; exit 0; fi
-if [ "$1" = "api" ] && [ "$2" = "graphql" ] && [[ "$*" == *reviewThreads* ]]; then echo '{"data":{"repository":{"pullRequests":{"nodes":[null,{"number":5,"author":null,"bodyText":null,"files":null,"comments":null,"reviews":null,"commits":{"nodes":[null,{"commit":null}]},"reviewThreads":{"nodes":[{"isResolved":false,"comments":null},{"isResolved":false,"comments":{"nodes":[{"author":{"login":"other"}}]}}]}}]}}}}'; exit 0; fi
+if [ "$1" = "api" ] && [ "$2" = "graphql" ] && [[ "$*" == *reviewThreads* ]]; then echo '{"data":{"repository":{"gone":null,"pr5":{"number":5,"author":null,"bodyText":null,"files":null,"comments":null,"reviews":null,"commits":{"nodes":[null,{"commit":null}]},"reviewThreads":{"nodes":[{"isResolved":false,"comments":null},{"isResolved":false,"comments":{"nodes":[{"author":{"login":"other"}}]}}]}}}}}'; exit 0; fi
 if [ "$1" = "api" ] && [ "$2" = "graphql" ]; then echo "boom" >&2; exit 1; fi
 exit 2
 `); chmodSync(join(BIN, 'gh'), 0o755)
@@ -84,7 +84,7 @@ exit 2
     expect(comments.ok).toBe(true); expect(comments.comments).toHaveLength(1); expect(comments.comments[0].author).toBe('')
     const prs = (await listPullRequests('/tmp', null)) as any
     expect(prs.message).toBe('boom')
-    const { details, linearWorkspace } = await pullRequestDetails('/tmp', 'me')
+    const { details, linearWorkspace } = await pullRequestDetails('/tmp', 'me', [5])
     expect(linearWorkspace).toBeNull()
     expect(details.get(5)).toEqual({
       totals: { source: { files: 0, added: 0, removed: 0 }, tests: { files: 0, added: 0, removed: 0 } },
@@ -92,33 +92,33 @@ exit 2
       participants: [{ login: 'other', avatarUrl: '', verdict: null, inlineComments: 1, discussionComments: 0 }],
       activity: { inlineComments: 0, discussionComments: 0, commits: 0, reviews: 0, reviewState: null, threadsOpen: 2, threadsResolved: 0, threadsForMe: 0 },
     })
-    writeFileSync(join(BIN, 'gh'), `#!/bin/bash\nif [ "$1" = "api" ] && [ "$2" = "user" ]; then echo "me"; exit 0; fi\necho '{}' \n`); chmodSync(join(BIN, 'gh'), 0o755)
+    writeFileSync(join(BIN, 'gh'), `#!/bin/bash\nif [[ "$*" == *"query={viewer{login}}"* ]]; then echo "me"; exit 0; fi\necho '{}' \n`); chmodSync(join(BIN, 'gh'), 0o755)
     ;(await import('../server/github.ts')).resetGitHubCaches()
     expect(((await listMyPRComments('/tmp')) as any).ok).toBe(false)
     expect(((await listPullRequests('/tmp', null)) as any).ok).toBe(false)
     // A payload with no data at all is an empty repository, not a crash — for both tiers.
     writeFileSync(join(BIN, 'gh'), `#!/bin/bash
-if [ "$1" = "api" ] && [ "$2" = "user" ]; then echo "me"; exit 0; fi
+if [[ "$*" == *"query={viewer{login}}"* ]]; then echo "me"; exit 0; fi
 if [ "$1" = "repo" ]; then echo '{"owner":{"login":"o"},"name":"r"}'; exit 0; fi
 echo '{}'
 `); chmodSync(join(BIN, 'gh'), 0o755)
     ;(await import('../server/github.ts')).resetGitHubCaches()
     expect(((await listPullRequests('/tmp', null)) as any).prs).toEqual([])
-    expect((await pullRequestDetails('/tmp', 'me')).details.size).toBe(0)
+    expect((await pullRequestDetails('/tmp', 'me', [5])).details.size).toBe(0)
   })
   it('marks failed checks, tolerates notifications without a subject url, files and assignees with holes', async () => {
     writeFileSync(join(BIN, 'gh'), `#!/bin/bash
-if [ "$1" = "api" ] && [ "$2" = "user" ]; then echo "me"; exit 0; fi
+if [[ "$*" == *"query={viewer{login}}"* ]]; then echo "me"; exit 0; fi
 if [ "$1" = "repo" ]; then echo '{"owner":{"login":"o"},"name":"r"}'; exit 0; fi
 if [ "$1" = "api" ] && [[ "$2" == /notifications* ]]; then echo '[{"unread":true,"subject":{"type":"PullRequest"}}]'; exit 0; fi
 if [ "$1" = "api" ] && [ "$2" = "graphql" ] && [[ "$*" == *reviewRequests* ]]; then echo '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1,"commits":{"totalCount":2,"nodes":[{"commit":{"committedDate":"2026-01-01T00:00:00Z","statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[{"__typename":"CheckRun","conclusion":"SUCCESS"}]}}}}]},"author":{"login":"me"},"assignees":{"nodes":[{"login":"a"}]}}]}}}}'; exit 0; fi
-if [ "$1" = "api" ] && [ "$2" = "graphql" ]; then echo '{"data":{"repository":{"pullRequests":{"nodes":[{"number":1,"author":{"login":"me"},"files":{"nodes":[{}]},"reviewThreads":null}]}}}}'; exit 0; fi
+if [ "$1" = "api" ] && [ "$2" = "graphql" ]; then echo '{"data":{"repository":{"pr1":{"number":1,"author":{"login":"me"},"files":{"nodes":[{}]},"reviewThreads":null}}}}'; exit 0; fi
 exit 2
 `); chmodSync(join(BIN, 'gh'), 0o755)
     const { listPullRequests, pullRequestDetails } = await import('../server/github.ts')
     const prs = (await listPullRequests('/tmp', null)) as any
     expect(prs.prs[0]).toMatchObject({ checks: 'fail', unread: 0, isMine: true, assignees: [{ login: 'a', avatarUrl: '' }], checkRuns: [{ name: 'check', result: 'pass', url: null }] })
-    const { details } = await pullRequestDetails('/tmp', 'me')
+    const { details } = await pullRequestDetails('/tmp', 'me', [5])
     expect(details.get(1)!.totals.source).toEqual({ files: 1, added: 0, removed: 0 })
     expect(details.get(1)!.activity.threadsOpen).toBe(0)
   })

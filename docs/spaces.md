@@ -38,6 +38,13 @@ marked `isHome`, left out of every project list) that makes projects and sets up
   there; it stays wherever it is dropped. The only rearranging is what the person does in the overviews.
 - Artifacts refresh lazily: a command artifact is re-run only when a client is looking at it and
   its last run is older than its interval. Nobody looking means nothing runs.
+- GitHub's limit (5,000 requests an hour over REST, 5,000 points over GraphQL) is shared by everything on the
+  account, agents' scripts included, so the app asks little: one listing per project every 3 minutes (2 points),
+  details only of pull requests that changed (half a point each) and of the open ones every half hour, comments
+  only after one of yours moved, notifications with the mark of the last answer (free when nothing is new).
+  Once a quota is used up nothing more of it is asked until GitHub gives it back (`server/githubLimit.ts`), and
+  people see "GitHub limit reached, back at 03:45" while a panel goes on showing its last answer. A panel's
+  command finds the listing the app keeps at `$SLOPERATOR_PULLS_URL`: reading it adds next to nothing.
 - An agent artifact with a watcher session is refreshed by a message to the watcher: on Refresh by
   default, at most every 15 minutes otherwise (each is a paid turn), never while the watcher is
   busy. The message names only the artifact; its description reaches the watcher as data.

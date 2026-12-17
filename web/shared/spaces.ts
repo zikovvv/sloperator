@@ -60,7 +60,7 @@ export function windowStatus(window: SpaceWindow, facts: WindowFacts): WindowSta
     const unread = facts.unread(ref)
     return facts.asking(ref) ? 'asks' : unread !== 'idle' ? unread : facts.running(ref) ? 'working' : 'idle'
   }
-  return window.kind === 'artifact' && facts.artifact(ref)?.last?.ok === false ? 'error' : 'idle'
+  return window.kind === 'artifact' && facts.artifact(ref)?.last?.ok === false && !facts.artifact(ref)!.last!.until ? 'error' : 'idle'
 }
 
 /** A branch or pull request a review shows straight from git, with no checkout of it. */
@@ -110,7 +110,11 @@ export type SessionRole = 'manager' | 'worker' | 'watcher'
 
 export type ArtifactView = 'auto' | 'table' | 'chart' | 'number' | 'text' | 'markdown' | 'html'
 export const ARTIFACT_VIEWS: ArtifactView[] = ['auto', 'table', 'chart', 'number', 'text', 'markdown', 'html']
-export interface ArtifactRun { at: number; ok: boolean; output: string; exitCode: number | null; ms: number }
+export interface ArtifactRun {
+  at: number; ok: boolean; output: string; exitCode: number | null; ms: number
+  /** It ran into GitHub's limit: when that is over. Its output is then still the one from before. */
+  until?: number
+}
 export interface Artifact {
   id: string; workspaceID: string; title: string
   /** What it shows, in the words it was asked for with. */

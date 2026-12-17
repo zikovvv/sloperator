@@ -228,7 +228,7 @@
 @media (prefers-reduced-motion: reduce) { .map-node-working, .map-edge-live, .map-working-text::after, .map-scene-box, .map-scene-line, .map-scene-chip, .map-frame-caption, .map-scene-flow { transition: none; animation: none; } }
 
 /* ---- Spaces: workspaces of screens of windows, put where they were left. ---- */
-.spaces { @apply flex h-full w-full flex-col overflow-hidden; background:
+.spaces { @apply flex h-full w-full flex-col; overflow: clip; background:
   radial-gradient(1200px 600px at 20% -10%, color-mix(in srgb, var(--space-color) 14%, transparent), transparent 70%),
   linear-gradient(180deg, rgb(var(--ink-950)), rgb(var(--ink-900))); }
 .spaces-top { @apply flex h-10 shrink-0 items-center gap-1.5 px-3 text-[13px]; padding-left: 84px; }
@@ -382,6 +382,7 @@ em[data-status] { color: var(--status); }
 .spaces-session-bar { flex-wrap: wrap; gap: 4px 6px; }
 .spaces-branch { @apply min-w-0 truncate font-mono; max-width: 22ch; }
 .spaces-artifact-bar { @apply flex shrink-0 items-center gap-2 border-b border-white/5 px-2.5 py-1 text-[11px] text-ink-400; }
+.spaces-artifact-limit { @apply border-b border-warn/30 bg-warn/10 px-2.5 py-1 text-[12px] text-warn; }
 .spaces-artifact-error { @apply border-b border-bad/30 bg-bad/10 px-2.5 py-1 text-[12px] text-bad; }
 .spaces-table { @apply text-[12.5px]; }
 .spaces-table table { @apply w-full border-collapse; }

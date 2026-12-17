@@ -1,4 +1,5 @@
 import { documentOf, documentRef, isMarkdown, pathWithin } from '../shared/documents.ts'
+import { limitNote } from '../shared/githubLimit.ts'
 import type { DiffFile, Project, Session, Stack, Worktree } from '../shared/types.ts'
 import { isAside } from '../shared/quotes.ts'
 import type { Notice } from '../shared/notices.ts'
@@ -798,7 +799,9 @@ CONTROL_OPERATIONS.push(
     freeWhen: (args) => !given(args.command) && (!given(args.watcher) || given(args.watcher)!.toLowerCase() === 'me'),
     description: 'Puts a live artifact in a workspace and on a screen. With command: a shell command the app re-runs every `every` seconds while someone looks at it; print JSON (an array of objects '
       + 'becomes a table, numbers a chart, {"value": n} a number tracked over time) or columns as CLIs print them. Without command: you write it with update_artifact (markdown or html); '
-      + 'watcher "me" makes this session the one asked to refresh it. A command, or another session as watcher, asks the person first unless this session has full access.',
+      + 'watcher "me" makes this session the one asked to refresh it. A command, or another session as watcher, asks the person first unless this session has full access. '
+      + 'GitHub\'s hourly limit is shared by everything on this machine: for the project\'s pull requests read `curl -s "$SLOPERATOR_PULLS_URL"` (JSON, key `prs`: the 60 last updated, which the app keeps fresh) rather than gh, '
+      + 'and give any other GitHub command 300 seconds or more.',
     inputSchema: { type: 'object', required: ['title'], properties: {
       workspace: SPACE, title: text('Short title.'), description: text('What it shows, in a sentence.'), command: text('Shell command; runs in the worktree given, else the project\'s checkout.'),
       worktree: WORKTREE, every: NUMBER('Seconds between runs while it is on screen; 0 for only when asked. 60 by default with a command; without one, only when asked.'),
@@ -909,7 +912,7 @@ CONTROL_OPERATIONS.push(
         case 'board': return { ...said, board: context.boardText(space) }
         case 'artifact': {
           const artifact = artifactOf(context, window.ref)
-          return { ...said, ...describeArtifact(artifact), shows: (artifact.command ? artifact.last?.output ?? '' : artifact.content).slice(0, 8000) }
+          return { ...said, ...describeArtifact(artifact), ...(artifact.last?.until ? { note: `${limitNote(artifact.last.until, Date.now())}; shows what it printed before` } : {}), shows: (artifact.command ? artifact.last?.output ?? '' : artifact.content).slice(0, 8000) }
         }
         case 'review': return { ...said, ...await compared(context, space, window.ref!, false) }
         case 'terminal': return { ...said, ...await context.call('GET', `/api/worktree/${window.ref}/terminal-text`) as object }

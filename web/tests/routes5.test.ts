@@ -176,9 +176,13 @@ describe('github polling, static fallback, shutdown paths', () => {
     // The first poll records what is already there and says nothing; a later one announces the rest.
     await waitFor(async () => Object.keys(polled.state.seenComments).length > 0, 8000)
     expect(notices.filter((notice) => /commented on|more comments/.test(notice.title))).toEqual([])
-    for (const project of Object.keys(polled.state.seenComments)) polled.state.seenComments[project] = []
-    await waitFor(() => Promise.resolve(notices.some((notice) => /commented on/.test(notice.title))), 8000)
-    await polled.stop()
+    // Minutes later your pull request has moved, with seven comments more.
+    process.env.FAKE_GH_MODE = 'many-comments'
+    const real = Date.now
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + 3 * 60_000)
+    try {
+      await waitFor(() => Promise.resolve(notices.some((notice) => /more comments/.test(notice.title))), 8000)
+    } finally { clock.mockRestore(); delete process.env.FAKE_GH_MODE; await polled.stop() }
     const announced = notices.filter((notice) => /commented on/.test(notice.title))
     expect(announced.length).toBeGreaterThan(0)
     expect(announced[0].body).toBeTruthy()

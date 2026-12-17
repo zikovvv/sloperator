@@ -13,7 +13,7 @@ export const PRESETS: Array<{ title: string; command: string; every: number; vie
   { title: 'Pods running', command: 'runpodctl get pod', every: 60, view: 'table' },
   { title: 'GPU use', command: 'nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total --format=csv', every: 15, view: 'table' },
   { title: 'Machines running', command: "aws ec2 describe-instances --filters Name=instance-state-name,Values=running --query 'Reservations[].Instances[].{id:InstanceId,type:InstanceType,launched:LaunchTime}' --output json", every: 300, view: 'table' },
-  { title: 'Open pull requests', command: 'gh pr list --json number,title,headRefName,isDraft,reviewDecision', every: 120, view: 'table' },
+  { title: 'Open pull requests', command: 'gh pr list --json number,title,headRefName,isDraft,reviewDecision', every: 300, view: 'table' },
   { title: 'Containers', command: "docker ps --format 'table {{.Names}}\\t{{.Status}}\\t{{.Ports}}'", every: 30, view: 'table' },
   { title: 'Loss curve', command: "(echo step loss; grep -o 'step [0-9]* loss [0-9.]*' train.log | awk '{print $2, $4}' | tail -n 500)", every: 30, view: 'chart' },
   { title: 'Log tail', command: 'tail -n 40 train.log', every: 15, view: 'text' },

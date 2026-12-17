@@ -24,6 +24,8 @@ export interface SpacesDeps {
   call: (method: string, path: string, body?: unknown) => Promise<any>
   busy: (sessionID: string) => boolean
   env: () => NodeJS.ProcessEnv
+  /** A path of the app's own API, as a command on this machine reaches it. */
+  address: (path: string) => string
   /** Where background failures go: nobody is waiting on them. */
   report: (error: unknown) => void
 }
@@ -154,11 +156,14 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     return asked.path
   }
 
+  /** A command can read the pull requests the app already keeps fresh, rather than spend GitHub's limit on its own. */
+  const envOf = (workspaceID: string) => ({ ...deps.env(), SLOPERATOR_PULLS_URL: deps.address(`/api/prs?project=${workspaceOf(workspaceID)!.projectID}`) })
+
   function refresh(artifactID: string): Promise<void> {
     const under = inflight.get(artifactID)
     if (under) return under
     const artifact = artifactOf(artifactID)!
-    const job = Promise.resolve().then(() => runCommand(artifact.command!, cwdOf(artifact), deps.env()))
+    const job = Promise.resolve().then(() => runCommand(artifact.command!, cwdOf(artifact), envOf(artifact.workspaceID)))
       .catch((error: Error): ArtifactRun => ({ at: Date.now(), ok: false, output: error.message, exitCode: null, ms: 0 })).then((run) => {
       inflight.delete(artifactID)
       const current = artifactOf(artifactID)
@@ -166,7 +171,8 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
       // Its command or checkout changed while it ran: this output is not its, run what it says now.
       if (current.command !== artifact.command || current.worktreeID !== artifact.worktreeID) return current.command ? refresh(artifactID) : undefined
       const value = run.ok ? numberOf(run.output) : null
-      artifactChanged({ ...current, last: run, updatedAt: run.at, history: value === null ? current.history : [...current.history, [run.at, value] as [number, number]].slice(-HISTORY_KEPT) }, true)
+      const before = current.last && (current.last.ok || current.last.until) ? current.last.output : ''
+      artifactChanged({ ...current, last: run.until ? { ...run, output: before } : run, updatedAt: run.at, history: value === null ? current.history : [...current.history, [run.at, value] as [number, number]].slice(-HISTORY_KEPT) }, true)
     })
     inflight.set(artifactID, job)
     return job
@@ -552,7 +558,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     if (!command) return fail(response, 400, 'Give a command to try.')
     const workspace = workspaceOf(request.body.workspaceID)
     if (!workspace) return fail(response, 404, 'No such workspace')
-    response.json({ run: await runCommand(command, cwdOf({ workspaceID: workspace.id, worktreeID: request.body.worktreeID ?? null }), deps.env()) })
+    response.json({ run: await runCommand(command, cwdOf({ workspaceID: workspace.id, worktreeID: request.body.worktreeID ?? null }), envOf(workspace.id)) })
   }))
 
   /** Shutting down saves everything itself: a gathered save must not land after. */

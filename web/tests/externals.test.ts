@@ -82,7 +82,7 @@ describe('github (fake gh)', () => {
     // With a workspace known up front, keys link before the second tier answers.
     expect((await listPullRequests(repo, 'acme-co') as any).prs[0].linearURL).toBe('https://linear.app/acme-co/issue/WID-7')
 
-    const { details, linearWorkspace } = await pullRequestDetails(repo, 'octo')
+    const { details, linearWorkspace } = await pullRequestDetails(repo, 'octo', [7, 8, 9])
     expect(linearWorkspace).toBe('acme-co')
     expect(details.get(7)!.totals.source).toEqual({ files: 1, added: 10, removed: 2 })
     expect(details.get(7)!.totals.tests).toEqual({ files: 1, added: 30, removed: 0 })

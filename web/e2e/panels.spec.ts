@@ -60,7 +60,7 @@ test('tabs: Claude Infra lists and previews; Usage renders; Pull Requests and Gi
   await page.getByRole('tab', { name: 'Usage' }).click()
   await expect(page.getByText(/Plan usage limits|Not signed in|expired|Asking Claude/)).toBeVisible()
   await page.getByRole('tab', { name: 'Pull Requests' }).click()
-  await expect(page.locator('main')).toContainText(/Asking GitHub|gh|remote|not installed|No open pull requests/)
+  await expect(page.locator('main')).toContainText(/Asking GitHub|gh|remote|not installed|No open pull requests|as of /)
   await page.getByRole('tab', { name: 'GitHub' }).click()
   // Still asking, degraded, or already answered by the fake gh: any of them is the tab working.
   await expect(page.locator('main')).toContainText(/Asking GitHub|gh|remote|Nobody has commented|not installed|comments/)

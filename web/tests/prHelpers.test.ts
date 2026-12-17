@@ -133,7 +133,7 @@ describe('PRCache', () => {
     expect(full.ok && full.prs[1].linearURL).toBe('https://linear.app/acme-co/issue/WID-1')
     expect(learned).toEqual(['acme-co'])
     const stored = JSON.parse(readFileSync(file, 'utf8'))
-    expect(stored.version).toBe(1)
+    expect(stored.version).toBe(2)
     expect(stored.entries.p.prs).toHaveLength(2)
 
     // A fresh instance paints from disk without asking GitHub.
@@ -163,6 +163,42 @@ describe('PRCache', () => {
     const refreshed = await cache.details('p', '/repo')
     expect(refreshed.ok && refreshed.prs[0].activity).not.toBeNull()
     expect(refreshed.ok && refreshed.pending).toBe(false)
+  })
+
+  it('asks for details only of what changed, and of every open one now and then or when the person asks', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-09-03T12:00:00Z') })
+    const rows = (one = 'a') => [row(1, { updatedAt: one, state: 'open' }), row(2, { updatedAt: 'a', state: 'draft' }), row(3, { updatedAt: 'a', state: 'merged' })]
+    light.mockImplementation(async () => ({ ok: true, viewer: 'octo', prs: rows() }))
+    details.mockResolvedValue({ details: new Map([[1, detail('https://linear.app/acme-co/issue/WID-9')], [2, detail('https://linear.app/acme-co/issue/WID-1')]]), linearWorkspace: null })
+    const { PRCache, FRESH_FOR, SWEEP_EVERY } = await import('../server/prCache.ts')
+    const cache = new PRCache(join(dir, 'prs.json'), () => null, () => {})
+    const numbers = async (refresh = false) => { details.mockClear(); await cache.list('p', '/repo', refresh); await cache.fresh('p', '/repo'); return details.mock.calls.map((call) => call[2]) }
+    const later = (ms: number) => vi.setSystemTime(Date.now() + ms)
+    expect(await numbers()).toEqual([[1, 2, 3]])
+    later(FRESH_FOR + 1)
+    expect(await numbers()).toEqual([])
+    expect((await cache.fresh('p', '/repo'))!.prs.map((pr) => pr.linearURL)).toEqual(['https://linear.app/acme-co/issue/WID-9', 'https://linear.app/acme-co/issue/WID-1', null])   // what their text said stays
+    later(FRESH_FOR + 1); light.mockImplementation(async () => ({ ok: true, viewer: 'octo', prs: rows('b') }))
+    details.mockRejectedValueOnce(new Error('not now'))
+    expect(await numbers()).toEqual([[1]])
+    later(FRESH_FOR + 1)
+    expect(await numbers()).toEqual([[1]])   // not told last time, so asked again
+    expect(await numbers(true)).toEqual([[1, 2]])
+    later(SWEEP_EVERY)
+    expect(await numbers()).toEqual([[1, 2]])
+    // Refresh pressed while one is under way: the open ones are read again the next time.
+    later(FRESH_FOR + 1); light.mockImplementation(async () => ({ ok: true, viewer: 'octo', prs: rows('c') }))
+    let land!: () => void
+    details.mockClear(); details.mockReturnValueOnce(new Promise((resolve) => { land = () => resolve({ details: new Map(), linearWorkspace: null }) }))
+    await cache.list('p', '/repo'); await vi.waitFor(() => expect(details).toHaveBeenCalledTimes(1)); await cache.list('p', '/repo', true); land()
+    await cache.details('p', '/repo')
+    later(FRESH_FOR + 1)
+    expect(await numbers()).toEqual([[1, 2]])
+    // GitHub does not answer: what is kept is too old to be called fresh.
+    later(FRESH_FOR + 1); light.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ ok: false, message: 'no' }), 50)))
+    const waiting = cache.fresh('p', '/repo')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(await waiting).toBeNull()
   })
 
   it('reports a first-tier failure when there is nothing cached, and keeps the first tier when the second fails', async () => {

@@ -2249,9 +2249,10 @@ export async function startServer(options: ServerOptions) {
 
   // ---- the sidebar's moves, for agents ---------------------------------------------------------
 
+  const address = (path: string) => `http://127.0.0.1:${PORT}${path}`
   /** The app's own API, called the way a click calls it; rejects with the route's error text. */
   const selfCall = async (method: string, path: string, body?: unknown) => {
-    const reply = await fetch(`http://127.0.0.1:${PORT}${path}`, {
+    const reply = await fetch(address(path), {
       method, headers: { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
     })
     const answer = await reply.json()
@@ -2263,7 +2264,7 @@ export async function startServer(options: ServerOptions) {
     state, save: () => saveState(state), broadcast, report: reportFailure, placeOf: (raised) => placeOf(state, raised, spaces.lookingAt),
   })
   const spaces = mountSpaces(app, {
-    state, save: () => saveState(state), broadcast, call: selfCall, busy: (sessionID) => running.has(sessionID), env: agentEnv, report: reportFailure,
+    state, save: () => saveState(state), broadcast, call: selfCall, busy: (sessionID) => running.has(sessionID), env: agentEnv, address, report: reportFailure,
   })
 
   /** An operation does what the same click does because it goes through the same route. */
@@ -2589,12 +2590,16 @@ export async function startServer(options: ServerOptions) {
   const REQUESTED_POLL = Number(process.env.ORCHESTRATOR_POLL_MS)
   const POLL_INTERVAL = Number.isFinite(REQUESTED_POLL) && REQUESTED_POLL > 0 ? REQUESTED_POLL : 3 * 60 * 1000
 
-  async function pollGitHubComments() {
+  const readAt = new Map<string, string>()
+  async function pollGitHubComments(now = false) {
     for (const project of state.projects) {
       if (project.isHome) continue   // a folder of the app's own has no pull requests
-      prCache.warm(project.id, project.path)
+      // A comment is an update of its pull request: while yours stand as they were, there is nothing to ask.
+      const mine = (await prCache.fresh(project.id, project.path, now))?.prs.filter((pr) => pr.isMine && (pr.state === 'open' || pr.state === 'draft')).map((pr) => `${pr.number} ${pr.updatedAt}`).join()
+      if (mine === undefined || mine === readAt.get(project.id)) continue
       const result = await listMyPRComments(project.path)
       if (!result.ok) continue
+      readAt.set(project.id, mine)
       const firstPoll = !state.seenComments[project.id]
       const seen = new Set(state.seenComments[project.id] ?? [])
       const fresh = result.comments.filter((comment) => !seen.has(comment.id))
@@ -2612,12 +2617,12 @@ export async function startServer(options: ServerOptions) {
     }
   }
 
-  const poll = () => pollGitHubComments().catch(reportFailure)
+  const poll = (now?: boolean) => pollGitHubComments(now).catch(reportFailure)
   /** Checks GitHub for new comments on your pull requests now rather than at the next poll. */
-  app.post('/api/github/poll', async (_request, response) => { await poll(); response.json({ ok: true }) })
+  app.post('/api/github/poll', async (_request, response) => { await poll(true); response.json({ ok: true }) })
   // With background off (tests) the timers exist only to be cleared: they never fire on their own.
-  const githubTimer = setInterval(poll, options.background === false ? 1 << 30 : POLL_INTERVAL)
-  const githubKickoff = setTimeout(poll, options.background === false ? 1 << 30 : 5000)
+  const githubTimer = setInterval(() => void poll(), options.background === false ? 1 << 30 : POLL_INTERVAL)
+  const githubKickoff = setTimeout(() => void poll(), options.background === false ? 1 << 30 : 5000)
 
   // Worktrees named before their sessions were take their first session's name now.
   const homed = state.sessions.filter((session) => state.worktrees.some((worktree) => worktree.id === session.worktreeID))

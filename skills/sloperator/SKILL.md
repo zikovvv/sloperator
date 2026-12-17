@@ -78,6 +78,11 @@ keep your own card current with `set_card` (column and a one-line status) as you
   table, `{"value": n, "label": ...}` a big number with its trend) or a table, and must be cheap,
   because it re-runs every `every` seconds while it is on screen. Put it on the screen the person
   is looking at (their message names it) unless they say otherwise.
+- **Something from GitHub**: its hourly limit is shared by every session and panel on this account. For pull
+  requests read `curl -s "$SLOPERATOR_PULLS_URL"` in the command (JSON, key `prs`: the 60 last updated); run any other `gh` command
+  every 300 seconds or more. Before a script that asks for hundreds of things, read `x-ratelimit-remaining`
+  in the headers of `gh api -i` for the very endpoint it will use (`gh api rate_limit` can show another count)
+  and stop well short of it.
 - **A summary only an agent can write** ("where were we"): `add_artifact` with `content` and
   `watcher: "me"`; you are asked to refresh it when the person presses Refresh (or, with `every`,
   at most every 15 minutes): read what it shows with `read_window`, write it with `update_artifact`.

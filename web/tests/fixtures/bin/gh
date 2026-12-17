@@ -4,7 +4,15 @@ case "$FAKE_GH_MODE" in
   missing) exit 127 ;;
   unauth) echo "gh: not logged in" >&2; exit 1 ;;
 esac
-if [ "$1" = "api" ] && [ "$2" = "user" ]; then echo "octo"; exit 0; fi
+# limit: the hourly quota is used up until FAKE_GH_RESET (seconds), as gh says it for REST and for GraphQL.
+if [ "$FAKE_GH_MODE" = "limit" ]; then
+  [ -n "$FAKE_GH_LOG" ] && printf '%s\n' "$*" >> "$FAKE_GH_LOG"
+  if [ "$3" = "-i" ]; then printf 'HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: %s\r\n\r\n{}' "$FAKE_GH_RESET"; fi
+  if [ "$1" = "api" ] || [ "$1" = "run" ]; then echo "gh: API rate limit exceeded for user ID 1. If you reach out to GitHub Support for help, please include the request ID 0:0. (HTTP 403)" >&2
+  else echo "GraphQL: API rate limit already exceeded for user ID 1." >&2; fi
+  exit 1
+fi
+if [[ "$*" == *"query={viewer{login}}"* ]]; then echo "octo"; exit 0; fi
 # Stacks: pull requests opened here are remembered in FAKE_GH_STATE (one file per head branch), and
 # every call is appended to FAKE_GH_LOG, so a test can see what was asked of GitHub.
 [ -n "$FAKE_GH_LOG" ] && printf '%s\n' "$*" >> "$FAKE_GH_LOG"
@@ -110,7 +118,9 @@ if [ "$1" = "api" ] && [ "$2" = "--method" ] && [ "$3" = "POST" ] && [[ "$4" == 
   exit 0
 fi
 if [ "$1" = "api" ] && [ "$2" = "graphql" ] && [[ "$*" == *reviewRequests* ]]; then
-  cat <<'JSON'
+  # Seven new comments are an update of the pull request they are on.
+  moved=01; [ "$FAKE_GH_MODE" = "many-comments" ] && moved=02
+  sed "/\"number\":8/,/updatedAt/s/\"updatedAt\":\"2026-09-01/\"updatedAt\":\"2026-09-$moved/" <<'JSON'
 {"data":{"repository":{"pullRequests":{"nodes":[
   {"number":7,"title":"[WID-7] Add widgets","url":"https://example.com/pr/7","isDraft":false,"state":"OPEN","mergedAt":null,"closedAt":null,
    "createdAt":"2026-08-20T00:00:00Z","updatedAt":"2026-09-01T00:00:00Z","headRefName":"feature/widgets","baseRefName":"main",
@@ -156,8 +166,8 @@ if [ "$1" = "api" ] && [ "$2" = "graphql" ] && [[ "$*" == *reviewThreads* ]] && 
     no-details) echo "gh: graphql exploded" >&2; exit 1 ;;
   esac
   cat <<'JSON'
-{"data":{"repository":{"pullRequests":{"nodes":[
-  {"number":7,"author":{"login":"alice"},"bodyText":"Fixes https://linear.app/acme-co/issue/WID-7 for good",
+{"data":{"repository":{
+  "pr7":{"number":7,"author":{"login":"alice"},"bodyText":"Fixes https://linear.app/acme-co/issue/WID-7 for good",
    "files":{"nodes":[{"path":"src/w.py","additions":10,"deletions":2},{"path":"tests/test_w.py","additions":30,"deletions":0}]},
    "comments":{"nodes":[{"author":{"login":"octo"}},{"author":{"login":"octo"}},{"author":{"login":"alice"}},{"author":{"__typename":"Bot","login":"linear"}}]},
    "reviews":{"nodes":[{"author":{"__typename":"Bot","login":"ci-bot","avatarUrl":""},"state":"COMMENTED"},
@@ -177,15 +187,16 @@ if [ "$1" = "api" ] && [ "$2" = "graphql" ] && [[ "$*" == *reviewThreads* ]] && 
      {"isResolved":false,"comments":{"nodes":[{"author":{"login":"bob"}},{"author":{"login":"octo"}}]}},
      {"isResolved":false,"comments":{"nodes":[]}},
      {"isResolved":false,"comments":{"nodes":[{"author":{"login":"octo"}},{"author":{"login":"bob"}}]}}]}},
-  {"number":8,"author":{"login":"octo"},"bodyText":"no link here",
+  "pr8":{"number":8,"author":{"login":"octo"},"bodyText":"no link here",
    "files":{"nodes":[]},"comments":{"nodes":[]},"reviews":{"nodes":[]},"commits":{"nodes":[]},
    "reviewThreads":{"nodes":[{"isResolved":false,"comments":{"nodes":[{"author":{"login":"alice"}}]}}]}},
-  {}
-]}}}}
+  "pr9":null
+}}}
 JSON
   exit 0
 fi
 if [ "$1" = "api" ] && [ "$2" = "graphql" ]; then
+  [ "$FAKE_GH_MODE" = "comments-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
   # many-comments: seven new comments from other people since the last look.
   if [ "$FAKE_GH_MODE" = "many-comments" ]; then
     cat <<'JSON'
