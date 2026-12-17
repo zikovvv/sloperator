@@ -1,31 +1,3 @@
-/**
- * Quotes for the composer: something said or seen, as a blockquote with its source on the first
- * line, so the agent can tell what is being pointed at from what is being asked.
- */
-const LINE_LIMIT = 80
-
-export function formatQuote(label: string, text: string, limit = LINE_LIMIT): string {
-  const lines = text.replace(/\r/g, '').split('\n').map((line) => line.replace(/\s+$/, ''))
-  while (lines.length && !lines[0]) lines.shift()
-  while (lines.length && !lines[lines.length - 1]) lines.pop()
-  // Runs of blank lines fold into one: the quote is a pointer, not a reprint.
-  const compact = lines.filter((line, index) => line || lines[index - 1])
-  const kept = compact.slice(0, limit)
-  if (compact.length > limit) kept.push(`… ${compact.length - limit} more lines`)
-  return [`> [${label}]`, ...kept.map((line) => (line ? `> ${line}` : '>'))].join('\n')
-}
-
-/** The quote goes after what is already written, with a blank line between, and a newline to type on. */
-export function appendQuote(draft: string, quote: string): string {
-  const before = draft.replace(/\s+$/, '')
-  return before ? `${before}\n\n${quote}\n` : `${quote}\n`
-}
-
-/** Asks the open chat to put this into its composer. */
-export function compose(text: string, sessionID?: string) {
-  window.dispatchEvent(new CustomEvent('orchestrator:compose', { detail: { text, sessionID } }))
-}
-
 /** Monaco's line change: a range on each side, where 0 as the end means that side has no lines. */
 export interface LineChange {
   originalStartLineNumber: number

@@ -51,6 +51,8 @@ export interface Session {
   titleIsManual?: boolean
   /** Started off another Claude Code conversation: the first turn branches from it and leaves it as it was. */
   forkOnResume?: boolean
+  /** The session it was asked beside: a side chat, until it is kept. */
+  sideOf?: string | null
   /** The Claude Code conversation it was brought in from. */
   fromClaude?: string
   /** The Spaces workspace it works in, and what it is there for. */

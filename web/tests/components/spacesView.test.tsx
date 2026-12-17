@@ -44,7 +44,6 @@ const workspaceOf = (over: Partial<Workspace> = {}): Workspace => ({
 })
 const second: Workspace = { ...workspaceOf(), id: 'ws2', title: 'Infra', color: '#6aa2dc', managerID: null, cards: [], screens: [{ id: 'x1', title: 'Screen 1', windows: [] }] }
 
-let quotes: any[] = []
 async function mount(over: Record<string, any> = {}, impl: Record<string, any> = {}) {
   const calls: Array<[string, any[]]> = []
   const defaults: Record<string, any> = {
@@ -64,7 +63,7 @@ async function mount(over: Record<string, any> = {}, impl: Record<string, any> =
     <div data-testid="chat">{props.session.title}<span data-testid="pictures">{props.resolveImage('shot.png')} {props.resolveImage('/abs.png')}</span><button onClick={() => props.onOpenFile('a.py')}>open-file</button><button onClick={props.onContinue}>continue</button>
       <button onClick={() => { props.onRemoveComment('x'); props.onClearComments() }}>comments</button></div>) }))
   vi.doMock('../../src/components/ReviewPanel.tsx', () => ({ ReviewPanel: (props: any) => (
-    <div data-testid="review" data-generation={props.generation} data-at={props.at} data-path={props.worktreePath}><button onClick={() => props.onQuote('> quoted')}>quote</button><button onClick={() => props.onCompose('> composed')}>compose</button><button onClick={() => props.onDocument('docs/review.md')}>document</button>
+    <div data-testid="review" data-generation={props.generation} data-at={props.at} data-path={props.worktreePath}><button onClick={() => props.onQuote({ label: 'b.py:1', text: 'quoted' })}>quote</button><button onClick={() => props.onDocument('docs/review.md')}>document</button>
       <button onClick={() => props.onAddComment({ id: 'c', file: 'a.py', line: 3, snippet: 'x = 1', body: 'why?' })}>comment</button></div>) }))
   vi.doMock('../../src/components/TerminalDrawer.tsx', () => ({ TerminalDrawer: (props: any) => <div data-testid="terminal"><button onClick={props.onClose}>close-terminal</button></div> }))
   vi.doMock('../../src/components/PullRequests.tsx', () => ({ PullRequestsTab: (props: any) => <div data-testid="prs"><button onClick={() => props.onOpenSession('s3')}>pr-session</button><button onClick={() => props.onReview(12)}>pr-changes</button></div> }))
@@ -87,9 +86,8 @@ async function mount(over: Record<string, any> = {}, impl: Record<string, any> =
 const ops = (calls: Array<[string, any[]]>) => calls.filter(([name]) => name === 'workspaceOp').map(([, args]) => args[1])
 const alt = (init: Partial<KeyboardEventInit> & { code?: string }) => fireEvent.keyDown(window, { altKey: true, ...init })
 
-const hear = (event: Event) => quotes.push((event as CustomEvent).detail)
-beforeEach(() => { quotes = []; window.addEventListener('orchestrator:compose', hear) })
-afterEach(() => window.removeEventListener('orchestrator:compose', hear))
+/** What waits above each session's composer. */
+const quotes = () => Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem('orchestrator.quotes') ?? '{}')).map(([id, list]) => [id, (list as any[]).map(({ id: _id, ...quote }) => quote)]))
 
 describe('Spaces', () => {
   it('shows the current workspace screen with every kind of window, and says when what a window shows is gone', async () => {
@@ -182,8 +180,7 @@ describe('Spaces', () => {
     for (const title of ['Review · #12', 'Review · main...topic']) expect(screen.getAllByText(title).length).toBeGreaterThan(0)
     fireEvent.click(screen.getAllByText('quote')[0])
     fireEvent.click(screen.getAllByText('comment')[1])
-    expect(quotes).toEqual([{ text: 'From pull request #12, read from git:\n> quoted', sessionID: 'm' },
-      { text: 'From branch main...topic, read from git:\n> [a.py:3]\n> x = 1\n\nwhy?\n', sessionID: 'm' }])
+    expect(quotes()).toEqual({ m: [{ label: 'b.py:1, on pull request #12, read from git', text: 'quoted' }, { label: 'a.py:3, on branch main...topic, read from git', text: 'x = 1', note: 'why?' }] })
     fireEvent.click(screen.getByText('pr-changes'))
     expect(ops(calls)).toEqual([{ op: 'place', kind: 'review', ref: 'pr:12', screenID: 'sc1' }])
   })
@@ -254,27 +251,50 @@ describe('Spaces', () => {
     const first = await mount({ storeWorkspaces: [extra] })
     fireEvent.click(screen.getByText('quote'))
     fireEvent.click(screen.getByText('comment'))
-    expect(quotes).toEqual([{ text: '> quoted', sessionID: 's1' }, { text: '> [a.py:3]\n> x = 1\n\nwhy?\n', sessionID: 's1' }])
+    expect(quotes()).toEqual({ s1: [{ label: 'b.py:1', text: 'quoted' }, { label: 'a.py:3', text: 'x = 1', note: 'why?' }] })
+    expect(ops(first.calls)).toEqual([])   // the review stays in front: there may be more to quote
+    expect(screen.getAllByTestId('window').map((element) => [element.dataset.id, element.dataset.quoteTarget])).toEqual([['rev', 's1'], ['s', 'm']])   // whom words selected in it are for
     first.view.unmount()
-    cleanup(); vi.resetModules(); quotes = []
+    cleanup(); vi.resetModules(); localStorage.clear()
     await mount({ storeWorkspaces: [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('rev', 'review', 'w2'), win('mw', 'session', 'm')] }] })] })
-    fireEvent.click(screen.getByText('compose'))
-    expect(quotes).toEqual([{ text: '> composed', sessionID: 'm' }])   // no session of that checkout here, the manager's chat is: straight into it
-    cleanup(); vi.resetModules(); quotes = []
-    const second = await mount({ storeWorkspaces: [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('rev', 'review', 'w')] }] })] },
-      { draft: async () => ({ text: 'earlier words' }) })
-    fireEvent.click(screen.getByText('compose'))
-    // No chat of the manager is on screen to hear it: it goes into the manager's draft, and the manager comes here.
+    fireEvent.click(screen.getByText('quote'))
+    expect(Object.keys(quotes())).toEqual(['m'])   // no session of that checkout here: the manager's
+    cleanup(); vi.resetModules(); localStorage.clear()
+    const second = await mount({ storeWorkspaces: [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('rev', 'review', 'w')] }] })] })
+    fireEvent.click(screen.getByText('quote'))
+    // The manager is not on this screen: it comes here, with the quote.
     await waitFor(() => expect(ops(second.calls)).toEqual([{ op: 'place', kind: 'session', ref: 'm', screenID: 'sc1' }]))
-    expect(second.calls.find(([name]) => name === 'saveDraft')![1]).toEqual(['m', 'earlier words\n\n> composed\n'])
-    expect(quotes).toEqual([])
-    cleanup(); vi.resetModules(); quotes = []
+    expect(Object.keys(quotes())).toEqual(['m'])
+    cleanup(); vi.resetModules(); localStorage.clear()
     const heard: string[] = []
     window.addEventListener('orchestrator:toast', (event) => heard.push((event as CustomEvent).detail.text))
     await mount({ storeWorkspaces: [workspaceOf({ managerID: null, screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('rev', 'review', 'w')] }] })] })
     fireEvent.click(screen.getByText('quote'))
-    expect(quotes).toEqual([])
+    expect(quotes()).toEqual({})
     expect(heard).toEqual(['Open a session of this checkout on the screen to send it quotes.'])
+  })
+
+  it('an artifact is quoted to the manager, to the global one, or to a session of the workspace', async () => {
+    const { calls, handlers } = await mount({}, { globalManager: async () => ({ id: 'global' }) })
+    const shown = () => within(screen.getAllByTestId('window').find((element) => element.dataset.id === 'art')!)
+    const pick = (name: string) => { fireEvent.click(shown().getByRole('button', { name: 'Quote' })); fireEvent.click(screen.getByRole('menuitem', { name })) }
+    fireEvent.click(shown().getByRole('button', { name: 'Quote' }))
+    expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['To the manager of Main', 'To the global manager', 'To Sweeper'])
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    const quote = { label: 'artifact "Art a1"', text: 'output of a1' }
+    pick('To the manager of Main')
+    pick('To Sweeper')
+    pick('To the global manager')
+    await waitFor(() => expect(handlers.onOpenSession).toHaveBeenCalledWith('global'))
+    expect(quotes()).toEqual({ m: [quote], s1: [quote], global: [quote] })
+    // The one on the screen comes to the front, the other comes to the screen.
+    expect(ops(calls)).toEqual([{ op: 'raise_window', id: 'ses' }, { op: 'place', kind: 'session', ref: 's1', screenID: 'sc1' }])
+    cleanup(); vi.resetModules()
+    await mount({ storeWorkspaces: [workspaceOf({ managerID: null }), second] })
+    fireEvent.click(shown().getByRole('button', { name: 'Quote' }))
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toContain('To Manager · Main')   // a session like the others there
+    expect(screen.queryByText('To the manager of Main')).toBeNull()
   })
 
   it('switches workspaces and screens by click and by ⌥ keys, remembers where it was, and opens the overviews', async () => {

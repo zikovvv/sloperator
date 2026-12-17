@@ -1,3 +1,4 @@
+import { artifactName } from '../../../shared/quotes.ts'
 import { useEffect, useState } from 'react'
 import { parseOutput, type Rendered } from '../../../shared/artifactView.ts'
 import type { Artifact } from '../../../shared/spaces.ts'
@@ -72,7 +73,7 @@ export function Rendering({ rendered, history }: { rendered: Rendered; history: 
 }
 
 /** A live artifact: asks the server every few seconds while it is on screen, so a due command runs while someone looks. */
-export function ArtifactWindow({ artifact, onEdit, looking = true }: { artifact: Artifact; onEdit: () => void; looking?: boolean }) {
+export function ArtifactWindow({ artifact, onEdit, onQuote, looking = true }: { artifact: Artifact; onEdit: () => void; onQuote: (at: { x: number; y: number }) => void; looking?: boolean }) {
   const [running, setRunning] = useState(false)
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
@@ -94,9 +95,11 @@ export function ArtifactWindow({ artifact, onEdit, looking = true }: { artifact:
           {running ? 'running…' : artifact.command ? (artifact.last ? `${since(artifact.last.at, now)}${artifact.every ? ` · every ${artifact.every}s` : ' · on request'}` : 'not run yet') : `written by an agent · ${since(artifact.updatedAt, now)}`}
         </span>
         <button className="chip-button ml-auto" onClick={runNow} title={artifact.command ? 'Run the command now' : 'Ask its watcher to refresh it'}>Refresh</button>
+        <button className="chip-button" aria-haspopup="menu" title="Quote what it shows now in a session's next message"
+                onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); onQuote({ x: box.left, y: box.bottom + 4 }) }}>Quote</button>
         <button className="chip-button" onClick={onEdit}>Edit</button>
       </div>
       {artifact.last && !artifact.last.ok && <p className="spaces-artifact-error">Last run failed{artifact.last.exitCode !== null ? ` (exit ${artifact.last.exitCode})` : ''}.</p>}
-      <div className="min-h-0 flex-1 overflow-auto" data-scroll><Rendering rendered={rendered} history={artifact.history} /></div>
+      <div className="min-h-0 flex-1 overflow-auto" data-scroll data-quote-label={artifactName(artifact)}><Rendering rendered={rendered} history={artifact.history} /></div>
     </div>)
 }

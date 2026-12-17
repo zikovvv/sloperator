@@ -1,3 +1,7 @@
+import { addQuote, keepQuotesOf } from './lib/quotes.ts'
+import { isAside } from '../shared/quotes.ts'
+import { SelectionBar } from './components/SelectionBar.tsx'
+import { SideChat } from './components/SideChat.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { Sidebar } from './components/Sidebar.tsx'
 import { applyAppearance, DEFAULT_APPEARANCE, type Appearance } from './lib/theme.ts'
@@ -15,7 +19,6 @@ import { readStored, startDrag, useStoredFlag, useStoredNumber, useStoredValue, 
 import { FALLBACK_CATALOG, type ModelCatalog } from '../shared/models.ts'
 import { ACCESS, DEFAULT_EFFORT, EFFORTS, SessionControls } from './components/SessionControls.tsx'
 import { inWorktree, parseFileRef } from './lib/fileRef.ts'
-import { compose } from './lib/quote.ts'
 import { TasksTab } from './components/TasksTab.tsx'
 import { Bell, NoticeCenter } from './components/NoticeCenter.tsx'
 import { Toasts } from './components/Toasts.tsx'
@@ -105,6 +108,9 @@ export default function App() {
   // The app's own folder, where the global manager works, is not one of the person's projects.
   const projects = useMemo(() => store.projects.filter((candidate) => !candidate.isHome), [store.projects])
   const homeWorktreeID = store.worktrees.find((entry) => !projects.some((candidate) => candidate.id === entry.projectID) && store.projects.some((candidate) => candidate.id === entry.projectID))?.id
+  // A side chat is in no list until it is kept: it is the panel over whatever is on screen.
+  const listed = useMemo(() => store.sessions.filter((entry) => !isAside(entry)), [store.sessions])
+  const side = store.sessions.findLast(isAside)
   const manager = homeWorktreeID ? store.sessions.find((entry) => entry.worktreeID === homeWorktreeID && !entry.isArchived) : undefined
   const atHome = !!worktree && worktree.id === homeWorktreeID
 
@@ -132,6 +138,7 @@ export default function App() {
     if (store.worktrees.length && Object.keys(commentsBySession).some((id) => !store.sessions.some((entry) => entry.id === id))) {
       setCommentsBySession((all) => Object.fromEntries(Object.entries(all).filter(([id]) => store.sessions.some((entry) => entry.id === id))))
     }
+    if (store.worktrees.length) keepQuotesOf((id) => store.sessions.some((entry) => entry.id === id))
   }, [store.worktrees, store.sessions, commentsBySession])
 
   // Land on something useful without a click; a remembered id that is gone or archived is let go of.
@@ -231,10 +238,10 @@ export default function App() {
 
   // A worktree is its sessions: clicking it lands in the first one. One without any says so and offers to start one.
   const openWorktree = useCallback((id: string) => {
-    const first = store.sessions.find((entry) => entry.worktreeID === id && !entry.isArchived)
+    const first = listed.find((entry) => entry.worktreeID === id && !entry.isArchived)
     if (first) { openSession(first.id); return }
     setWorktreeID(id); setSessionID(null); setTab('sessions')
-  }, [store.sessions, openSession])
+  }, [listed, openSession])
   const needsSession = () => toast('Start a session here to send it this.')
   const startSession = useCallback((id: string) => {
     void api.newSession(id).then((created: any) => { refresh(); if (created?.id) openSession(created.id) }).catch(reportError)
@@ -251,6 +258,7 @@ export default function App() {
     void api.readNotices([notice.id]).catch(quiet)
     const target = store.sessions.find((entry) => entry.id === notice.sessionID)
     if (notice.sessionID && !target) { toast('That session is gone.', 'info'); return }
+    if (target && target.id === side?.id) return   // on screen already
     const { where } = notice
     if (spacesMode && where && (target ? where.windowID : notice.tab === 'github')) {
       setMapProjectID(where.projectID); closeWindow()
@@ -277,7 +285,7 @@ export default function App() {
 
   const commands = useMemo<Command[]>(() => {
     const list: Command[] = []
-    for (const candidate of store.sessions.filter((entry) => !entry.isArchived)) {
+    for (const candidate of listed.filter((entry) => !entry.isArchived)) {
       const home = store.worktrees.find((entry) => entry.id === candidate.worktreeID)
       list.push({
         id: `session-${candidate.id}`, group: 'Session',
@@ -348,7 +356,7 @@ export default function App() {
       list.push({ id: `tab-${id}`, group: 'Go to', label, run: () => setTab(id) })
     }
     return list
-  }, [store.sessions, store.worktrees, projects, homeWorktreeID, session, openSession, openWorktree, openManager, refresh, catalog])
+  }, [listed, store.worktrees, projects, homeWorktreeID, session, openSession, openWorktree, openManager, refresh, catalog])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -390,11 +398,11 @@ export default function App() {
   })
 
   const worktreeSessions = worktree
-    ? store.sessions.filter((candidate) => candidate.worktreeID === worktree.id && !candidate.isArchived)
+    ? listed.filter((candidate) => candidate.worktreeID === worktree.id && !candidate.isArchived)
     : []
 
   const mainPane = (
-        <main className="flex min-w-0 flex-1 flex-col">
+        <main className="flex min-w-0 flex-1 flex-col" data-quote-target={session?.id}>
           {tab === 'infra' && <InfraTab />}
           {tab === 'usage' && <UsageTab />}
           {tab === 'prs' && (
@@ -403,7 +411,7 @@ export default function App() {
               initialQuery={prQuery ?? ''}
               projects={projects}
               worktrees={store.worktrees}
-              sessions={store.sessions}
+              sessions={listed}
               defaultProjectID={worktree?.projectID ?? null}
               onOpenSession={openSession}
               onChanged={refresh}
@@ -532,8 +540,7 @@ export default function App() {
                       isMain={worktree.isMain}
                       generation={generation + (isRunning ? 0 : 1)}
                       onAddComment={(comment) => setComments((current) => [...current, comment])}
-                      onQuote={(text) => void api.send(session.id, text, [])}
-                      onCompose={(text) => compose(text, session.id)}
+                      onQuote={(quote) => addQuote(session.id, quote)}
                       onCollapse={() => setShowReview(false)}
                       open={openRequest}
                     />
@@ -550,7 +557,7 @@ export default function App() {
               {openRequest?.worktreeID === worktree.id && (
                 <div className="flex min-w-0 shrink-0 flex-col" style={{ width: reviewWidth }} data-testid="review-column">
                   <ReviewPanel key={worktree.id} worktreeID={worktree.id} worktreePath={worktree.path} branch={worktree.branch} baseBranch={worktree.baseBranch}
-                               isMain={worktree.isMain} generation={generation} onAddComment={needsSession} onQuote={needsSession} onCompose={needsSession}
+                               isMain={worktree.isMain} generation={generation} onAddComment={needsSession} onQuote={needsSession}
                                onCollapse={() => setOpenRequest(null)} open={openRequest} />
                 </div>)}
             </div>)}
@@ -564,6 +571,7 @@ export default function App() {
             </div>)}
         </main>)
 
+  const sideHome = side && store.worktrees.find((entry) => entry.id === side.worktreeID)
   const overlays = (
     <>
       {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
@@ -580,13 +588,20 @@ export default function App() {
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {noticesOpen && <NoticeCenter notices={store.notices} kindOf={kindOfNotice} onGo={goToNotice} onReadAll={() => void api.readNotices().catch(reportError)} onClose={() => setNoticesOpen(false)} />}
       <Toasts kindOf={kindOfNotice} onGo={goToNotice} />
+      <SelectionBar nameOf={(id) => store.sessions.find((entry) => entry.id === id)?.title} isAside={(id) => id === side?.id} onAsk={(id, quote, question) => api.askAside(id, quote, question)} />
+      {sideHome && side && (
+        <SideChat key={side.id} session={side} about={store.sessions.find((entry) => entry.id === side.sideOf)?.title ?? 'a session that is gone'} home={sideHome.path}
+                  connected={store.connected} running={store.running.has(side.id)} density={density}
+                  onOpenFile={(reference) => { openWorktree(sideHome.id); setShowReview(true); setOpenRequest(fileRequest(reference, sideHome)) }}
+                  onKeep={() => void api.patchSession(side.id, { sideOf: null }).then(() => openSession(side.id)).catch(reportError)}
+                  onClose={() => void (store.running.has(side.id) ? api.stop(side.id) : Promise.resolve()).then(() => api.patchSession(side.id, { isArchived: true })).catch(reportError)} />)}
     </>)
 
   if (spacesMode) {
     return (
       <div className="relative h-full w-full overflow-hidden" data-testid="spaces-shell">
         {mapProject ? (
-          <SpacesView key={mapProject.id} project={mapProject} projects={byRecency} worktrees={store.worktrees} sessions={store.sessions}
+          <SpacesView key={mapProject.id} project={mapProject} projects={byRecency} worktrees={store.worktrees} sessions={listed}
                       running={store.running} asking={store.asking} connected={store.connected} skills={skills} density={density} catalog={catalog}
                       storeWorkspaces={store.workspaces[mapProject.id]} storeArtifacts={store.artifacts}
                       unread={attention} goingTo={goingTo} onArrived={() => setGoingTo(null)} bell={bell('spaces-pill')}
@@ -629,7 +644,7 @@ export default function App() {
       <div className="relative h-full w-full overflow-hidden" data-testid="map-shell">
         <div className="titlebar absolute inset-x-0 top-0 z-20 h-9" />
         {mapProject && mapBoard && (
-          <MapView key={mapProject.id} project={mapProject} projects={byRecency} board={mapBoard} sessions={store.sessions} worktrees={store.worktrees}
+          <MapView key={mapProject.id} project={mapProject} projects={byRecency} board={mapBoard} sessions={listed} worktrees={store.worktrees}
                    onSwitchProject={(id) => { setMapProjectID(id); closeWindow() }} onAddProject={() => setAddingProject(true)}
                    onTell={async (text) => {
                      // A one-off session for the request, in the project's main checkout: it has the app's tools and the skill.
@@ -740,7 +755,7 @@ export default function App() {
           <Sidebar
             projects={projects}
             worktrees={store.worktrees}
-            sessions={store.sessions}
+            sessions={listed}
             stacks={store.stacks}
             running={store.running}
             attention={attention}

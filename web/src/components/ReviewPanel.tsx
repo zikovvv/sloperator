@@ -5,7 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import '../lib/monaco.ts'
 import Editor, { DiffEditor, type DiffEditorProps, type Monaco, type MonacoDiffEditor } from '@monaco-editor/react'
 import { ContextMenu } from './ContextMenu.tsx'
-import { compose, formatQuote, hunkLines } from '../lib/quote.ts'
+import type { NewQuote } from '../../shared/quotes.ts'
+import { hunkLines } from '../lib/quote.ts'
+import { selectionSource, targetOf, type Picked } from '../lib/selection.ts'
 import { copyText } from '../lib/clipboard.ts'
 import { api, readingAt } from '../lib/api.ts'
 import { matchChanged } from '../lib/fileRef.ts'
@@ -72,9 +74,8 @@ interface Props {
   generation: number
   onAddComment: (comment: ReviewComment) => void
   /** Sends a quoted selection to the open session right away, no composer step. */
-  onQuote: (text: string) => void
-  /** Where "Quote in chat" goes; the one chat on the page when not given. */
-  onCompose?: (text: string) => void
+  /** Puts a quote above the composer of whoever the review is for. */
+  onQuote: (quote: NewQuote) => void
   /** Present when the panel can be tucked away. */
   onCollapse?: () => void
   /** A file the chat asked to see; a fresh nonce opens the same path again. */
@@ -98,8 +99,11 @@ function Diff({ onMount, ...props }: DiffEditorProps) {
   return <DiffEditor {...props} keepCurrentOriginalModel keepCurrentModifiedModel onMount={(editor, monaco) => { texts.current = editor.getModel(); onMount?.(editor, monaco) }} />
 }
 
+/** Before an editor is there. */
+const noLines = () => null
+
 export function ReviewPanel({
-  worktreeID, worktreePath, branch: ownBranch, baseBranch, isMain, at, generation, onAddComment, onQuote, onCompose = compose, onCollapse, open, onDocument,
+  worktreeID, worktreePath, branch: ownBranch, baseBranch, isMain, at, generation, onAddComment, onQuote, onCollapse, open, onDocument,
 }: Props) {
   const [state, setState] = useStoredValue<ReviewState>(`orchestrator.review.${worktreeID}`, initialState(isMain))
   const patch = useCallback((changes: Partial<ReviewState>) => setState((current) => ({ ...current, ...changes })), [setState])
@@ -286,12 +290,11 @@ export function ReviewPanel({
 
   const beforeMount = (monaco: Monaco) => ensureProviders(monaco, languageFor(shownPath!))
 
-  const quote = (from: number, to: number, text: string) => {
-    const where = from === to ? `${shownPath}:${from}` : `${shownPath}:${from}-${to}`
-    onQuote(`From ${where}:\n\`\`\`\n${text}\n\`\`\``)
-    setSelection(null)
-  }
-  const sendQuote = () => quote(toFileLine(selection!.from), toFileLine(selection!.to), selection!.text)
+  /** The lines selected in the editor, and where they are on the page; none while nothing is. */
+  const selectedLines = useRef<() => NewQuote | null>(noLines)
+  const picked = useRef<() => Picked | null>(noLines)
+  useEffect(() => selectionSource(() => picked.current()), [])
+  const quoteLines = () => { const quote = selectedLines.current(); if (quote) quoteTo.current(quote) }
 
   const scopeLabel = commitSHA
     ? commits.find((commit) => commit.sha === commitSHA)?.subject ?? 'Commit'
@@ -342,41 +345,43 @@ export function ReviewPanel({
     else showFile(path)
   }
 
-  const composeTo = useRef(onCompose)   // the editor's action is wired once and must reach the current target
-  composeTo.current = onCompose
+  const quoteTo = useRef(onQuote)   // the editor's action is wired once and must reach the current target
+  quoteTo.current = onQuote
   const wireEditor = (editor: any, mapLine: (line: number) => number, diff?: any) => {
     // ⌥Z, as in VS Code: wrap long lines, or let them run off to the right again.
     editor.addCommand(512 | 56, () => setState((current) => ({ ...current, wrap: !current.wrap })))   // KeyMod.Alt | KeyCode.KeyZ
     // Right-click → "Quote in chat": the selected lines go into the composer as a quote. In the
     // diff they come as the hunk the inline view draws, deleted lines included.
-    editor.addAction({
-      id: 'orchestrator.quote', label: 'Quote in chat', contextMenuGroupId: '9_cutcopypaste', contextMenuOrder: 1.5,
-      run: () => {
-        const range = editor.getSelection()
-        const model = editor.getModel()
-        if (!range || !model) return
-        const from = range.startLineNumber
-        // A selection that ends at the start of the next line was not meant to include that line.
-        const to = range.endLineNumber > from && range.endColumn === 1 ? range.endLineNumber - 1 : range.endLineNumber
-        const lines = diff
-          ? hunkLines(from, to, diff.getLineChanges() ?? [], (line) => model.getLineContent(line),
-                      (line) => diff.getOriginalEditor().getModel()?.getLineContent(line) ?? '')
-          : Array.from({ length: to - from + 1 }, (_, index) => model.getLineContent(from + index))
-        const where = `${shownPath}:${mapLine(from)}${to > from ? `-${mapLine(to)}` : ''}`
-        composeTo.current(formatQuote(diff ? `${where}, from the diff` : where, lines.join('\n')))
-      },
-    })
+    selectedLines.current = () => {
+      const range = editor.getSelection()
+      const model = editor.getModel()
+      if (!range || !model) return null
+      const from = range.startLineNumber
+      // A selection that ends at the start of the next line was not meant to include that line.
+      const to = range.endLineNumber > from && range.endColumn === 1 ? range.endLineNumber - 1 : range.endLineNumber
+      const lines = diff
+        ? hunkLines(from, to, diff.getLineChanges() ?? [], (line) => model.getLineContent(line),
+                    (line) => diff.getOriginalEditor().getModel()?.getLineContent(line) ?? '')
+        : Array.from({ length: to - from + 1 }, (_, index) => model.getLineContent(from + index))
+      const where = `${shownPath}:${mapLine(from)}${to > from ? `-${mapLine(to)}` : ''}`
+      return { label: diff ? `${where}, from the diff` : where, text: lines.join('\n') }
+    }
+    picked.current = () => {
+      const range = editor.hasTextFocus() && editor.getSelection()
+      const quote = range && !range.isEmpty() && selectedLines.current()
+      if (!quote) return null
+      const box = editor.getDomNode().getBoundingClientRect()
+      const at = editor.getScrolledVisiblePosition(range.getStartPosition())   // none while scrolled out of sight
+      const top = Math.max(box.top, box.top + (at?.top ?? 0))
+      return { quote, sessionID: targetOf(root.current), at: { left: box.left + Math.min(box.width / 2, 260), top, bottom: top + 18 } }
+    }
+    editor.addAction({ id: 'orchestrator.quote', label: 'Quote in chat', contextMenuGroupId: '9_cutcopypaste', contextMenuOrder: 1.5, run: quoteLines })
     editor.onDidChangeCursorSelection((event: any) => {
       const range = event.selection
       const text = editor.getModel()?.getValueInRange(range) ?? ''
       setSelection(text.trim() ? { from: range.startLineNumber, to: range.endLineNumber, text } : null)
     })
-    editor.addCommand(2048 | 3, () => {   // KeyMod.CtrlCmd | KeyCode.Enter
-      const range = editor.getSelection()
-      const text = range ? editor.getModel()?.getValueInRange(range) ?? '' : ''
-      if (!text.trim() || !range) return
-      quote(mapLine(range.startLineNumber), mapLine(range.endLineNumber), text)
-    })
+    editor.addCommand(2048 | 3, quoteLines)   // KeyMod.CtrlCmd | KeyCode.Enter
     // Click a line number to comment on that line; it rides along with the next message.
     editor.onMouseDown((event: any) => {
       if (event.target.type !== 3) return
@@ -471,8 +476,8 @@ export function ReviewPanel({
             vs {base}
           </span>)}
         {selection && (
-          <button className="btn-primary py-0.5 text-[11px]" title="Send the selected lines to the chat now (⌘⏎)"
-                  onClick={sendQuote}>Quote → chat</button>)}
+          <button className="btn-primary py-0.5 text-[11px]" title="Quote the selected lines in the next message (⌘⏎)"
+                  onClick={quoteLines}>Quote → chat</button>)}
         <button className={`chip-button ${wrap ? 'bg-white/10 text-ink-100' : ''}`} aria-label="Wrap long lines" aria-pressed={wrap}
                 title="Wrap long lines to the panel's width (⌥Z)" onClick={() => patch({ wrap: !wrap })}>Wrap</button>
         <button className="icon-button" aria-label="Refresh diff" title="Fetch origin and read the diff again" onClick={() => void refresh(true)}>⟳</button>
@@ -616,7 +621,7 @@ export function ReviewPanel({
               </button>
               {conversationsOpen && (
                 <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-1" data-testid="conversations">
-                  <Conversations result={conversations} branch={branch} onOpen={openThread} onCompose={onCompose} />
+                  <Conversations result={conversations} branch={branch} onOpen={openThread} onQuote={onQuote} />
                 </div>)}
             </div>
           </div>)}
@@ -671,11 +676,14 @@ function TreeRows({ nodes, depth, folds, current, onFold, onPick }: {
 
 
 /** The pull request's conversations: newest work first, outdated ones keeping their own snippet. */
-function Conversations({ result, branch, onOpen, onCompose }: {
+const quotedAs = (number: number, thread: { path: string | null; line: number | null }, author: string) =>
+  `${author} on #${number}${thread.path ? `, ${thread.path.split('/').pop()}${thread.line === null ? '' : `:${thread.line}`}` : ''}`
+
+function Conversations({ result, branch, onOpen, onQuote }: {
   result: PRConversationResult | null
   branch: string | null
   onOpen: (path: string, line: number | null) => void
-  onCompose: (text: string) => void
+  onQuote: (quote: NewQuote) => void
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number; text: string; label: string } | null>(null)
   if (!branch) return <p className="px-2 py-2 text-[11px] text-ink-500">This worktree is not on a branch.</p>
@@ -699,11 +707,10 @@ function Conversations({ result, branch, onOpen, onCompose }: {
           {thread.outdated && thread.snippet && (
             <pre className="mt-1 max-h-24 overflow-auto rounded bg-ink-950/60 p-1 font-mono text-[10px] text-ink-400">{thread.snippet}</pre>)}
           {thread.comments.map((comment) => (
-            <div key={comment.id} className="mt-1 border-t border-ink-800/60 pt-1 first:border-0 first:pt-0"
+            <div key={comment.id} data-quote-label={quotedAs(result.number, thread, comment.author)} className="mt-1 border-t border-ink-800/60 pt-1 first:border-0 first:pt-0"
                  onContextMenu={(event) => {
                    event.preventDefault()
-                   const where = thread.path ? `, ${thread.path.split('/').pop()}${thread.line === null ? '' : `:${thread.line}`}` : ''
-                   setMenu({ x: event.clientX, y: event.clientY, text: comment.body, label: `${comment.author} on #${result.number}${where}` })
+                   setMenu({ x: event.clientX, y: event.clientY, text: comment.body, label: quotedAs(result.number, thread, comment.author) })
                  }}>
               <div className="text-[10px] text-ink-500">{comment.author}</div>
               <div className="whitespace-pre-wrap break-words text-[11px] text-ink-200">{comment.body}</div>
@@ -712,7 +719,7 @@ function Conversations({ result, branch, onOpen, onCompose }: {
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
           { label: 'Copy', run: () => void copyText(menu.text) },
-          { label: 'Quote in chat', run: () => onCompose(formatQuote(menu.label, menu.text)) },
+          { label: 'Quote in chat', run: () => onQuote({ label: menu.label, text: menu.text }) },
         ]} />)}
     </div>
   )

@@ -19,8 +19,8 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
   // In the body: inside a screen that slides, `fixed` would count from the screen.
   return createPortal(
     <div ref={ref} role="menu" className="fixed z-50 min-w-[180px] rounded-md border border-ink-700 bg-ink-850 py-1 shadow-xl" style={{ left, top }}>
-      {items.map((item) => (
-        <button key={item.label} role="menuitem"
+      {items.map((item, index) => (
+        <button key={index} role="menuitem"
                 className="block w-full px-3 py-1.5 text-left text-[12px] text-ink-100 hover:bg-ink-800"
                 onClick={() => { item.run(); onClose() }}>{item.label}</button>))}
     </div>, document.body)

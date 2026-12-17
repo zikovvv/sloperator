@@ -332,14 +332,14 @@ describe('the review panel', () => {
     const model = { getValueInRange: () => 'selected text', getLineContent: () => 'line text' }
     const modified = { onDidChangeCursorSelection: (cb: any) => { listeners.sel = cb }, addAction: vi.fn(), addCommand: (_k: number, cb: any) => { command = cb },
       onMouseDown: (cb: any) => { listeners.mouse = cb }, getModel: () => model, getSelection: () => ({ startLineNumber: 2, endLineNumber: 3 }) }
-    act(() => { mounted({ getModifiedEditor: () => modified }) })
+    act(() => { mounted({ getModifiedEditor: () => modified, getLineChanges: () => [] }) })
     act(() => { listeners.sel({ selection: { startLineNumber: 2, endLineNumber: 2 } }) })
     fireEvent.click(screen.getByRole('button', { name: /Quote → chat/ }))
-    expect(onQuote).toHaveBeenCalledWith(expect.stringContaining('src/deep/a.py:2'))   // a row of the whole file is that line
+    expect(onQuote).toHaveBeenCalledWith({ label: 'src/deep/a.py:2-3, from the diff', text: '  line text\n  line text' })   // a row of the whole file is that line
     act(() => { command() }); expect(onQuote).toHaveBeenCalledTimes(2)
     model.getValueInRange = () => '  '
-    act(() => { listeners.sel({ selection: { startLineNumber: 1, endLineNumber: 1 } }) }); act(() => { command() })
-    expect(onQuote).toHaveBeenCalledTimes(2)
+    act(() => { listeners.sel({ selection: { startLineNumber: 1, endLineNumber: 1 } }) })
+    expect(screen.queryByRole('button', { name: /Quote → chat/ })).toBeNull()
     act(() => { listeners.mouse({ target: { type: 1 } }) })
     act(() => { listeners.mouse({ target: { type: 3, position: { lineNumber: 2 } } }) })
     const box = screen.getByPlaceholderText('What about this line?')
@@ -391,11 +391,11 @@ describe('the review panel', () => {
       getModel: () => ({ getValueInRange: () => 'from the file', getLineContent: () => 'l' }), getSelection: () => ({ startLineNumber: 2, endLineNumber: 3 }), revealLineInCenter: vi.fn(), setPosition: vi.fn() }
     act(() => { fileMounted(reader) })
     act(() => { command() })
-    expect(props.onQuote).toHaveBeenCalledWith(expect.stringContaining('/usr/lib/py/os.py:2-3'))
+    expect(props.onQuote).toHaveBeenCalledWith({ label: '/usr/lib/py/os.py:2-3', text: 'l\nl' })
     // The header's own button quotes the selection from a file, lines as they are.
     act(() => { listeners.sel({ selection: { startLineNumber: 4, endLineNumber: 4 } }) })
     fireEvent.click(screen.getByRole('button', { name: /Quote → chat/ }))
-    expect(props.onQuote).toHaveBeenLastCalledWith(expect.stringContaining('/usr/lib/py/os.py:4'))
+    expect(props.onQuote).toHaveBeenCalledTimes(2)
     // Without a model there is nothing to quote or comment on.
     act(() => { listeners.sel({ selection: { startLineNumber: 1, endLineNumber: 1 } }) })
     expect(screen.getByRole('button', { name: /Quote → chat/ })).toBeTruthy()
@@ -823,11 +823,6 @@ describe('leaving the panel before the conversations arrive', () => {
 })
 
 describe('right-click → Quote in chat', () => {
-  const composed = () => {
-    const seen: string[] = []
-    window.addEventListener('orchestrator:compose', (event) => seen.push((event as CustomEvent).detail.text))
-    return seen
-  }
   const editorWith = (selection: any, actions: Record<string, any>, lines: (line: number) => string | null) => ({
     onDidChangeCursorSelection: vi.fn(), addCommand: vi.fn(), onMouseDown: vi.fn(),
     addAction: (action: any) => { actions[action.id] = action },
@@ -835,9 +830,9 @@ describe('right-click → Quote in chat', () => {
   })
 
   it('quotes the selected lines of the diff as the hunk around them', async () => {
-    await mount()
+    const { onQuote } = await mount()
     await waitFor(() => expect(mounted).toBeTruthy())
-    const seen = composed()
+    const seen = () => onQuote.mock.calls.map(([quote]) => quote)
     const actions: Record<string, any> = {}
     const modified = editorWith({ startLineNumber: 2, endLineNumber: 3, endColumn: 5 }, actions, (line) => `m${line}`)
     act(() => { mounted({ getModifiedEditor: () => modified,
@@ -845,27 +840,44 @@ describe('right-click → Quote in chat', () => {
       getOriginalEditor: () => ({ getModel: () => ({ getLineContent: (line: number) => `o${line}` }) }) }) })
     expect(actions['orchestrator.quote']).toMatchObject({ label: 'Quote in chat', contextMenuGroupId: '9_cutcopypaste' })
     actions['orchestrator.quote'].run()
-    expect(seen).toHaveLength(1)
-    const [header, ...body] = seen[0].split('\n')
-    expect(header).toMatch(/^> \[src\/deep\/a\.py:\d+-\d+, from the diff\]$/)
-    expect(body).toEqual(['>   m2', '> - o5', '> + m3'])
+    expect(seen()).toEqual([{ label: 'src/deep/a.py:2-3, from the diff', text: '  m2\n- o5\n+ m3' }])
     // A selection that ends at the start of the next line does not take that line; no changes known → plain lines.
     const shorter = editorWith({ startLineNumber: 2, endLineNumber: 3, endColumn: 1 }, actions, (line) => `m${line}`)
     act(() => { mounted({ getModifiedEditor: () => shorter, getLineChanges: () => null, getOriginalEditor: () => ({ getModel: () => null }) }) })
     actions['orchestrator.quote'].run()
-    expect(seen[1].split('\n')).toEqual([expect.stringMatching(/^> \[src\/deep\/a\.py:\d+, from the diff\]$/), '>   m2'])
+    expect(seen()[1]).toEqual({ label: 'src/deep/a.py:2, from the diff', text: '  m2' })
     // Old lines whose model is gone quote as empty rather than throwing.
     const orphan = editorWith({ startLineNumber: 1, endLineNumber: 1, endColumn: 3 }, actions, (line) => `m${line}`)
     act(() => { mounted({ getModifiedEditor: () => orphan,
       getLineChanges: () => [{ originalStartLineNumber: 1, originalEndLineNumber: 1, modifiedStartLineNumber: 1, modifiedEndLineNumber: 0 }],
       getOriginalEditor: () => ({ getModel: () => null }) }) })
     actions['orchestrator.quote'].run()
-    expect(seen[2].split('\n').slice(1)).toEqual(['>   m1', '> -'])
+    expect(seen()[2].text).toBe('  m1\n- ')
     // Nothing selected, or no model yet: nothing to quote.
     const empty = editorWith(null, actions, () => null)
     act(() => { mounted({ getModifiedEditor: () => empty, getLineChanges: () => [], getOriginalEditor: () => ({ getModel: () => null }) }) })
     actions['orchestrator.quote'].run()
-    expect(seen).toHaveLength(3)
+    expect(seen()).toHaveLength(3)
+  })
+
+  it('offers the lines selected in the editor to the bar over the selection, where they are on the page', async () => {
+    const { container } = await mount()
+    container.setAttribute('data-quote-target', 's1')
+    expect((await import('../../src/lib/selection.ts')).readSelection()).toBeNull()   // no editor yet
+    await waitFor(() => expect(mounted).toBeTruthy())
+    const { readSelection } = await import('../../src/lib/selection.ts')
+    expect(readSelection()).toBeNull()
+    let range: any = { startLineNumber: 2, endLineNumber: 2, endColumn: 5, isEmpty: () => false, getStartPosition: () => ({}) }
+    let focused = true; let at: any = { top: 40 }
+    const modified = { ...editorWith(range, {}, (line) => `m${line}`), getSelection: () => range, hasTextFocus: () => focused, getScrolledVisiblePosition: () => at, getDomNode: () => ({ getBoundingClientRect: () => ({ left: 100, top: 50, width: 400 }) }) }
+    act(() => { mounted({ getModifiedEditor: () => modified, getLineChanges: () => [], getOriginalEditor: () => ({ getModel: () => null }) }) })
+    expect(readSelection()).toEqual({ quote: { label: 'src/deep/a.py:2, from the diff', text: '  m2' }, sessionID: 's1', at: { left: 300, top: 90, bottom: 108 } })
+    at = null   // its start is scrolled out of sight: at the top of the editor
+    expect(readSelection()!.at.top).toBe(50)
+    range = { ...range, isEmpty: () => true }
+    expect(readSelection()).toBeNull()
+    focused = false
+    expect(readSelection()).toBeNull()
   })
 
   it('quotes lines of a whole file by their real numbers', async () => {
@@ -874,18 +886,18 @@ describe('right-click → Quote in chat', () => {
     const props = { worktreeID: 'w1', worktreePath: '/w', baseBranch: 'main', isMain: false, generation: 1, onAddComment: vi.fn(), onQuote: vi.fn() }
     rerender(<ReviewPanel {...props} open={{ path: '/w/one.py', line: 3, nonce: 11 }} />)
     await waitFor(() => expect(fileMounted).toBeTruthy())
-    const seen = composed()
     const actions: Record<string, any> = {}
     const editor = { ...editorWith({ startLineNumber: 2, endLineNumber: 4, endColumn: 9 }, actions, (line) => `line ${line}`), revealLineInCenter: vi.fn(), setPosition: vi.fn() }
     act(() => { fileMounted(editor) })
     actions['orchestrator.quote'].run()
-    expect(seen).toEqual(['> [one.py:2-4]\n> line 2\n> line 3\n> line 4'])
+    const quote = { label: 'one.py:2-4', text: 'line 2\nline 3\nline 4' }
+    expect(props.onQuote).toHaveBeenCalledWith(quote)
     // Given where quotes go (one chat of several on screen), the action wired earlier reaches it.
-    const onCompose = vi.fn()
-    rerender(<ReviewPanel {...props} onCompose={onCompose} open={{ path: '/w/one.py', line: 3, nonce: 11 }} />)
+    const onQuote = vi.fn()
+    rerender(<ReviewPanel {...props} onQuote={onQuote} open={{ path: '/w/one.py', line: 3, nonce: 11 }} />)
     actions['orchestrator.quote'].run()
-    expect(onCompose).toHaveBeenCalledWith('> [one.py:2-4]\n> line 2\n> line 3\n> line 4')
-    expect(seen).toHaveLength(1)
+    expect(onQuote).toHaveBeenCalledWith(quote)
+    expect(props.onQuote).toHaveBeenCalledTimes(1)
   })
 
   it('quotes a pull-request comment with who wrote it and where', async () => {
@@ -894,11 +906,10 @@ describe('right-click → Quote in chat', () => {
       { id: 't2', path: null, line: null, originalLine: null, outdated: false, resolved: false, snippet: null, comments: [{ id: 'c2', author: 'bob', body: 'overall fine' }] },
       { id: 't3', path: 'src/b.py', line: null, originalLine: 4, outdated: true, resolved: true, snippet: 'old', comments: [{ id: 'c3', author: 'carol', body: 'gone now' }] },
     ] as any
-    await mount({ conversations: vi.fn(async () => ({ ok: true, number: 5, title: 't', url: 'u', headSHA: 'a', threads })) })
+    const { onQuote } = await mount({ conversations: vi.fn(async () => ({ ok: true, number: 5, title: 't', url: 'u', headSHA: 'a', threads })) })
     openSidebar()
     fireEvent.click(screen.getByRole('button', { name: /Conversations/ }))
     await waitFor(() => expect(screen.getByText('why this?')).toBeTruthy())
-    const seen = composed()
     const writeText = vi.fn(async () => {})
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     fireEvent.contextMenu(screen.getByText('why this?'), { clientX: 5, clientY: 5 })
@@ -910,10 +921,8 @@ describe('right-click → Quote in chat', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Quote in chat' }))
     fireEvent.contextMenu(screen.getByText('gone now'))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Quote in chat' }))
-    expect(seen).toEqual([
-      '> [alice on #5, a.py:11]\n> why this?',
-      '> [bob on #5]\n> overall fine',
-      '> [carol on #5, b.py]\n> gone now',
+    expect(onQuote.mock.calls.map(([quote]) => quote)).toEqual([
+      { label: 'alice on #5, a.py:11', text: 'why this?' }, { label: 'bob on #5', text: 'overall fine' }, { label: 'carol on #5, b.py', text: 'gone now' },
     ])
     expect(screen.queryByRole('menu')).toBeNull()
   })

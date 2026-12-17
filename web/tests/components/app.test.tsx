@@ -36,7 +36,7 @@ async function mountApp(store: any, impl: Record<string, any> = {}, transcript?:
   }))
   vi.doMock('../../src/components/ReviewPanel.tsx', () => ({ ReviewPanel: (props: any) => (
     <div data-testid="review"><button onClick={() => props.onAddComment({ id: 'c', file: 'a', line: 1, body: 'b' })}>add-comment</button>
-      <button onClick={() => props.onQuote('quoted')}>quote</button><button onClick={() => props.onCompose('composed')}>compose</button><span data-testid="open">{props.open?.path ?? ''}</span><span data-testid="open-line">{props.open?.line ?? ''}</span>
+      <button onClick={() => props.onQuote({ label: 'a.py:1', text: 'quoted' })}>quote</button><span data-testid="open">{props.open?.path ?? ''}</span><span data-testid="open-line">{props.open?.line ?? ''}</span>
       <button onClick={props.onCollapse}>collapse-review</button></div>) }))
   vi.doMock('../../src/components/TerminalDrawer.tsx', () => ({ TerminalDrawer: (props: any) => <div data-testid="terminal"><button onClick={props.onClose}>hide</button><span data-testid="sign-in">{props.signIn?.engine ?? ''}</span></div> }))
   vi.doMock('../../src/lib/monaco.ts', () => ({}))
@@ -82,16 +82,9 @@ describe('App', () => {
     // Review panel interactions: comments, quotes, and a file the chat asked to see.
     fireEvent.click(screen.getByText('add-comment'))
     fireEvent.click(screen.getByText('quote'))
-    await waitFor(() => expect(calls.some(([n, args]) => n === 'send' && args[1] === 'quoted')).toBe(true))
+    expect(screen.getByTestId('quote-chip').textContent).toContain('a.py:1')
     fireEvent.click(screen.getByText('the file'))
     expect(screen.getByTestId('open').textContent).toBe('/acme/a.py')
-    // Quote in chat from the review names this session: other chats on screen do not take it.
-    const composed: any[] = []
-    const hear = (event: Event) => composed.push((event as CustomEvent).detail)
-    window.addEventListener('orchestrator:compose', hear)
-    fireEvent.click(screen.getByText('compose'))
-    window.removeEventListener('orchestrator:compose', hear)
-    expect(composed).toEqual([{ text: 'composed', sessionID: 's1' }])
     expect((screen.getByAltText('shot') as HTMLImageElement).src).toContain('/api/file/raw?path=%2Facme%2Fout%2Fshot.png')
     // The chat column tucks away and the review takes the room; both come back.
     fireEvent.click(screen.getByRole('button', { name: 'Hide chat' }))
@@ -685,8 +678,8 @@ describe('the map', () => {
     fireEvent.click(await screen.findByText('the file'))
     await waitFor(() => expect(screen.getByTestId('open').textContent).toBe('/acme/a.py'))
     expect(screen.getByText('Start a session in acme')).toBeTruthy()
-    for (const name of ['add-comment', 'quote', 'compose']) fireEvent.click(screen.getByText(name))
-    expect(toasts.filter((text) => text === 'Start a session here to send it this.')).toHaveLength(3)
+    for (const name of ['add-comment', 'quote']) fireEvent.click(screen.getByText(name))
+    expect(toasts.filter((text) => text === 'Start a session here to send it this.')).toHaveLength(2)
     expect(calls.some(([name]) => name === 'newSession' || name === 'send')).toBe(false)
     fireEvent.click(screen.getByText('collapse-review'))
     expect(screen.queryByTestId('open')).toBeNull()
@@ -772,6 +765,66 @@ describe('the map', () => {
     cleanup()
     giveBoard(board); giveLive({ sessions: {}, previews: {} })   // after the shell is gone: dropped
     await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+})
+
+describe('a side chat', () => {
+  const chatting = { skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) }
+  const select = (element: Element, text: string) => vi.spyOn(window, 'getSelection').mockReturnValue(
+    { isCollapsed: false, anchorNode: element, focusNode: element, toString: () => text, removeAllRanges: vi.fn(), getRangeAt: () => ({ getBoundingClientRect: () => ({ left: 10, top: 300, bottom: 320, width: 40 }) }) } as any)
+
+  it('is asked from words selected in the chat, is in no list, and is kept or closed', async () => {
+    const aside = sessionOf('side', 'What is history', { sideOf: 's1', worktreeID: 'w' })
+    localStorage.setItem('orchestrator.quotes', JSON.stringify({ s1: [{ id: 'q', label: 'a', text: 'b' }], gone: [{ id: 'r', label: 'a', text: 'b' }] }))
+    const store = { ...baseStore(), running: new Set(['side']), transcripts: { ...baseStore().transcripts, side: [{ id: 'q', role: 'assistant', text: 'an answer aside ![shot](/out/far.png)', timestamp: 3 }] }, notices: [happened('n1', { sessionID: 'side', kind: 'error', title: 'Broke' })] }
+    const asked = vi.fn(async (..._args: any[]) => aside); const stop = vi.fn(async () => {}); const patchSession = vi.fn(async () => {}); const retry = vi.fn(async () => {})
+    const first = await mountApp(store, { ...chatting, askAside: asked })
+    expect(Object.keys(JSON.parse(localStorage.getItem('orchestrator.quotes')!))).toEqual(['s1'])   // the rest is of sessions that are gone
+    const words = (await screen.findByText('the file')).closest('[data-quote-label]')!
+    select(words, 'see the file')
+    ;(document.activeElement as HTMLElement).blur()   // a click on the words leaves the composer
+    fireEvent.pointerUp(words, { button: 0 })
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask in side chat' }))
+    fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'which file?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    expect(asked).toHaveBeenCalledWith('s1', expect.objectContaining({ label: 'Claude said', text: 'see the file' }), 'which file?')
+    await waitFor(() => expect(screen.queryByTestId('selection-bar')).toBeNull())
+    first.unmount(); cleanup(); vi.restoreAllMocks(); vi.resetModules()
+
+    const second = await mountApp({ ...store, sessions: [...store.sessions, aside, sessionOf('old', 'Long gone', { sideOf: 's1', isArchived: true })] }, { ...chatting, stop, patchSession, retry })
+    const panel = await screen.findByTestId('side-chat')
+    expect(panel.textContent).toContain('beside First')
+    expect(panel.textContent).toContain('an answer aside')
+    expect(screen.getByRole('navigation').textContent).not.toContain('What is history')
+    expect(within(panel).getAllByAltText('shot').map((image) => (image as HTMLImageElement).src.split('path=')[1])).toEqual(['%2Facme%2Fout%2Fshot.png', '%2Fout%2Ffar.png'])
+    fireEvent.change(within(panel).getByLabelText('Message'), { target: { value: 'and?' } })
+    fireEvent.keyDown(within(panel).getByLabelText('Message'), { key: 'Enter' })
+    expect(second.calls.find(([name]) => name === 'send')![1].slice(0, 2)).toEqual(['side', 'and?'])
+    // Told of it, there is nowhere to go: it is here.
+    fireEvent.click(screen.getByRole('button', { name: /Notifications|What happened/ }))
+    fireEvent.click(within(await screen.findByRole('listbox')).getByText('Broke'))
+    expect(screen.getByTestId('side-chat')).toBeTruthy()
+    fireEvent.click(within(panel).getByText('the file'))   // opens in the review beside the session
+    await waitFor(() => expect(screen.getByTestId('open').textContent).toBe('/acme/a.py'))
+    fireEvent.click(within(panel).getByRole('button', { name: 'Stop' }))
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close side chat' }))
+    await waitFor(() => expect(patchSession).toHaveBeenCalledWith('side', { isArchived: true }))
+    expect(stop).toHaveBeenCalledTimes(2)   // asked to stop, and stopped before it goes
+    fireEvent.click(within(panel).getByRole('button', { name: 'Keep' }))
+    await waitFor(() => expect(patchSession).toHaveBeenLastCalledWith('side', { sideOf: null }))
+    second.unmount(); cleanup(); vi.resetModules()
+
+    // At rest there is nothing to stop. Beside a session that is gone it still says so.
+    const failed = { id: 'e', role: 'error', text: 'broke', timestamp: 3, canRetry: true }
+    stop.mockClear()
+    await mountApp({ ...store, running: new Set(), sessions: [store.sessions[0], { ...aside, sideOf: 'gone' }], transcripts: { side: [failed] } }, { ...chatting, stop, patchSession, retry })
+    const rest = await screen.findByTestId('side-chat')
+    expect(rest.textContent).toContain('beside a session that is gone')
+    fireEvent.click(within(rest).getByRole('button', { name: /Continue/ }))
+    expect(retry).toHaveBeenCalledWith('side')
+    fireEvent.click(within(rest).getByRole('button', { name: 'Close side chat' }))
+    await waitFor(() => expect(patchSession).toHaveBeenLastCalledWith('side', { isArchived: true }))
+    expect(stop).not.toHaveBeenCalled()
   })
 })
 

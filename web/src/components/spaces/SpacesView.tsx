@@ -1,3 +1,5 @@
+import { ContextMenu } from '../ContextMenu.tsx'
+import type { ReviewComment } from '../Chat.tsx'
 import { documentOf, documentRef, isMarkdown } from '../../../shared/documents.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { LAUNCHERS, reviewName, reviewOf, reviewRef, WINDOW_KINDS, WINDOWS, windowStatus, type Artifact, type Card, type Screen, type SpaceWindow, type WindowKind, type Workspace } from '../../../shared/spaces.ts'
@@ -11,7 +13,8 @@ import { useDock } from '../../lib/dock.ts'
 import { setInView } from '../../lib/notice.ts'
 import { quiet } from '../../lib/quiet.ts'
 import { useKeptValue, useStoredValue } from '../../lib/resizable.ts'
-import { appendQuote, compose } from '../../lib/quote.ts'
+import { artifactQuote, type NewQuote } from '../../../shared/quotes.ts'
+import { addQuote } from '../../lib/quotes.ts'
 import { steady } from '../../lib/steady.tsx'
 import { reportError, toast } from '../../lib/toast.ts'
 import { Chat } from '../Chat.tsx'
@@ -35,6 +38,8 @@ import { useSessionItems, WindowFrame } from './WindowFrame.tsx'
 import { AlertDot, type WindowStatus } from './WindowIcon.tsx'
 import { WindowThumb } from './WindowThumb.tsx'
 import { Expose, useExpose } from './Expose.tsx'
+
+const commentQuote = ({ file, line, snippet, body }: ReviewComment): NewQuote => ({ label: `${file}:${line}`, text: snippet, note: body })
 
 /** The screen looked at in each workspace, by id: one added or removed beside it does not change what is seen. */
 interface Remembered { workspaceID: string | null; screen: Record<string, string | number> }
@@ -278,15 +283,32 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       default: return WINDOWS[window.kind].name
     }
   }
-  /** A quote from a review goes to a session of that checkout on this screen; else into the manager's draft, and the manager comes here. */
-  const sendQuote = (worktreeID: string, quote: string) => {
-    const here = screen!.windows.filter((window) => window.kind === 'session').map((window) => sessionOf(window.ref))
-    const managerID = workspace!.managerID
-    const mounted = here.find((entry) => entry?.worktreeID === worktreeID) ?? here.find((entry) => entry?.id === managerID)
-    if (mounted) { compose(quote, mounted.id); return }
-    if (!managerID) { toast('Open a session of this checkout on the screen to send it quotes.'); return }
-    void api.draft(managerID).then((stored) => api.saveDraft(managerID, appendQuote(stored.text, quote)))
-      .then(() => place('session', managerID)).catch(reportError)
+  const homeOf = (window: SpaceWindow) => (window.kind === 'document' ? documentOf(window.ref)!.worktreeID : ['terminal', 'review', 'files'].includes(window.kind) ? window.ref : null)
+  /** Who what is quoted is for: a session of that checkout on this screen, else the manager. */
+  const listenerOf = (worktreeID: string | null) =>
+    screen!.windows.map((window) => (window.kind === 'session' ? sessionOf(window.ref) : undefined)).find((entry) => entry && entry.worktreeID === worktreeID)?.id ?? workspace!.managerID
+  /** Puts a quote above a session's composer; one that is not on this screen comes here. */
+  const quoteFor = (sessionID: string, quote: NewQuote, inFront: boolean) => {
+    addQuote(sessionID, quote)
+    const shown = screen!.windows.find((window) => window.kind === 'session' && window.ref === sessionID)
+    if (!shown) place('session', sessionID)
+    else if (inFront) void op({ op: 'raise_window', id: shown.id })
+  }
+  const sendQuote = (worktreeID: string, quote: NewQuote) => {
+    const to = listenerOf(worktreeID)
+    if (to) quoteFor(to, quote, false)   // what it is quoted from stays in front: there may be more
+    else toast('Open a session of this checkout on the screen to send it quotes.')
+  }
+  const [quoting, setQuoting] = useState<{ artifact: Artifact; x: number; y: number } | null>(null)
+  const quoteMenu = () => {
+    const quote = artifactQuote(quoting!.artifact)
+    const others = [...new Set([...screen!.windows.filter((window) => window.kind === 'session').map((window) => window.ref), ...sessions.filter((session) => session.workspaceID === workspace!.id && !session.isArchived).map((session) => session.id)])]
+      .map(sessionOf).filter((session): session is Session => !!session && session.id !== workspace!.managerID)
+    return [
+      ...(workspace!.managerID ? [{ label: `To the manager of ${workspace!.title}`, run: () => quoteFor(workspace!.managerID!, quote, true) }] : []),
+      { label: 'To the global manager', run: () => void api.globalManager().then((made) => { addQuote(made.id, quote); onOpenSession(made.id) }).catch(reportError) },
+      ...others.slice(0, 10).map((session) => ({ label: `To ${session.title}`, run: () => quoteFor(session.id, quote, true) })),
+    ]
   }
 
   /** `away`: on a screen that is sliding out. */
@@ -303,7 +325,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       }
       case 'artifact': {
         const artifact = artifactOf(window.ref)
-        return artifact ? <ArtifactPane artifact={artifact} looking={!fullSessionID} onEdit={() => setDialog({ artifact })} /> : <Gone what="This artifact" />
+        return artifact ? <ArtifactPane artifact={artifact} looking={!fullSessionID} onEdit={() => setDialog({ artifact })} onQuote={(at) => setQuoting({ artifact, ...at })} /> : <Gone what="This artifact" />
       }
       case 'board': return <BoardView workspace={workspace!} sessions={sessions} running={running} onShowSession={(id) => place('session', id)} onStartSession={(card) => setStarting({ card })} />
       case 'terminal': {
@@ -314,16 +336,16 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         const target = reviewOf(window.ref)
         if (target) {
           // Its files are not on disk, so whoever gets a quote is told which branch it is from.
-          const from = (text: string) => sendQuote(window.ref!, `From ${'pr' in target ? `pull request ${reviewName(target)}` : `branch ${reviewName(target)}`}, read from git:\n${text}`)
-          return <Reviews key={window.ref} worktreeID={`${project.id}.${window.ref}`} worktreePath={project.path} branch={null} baseBranch={null} isMain={false} at={window.ref!} generation={generation} onQuote={from} onCompose={from}
-                          onAddComment={(comment) => from(`> [${comment.file}:${comment.line}]\n> ${comment.snippet}\n\n${comment.body}\n`)} />
+          const from = (quote: NewQuote) => sendQuote(window.ref!, { ...quote, label: `${quote.label}, on ${'pr' in target ? 'pull request' : 'branch'} ${reviewName(target)}, read from git` })
+          return <Reviews key={window.ref} worktreeID={`${project.id}.${window.ref}`} worktreePath={project.path} branch={null} baseBranch={null} isMain={false} at={window.ref!} generation={generation} onQuote={from}
+                          onAddComment={(comment) => from(commentQuote(comment))} />
         }
         const worktree = worktreeOf(window.ref)
         return worktree ? (
           <Reviews key={worktree.id} worktreeID={worktree.id} worktreePath={worktree.path} branch={worktree.branch} baseBranch={worktree.baseBranch} isMain={worktree.isMain}
                        generation={generation + (sessions.some((session) => session.worktreeID === worktree.id && running.has(session.id)) ? 0 : 1)}
-                       onQuote={(text) => sendQuote(worktree.id, text)} onCompose={(text) => sendQuote(worktree.id, text)} onDocument={(path) => place('document', documentRef(worktree.id, path))}
-                       onAddComment={(comment) => sendQuote(worktree.id, `> [${comment.file}:${comment.line}]\n> ${comment.snippet}\n\n${comment.body}\n`)} />) : <Gone what="This worktree" />
+                       onQuote={(quote) => sendQuote(worktree.id, quote)} onDocument={(path) => place('document', documentRef(worktree.id, path))}
+                       onAddComment={(comment) => sendQuote(worktree.id, commentQuote(comment))} />) : <Gone what="This worktree" />
       }
       case 'prs': return <PullRequests projects={projects} worktrees={worktrees} sessions={sessions} defaultProjectID={project.id} onOpenSession={(id) => place('session', id)} onChanged={onChanged} onReview={(number) => place('review', reviewRef({ pr: number }))} />
       case 'usage': return <div className="h-full overflow-auto" data-scroll><UsageView /></div>
@@ -516,7 +538,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                 <p className="text-ink-500">⌥←/→ screens, a new one past the last · ⌥⌫ remove this one · ⌥↑ all screens · ⌥↓ this screen's windows</p>
               </div>)}
             {[...pane.windows].sort((a, b) => a.id.localeCompare(b.id)).map((window) => (
-              <WindowFrame key={window.id} window={window} title={titleOf(window)} kind={kindOf(window)} status={statusOf(window)} top={window === pane.windows.at(-1)} z={pane.windows.indexOf(window) + 1} spread={spread?.places.get(window.id)}
+              <WindowFrame key={window.id} window={window} title={titleOf(window)} kind={kindOf(window)} status={statusOf(window)} quoteTarget={listenerOf(homeOf(window))} top={window === pane.windows.at(-1)} z={pane.windows.indexOf(window) + 1} spread={spread?.places.get(window.id)}
                            screens={workspace.screens} currentScreen={pane.id}
                            onPlace={(rect) => op({ op: 'move_window', id: window.id, ...rect })}
                            onFill={(full) => void op({ op: 'fill_screen', id: window.id, full })}
@@ -527,6 +549,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
               </WindowFrame>))}
           </>)}
         </ScreenSlide>
+        {quoting && <ContextMenu x={quoting.x} y={quoting.y} items={quoteMenu()} onClose={() => setQuoting(null)} />}
         {spread && (
           <Expose spread={spread} title={screen.title} titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} onClose={() => setOverview(null)}
                   onPick={(id) => { used(id); setOverview(null); void op({ op: 'raise_window', id }) }}

@@ -127,6 +127,16 @@ then its colour is on the window, the screen's pill, the workspace's and the pro
 is only kept in the list. With the app in front the rest is a toast (none for the screen in view, whose window shows
 it); with the app behind, a system notification as well.
 
+## Quotes and side chats
+
+Selecting words anywhere that says what it is (`data-quote-label`: a message, a document, an artifact; editors report
+their own selection through `selectionSource`) shows a bar over them. **Quote** puts a chip above the composer of the
+session the words belong to (`data-quote-target`); chips wait in the browser until the next message and go before its
+words, with all of what they are from when asked. An artifact window quotes what it shows to the manager, the global
+manager or a session of the workspace. **Ask in side chat** asks a copy of the session (`sideOf`; Claude forks the
+conversation, any other starts with all of what is quoted) that only reads. It is in no list and raises no notice;
+closing it archives it, **Keep** makes it a session like any other.
+
 ## Screens and agents
 
 A new window an agent makes lands on the screen its own window is on, else the one the person is looking at (the

@@ -26,7 +26,7 @@ describe('loadState', () => {
     writeFileSync(join(dir, 'state.json'), JSON.stringify({
       projects: [{ id: 'p', name: 'x', path: '/x' }],
       worktrees: [{ id: 'w', projectID: 'p', name: 'main', path: '/x', isMain: true }],
-      sessions: [{ id: 's', worktreeID: 'w', title: 't' }, { id: 'f', worktreeID: 'w', title: 'branched', forkOnResume: true }],
+      sessions: [{ id: 's', worktreeID: 'w', title: 't' }, { id: 'f', worktreeID: 'w', title: 'branched', forkOnResume: true }, { id: 'a', worktreeID: 'w', title: 'aside', sideOf: 's' }],
       settings: { codexPricing: { output: 3 } },
     }))
     const { loadState } = await load()
@@ -36,6 +36,7 @@ describe('loadState', () => {
     expect(state.worktrees[0]).toMatchObject({ isPinned: false, isArchived: false, group: null })
     expect(state.sessions[0]).toMatchObject({ engine: expect.any(String), totalCostUSD: 0, isPinned: false })
     expect(state.sessions[0]).not.toHaveProperty('forkOnResume'); expect(state.sessions[1].forkOnResume).toBe(true)   // a branch still waiting for its first turn
+    expect(state.sessions.map((session) => session.sideOf)).toEqual([undefined, undefined, 's'])
     expect(state.settings.codexPricing).toEqual({ input: 1.25, cached: 0.125, output: 3 })
     expect(state.queuedMessages).toEqual({})
     expect(state.workspaces).toEqual([]); expect(state.artifacts).toEqual([])

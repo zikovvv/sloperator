@@ -19,5 +19,6 @@ export default function setup() {
   }
   const run = mkdtempSync(join(system, PREFIX))
   process.env.TMPDIR = run
-  return () => rmSync(run, { recursive: true, force: true })
+  // A process told to end may still write for a moment.
+  return () => rmSync(run, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }

@@ -5,7 +5,11 @@ import { toolLabel } from '../../shared/approvals.ts'
 import { ApprovalButtons, describeInput, PermissionCard } from './PermissionCard.tsx'
 import { ContextMenu } from './ContextMenu.tsx'
 import { ActivityPanel } from './ActivityPanel.tsx'
-import { appendQuote, formatQuote } from '../lib/quote.ts'
+import { withQuotes } from '../../shared/quotes.ts'
+import { reportError } from '../lib/toast.ts'
+import { addQuote, clearQuotes, returnQuotes, useQuotes } from '../lib/quotes.ts'
+import { writtenBy } from '../lib/selection.ts'
+import { QuoteChips } from './QuoteChips.tsx'
 import { copyText } from '../lib/clipboard.ts'
 import { useTimed } from '../lib/clock.ts'
 import { api } from '../lib/api.ts'
@@ -149,7 +153,7 @@ const FoldedStep = memo(function FoldedStep({ step, live, density, onOpenFile, r
   return (
     <div className="my-1">
       {step.lead && (
-        <div className="text-[12px] text-ink-300" data-quote-item={step.lead.id}>
+        <div className="text-[12px] text-ink-300" data-quote-item={step.lead.id} data-quote-label={quoteLabel(step.lead, null)}>
           <Markdown text={step.lead.text} onOpenFile={onOpenFile} resolveImage={resolveImage} />
         </div>)}
       {step.work.length > 0 && (
@@ -162,7 +166,7 @@ const FoldedStep = memo(function FoldedStep({ step, live, density, onOpenFile, r
       {open && (
         <div className="ml-4 mt-1 space-y-1">
           {step.work.map((item) => item.role === 'thinking'
-            ? <details key={item.id} className="text-ink-400" data-quote-item={item.id}><summary className="cursor-pointer text-[11px]">Thinking</summary><div className="whitespace-pre-wrap pt-1 text-[12px]">{item.text}</div></details>
+            ? <details key={item.id} className="text-ink-400" data-quote-item={item.id} data-quote-label={quoteLabel(item, null)}><summary className="cursor-pointer text-[11px]">Thinking</summary><div className="whitespace-pre-wrap pt-1 text-[12px]">{item.text}</div></details>
             : <ToolRow key={item.id} item={item} onOpenFile={onOpenFile} expanded={density === 'verbose'} />)}
         </div>)}
     </div>
@@ -223,7 +227,7 @@ const ToolRow = memo(function ToolRow({ item, onOpenFile, expanded }: {
   const looksLikePath = /^[\w./~-]+\/[\w./-]+$/.test(headline.split('\n')[0])
 
   return (
-    <div className="rounded-md border border-ink-800/80 bg-ink-900/40" data-quote-item={item.id}>
+    <div className="rounded-md border border-ink-800/80 bg-ink-900/40" data-quote-item={item.id} data-quote-label={quoteLabel(item, null)}>
       <button
         className="flex w-full items-start gap-2 px-2 py-1.5 text-left"
         onClick={() => setOpen((value) => !value)}
@@ -253,7 +257,7 @@ const ToolRow = memo(function ToolRow({ item, onOpenFile, expanded }: {
         </div>)}
       {open && item.toolOutput && (
         <div className="group relative border-t border-ink-800">
-          <pre className="max-h-96 overflow-auto px-2 py-1.5 font-mono text-[11px] text-ink-300" data-quote-part="output">{item.toolOutput}</pre>
+          <pre className="max-h-96 overflow-auto px-2 py-1.5 font-mono text-[11px] text-ink-300" data-quote-part="output" data-quote-label={quoteLabel(item, 'output')}>{item.toolOutput}</pre>
           <div className="absolute right-1.5 top-1.5 opacity-0 transition-opacity group-hover:opacity-100">
             <CopyButton text={item.toolOutput} label="Copy output" />
           </div>
@@ -313,7 +317,7 @@ interface RowProps { onOpenFile: (path: string) => void; resolveImage?: (src: st
 function Asked({ item, onOpenFile, resolveImage }: { item: TranscriptItem } & Pick<RowProps, 'onOpenFile' | 'resolveImage'>) {
   return (
     <div className="flex justify-end">
-      <div className="min-w-0 max-w-[85%] rounded-lg rounded-br-sm bg-accent/20 px-3 py-2 ring-1 ring-inset ring-accent/30" data-quote-item={item.id}>
+      <div className="min-w-0 max-w-[85%] rounded-lg rounded-br-sm bg-accent/20 px-3 py-2 ring-1 ring-inset ring-accent/30" data-quote-item={item.id} data-quote-label={quoteLabel(item, null)}>
         <Markdown text={item.text} onOpenFile={onOpenFile} resolveImage={resolveImage} />
       </div>
     </div>)
@@ -321,7 +325,7 @@ function Asked({ item, onOpenFile, resolveImage }: { item: TranscriptItem } & Pi
 
 function Answered({ item, onOpenFile, resolveImage }: { item: TranscriptItem } & Pick<RowProps, 'onOpenFile' | 'resolveImage'>) {
   return (
-    <div className="space-y-1" data-quote-item={item.id}>
+    <div className="space-y-1" data-quote-item={item.id} data-quote-label={quoteLabel(item, null)}>
       <div className="flex items-center gap-2 text-[10px] text-ink-500">
         <span className={item.engine === 'claude' ? 'text-orange-400' : 'text-teal-400'}>{item.engine === 'codex' ? 'Codex' : 'Claude'}</span>
         <Ago at={item.timestamp} />
@@ -349,7 +353,7 @@ const ItemRow = memo(function ItemRow({ item, verbose, running, onOpenFile, reso
     case 'assistant': return <Answered item={item} onOpenFile={onOpenFile} resolveImage={resolveImage} />
     case 'tool': return <ToolRow item={item} onOpenFile={onOpenFile} expanded={verbose} />
     case 'thinking': return (
-      <details className="text-ink-400" data-quote-item={item.id}>
+      <details className="text-ink-400" data-quote-item={item.id} data-quote-label={quoteLabel(item, null)}>
         <summary className="cursor-pointer text-[11px]">Thinking</summary>
         <div className="whitespace-pre-wrap pt-1 text-[12px]">{item.text}</div>
       </details>)
@@ -389,25 +393,24 @@ export const Chat = steady(function Chat({
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const logRef = useRef<HTMLDivElement | null>(null)
   useStoredScroll(logRef, placeKey, undefined, readingAt)
-  const [menu, setMenu] = useState<{ x: number; y: number; text: string; label: string } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; text: string; label: string; whole?: string } | null>(null)
   const voice = useVoice((text) => setDraft((current) => (current ? `${current} ${text}` : text)))
 
-  /** Puts a quote under the draft and leaves the caret after it, ready for the words that go with it. */
-  const caretToEnd = useRef(false)
-  const insertQuote = (quote: string) => {
-    caretToEnd.current = true
-    setDraft((current) => appendQuote(current, quote))
-  }
-  // The review panel and the PR conversations quote through this; they have no hand on the draft.
+  // A quote that comes in, from anywhere, is followed by the words that go with it.
+  const quotes = useQuotes(session.id)
+  const quoted = useRef(quotes.length)
   useEffect(() => {
-    // Several chats on screen at once: a quote meant for one names it.
-    const onCompose = (event: Event) => {
-      const detail = (event as CustomEvent<{ text: string; sessionID?: string }>).detail
-      if (!detail.sessionID || detail.sessionID === session.id) insertQuote(detail.text)
-    }
-    window.addEventListener('orchestrator:compose', onCompose)
-    return () => window.removeEventListener('orchestrator:compose', onCompose)
-  }, [])
+    // Not from under someone going on in an editor, with the next lines to quote.
+    if (quotes.length > quoted.current && (takesFocus || !document.activeElement?.closest('.monaco-editor'))) inputRef.current!.focus()
+    quoted.current = quotes.length
+  }, [quotes.length])
+
+  const said = useRef(items)
+  said.current = items
+  useEffect(() => writtenBy(session.id, (itemID, part) => {
+    const item = said.current.find((entry) => entry.id === itemID)
+    return (part === 'output' ? item?.toolOutput : item?.text) ?? ''
+  }), [session.id])
 
   /** Right-click on selected text, or on a message, offers to copy it or quote it in the next message. */
   const onContextMenu = (event: React.MouseEvent) => {
@@ -424,7 +427,7 @@ export const Chat = steady(function Chat({
     const text = selected || (item ? (part === 'output' ? item.toolOutput! : item.text) : '')
     if (!text.trim()) return
     event.preventDefault()
-    setMenu({ x: event.clientX, y: event.clientY, text, label: item ? quoteLabel(item, part) : 'from this session' })
+    setMenu({ x: event.clientX, y: event.clientY, text, label: item ? quoteLabel(item, part) : 'from this session', ...(selected && item && part !== 'output' && item.text.length > text.length ? { whole: item.text } : {}) })
   }
 
   // The draft belongs to the session, not to this mount: it survives switching away and quitting.
@@ -526,11 +529,6 @@ export const Chat = steady(function Chat({
     if (!draft) { box.style.height = ''; return }
     box.style.height = 'auto'
     box.style.height = `${Math.min(box.scrollHeight, 208)}px`
-    if (caretToEnd.current) {
-      caretToEnd.current = false
-      box.focus()
-      box.setSelectionRange(box.value.length, box.value.length)
-    }
   }, [draft])
 
   const slashQuery = useMemo(() => {
@@ -555,10 +553,15 @@ export const Chat = steady(function Chat({
   }
 
   const submit = () => {
-    const text = draft.trim()
+    const text = withQuotes(quotes, draft.trim())
     if (!text) return
     setDraft('')
-    void api.send(session.id, text, comments)
+    clearQuotes(session.id)
+    void api.send(session.id, text, comments).catch((error) => {
+      reportError(error)
+      returnQuotes(session.id, quotes)
+      setDraft((current) => [draft, current].filter(Boolean).join('\n'))
+    })
     onClearComments()
   }
 
@@ -596,7 +599,7 @@ export const Chat = steady(function Chat({
   const pending = items.filter((item) => item.role === 'permission' && item.permission?.status === 'pending')
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" ref={rootRef} data-chat>
+    <div className="flex min-h-0 flex-1 flex-col" ref={rootRef} data-chat={session.id} data-quote-target={session.id}>
       <div
         ref={logRef}
         className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
@@ -661,7 +664,7 @@ export const Chat = steady(function Chat({
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
           { label: 'Copy', run: () => void copyText(menu.text) },
-          { label: 'Quote in next message', run: () => insertQuote(formatQuote(menu.label, menu.text)) },
+          { label: 'Quote in next message', run: () => addQuote(session.id, { label: menu.label, text: menu.text, ...(menu.whole ? { whole: menu.whole } : {}) }) },
         ]} />)}
       {pending.length > 0 && (
         <div className="border-t border-accent/60 bg-accent/15 px-4 py-1.5" data-testid="waiting-strip">
@@ -694,6 +697,8 @@ export const Chat = steady(function Chat({
           </div>
         </div>
       )}
+
+      {!!quotes.length && <QuoteChips sessionID={session.id} quotes={quotes} />}
 
       {!!matches.length && (
         <div className="border-t border-ink-800 bg-ink-900/95 px-4 py-1">
@@ -740,7 +745,7 @@ export const Chat = steady(function Chat({
             <button className="btn-quiet h-9" onClick={() => void api.stop(session.id)} title="Stop (⌘.)">
               Stop
             </button>)}
-          <button className="btn-primary h-9" onClick={submit} disabled={!draft.trim()}>Send</button>
+          <button className="btn-primary h-9" onClick={submit} disabled={!draft.trim() && !quotes.length}>Send</button>
         </div>
       </div>
     </div>

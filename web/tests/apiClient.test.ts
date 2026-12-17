@@ -45,12 +45,14 @@ describe('the two pull-request calls the review panel makes', () => {
     const later = calls.length
     await api.claudeSessions('p'); await api.importConversations('ws', ['c1']); await api.globalManager()
     await api.saveDraft('s', 'half'); await api.saveDraft('s', 'half', true)
+    await api.askAside('s', { label: 'a', text: 'b' }, 'why?')
     expect(calls.slice(later).map(([url, init]) => `${init?.method ?? 'GET'} ${url}`)).toEqual([
-      'GET /api/claude-sessions?project=p', 'POST /api/workspace/ws/import', 'POST /api/manager', 'PUT /api/session/s/draft', 'PUT /api/session/s/draft',
+      'GET /api/claude-sessions?project=p', 'POST /api/workspace/ws/import', 'POST /api/manager', 'PUT /api/session/s/draft', 'PUT /api/session/s/draft', 'POST /api/session/s/side',
     ])
+    expect(JSON.parse(calls[later + 5][1].body)).toEqual({ quote: { label: 'a', text: 'b' }, text: 'why?' })
     expect(JSON.parse(calls[later + 1][1].body)).toEqual({ conversations: ['c1'] })
     // Only the last word on the way out has to outlive the page.
-    expect(calls.slice(later + 3).map(([, init]) => init.keepalive)).toEqual([undefined, true])
+    expect(calls.slice(later + 3, later + 5).map(([, init]) => init.keepalive)).toEqual([undefined, true])
     vi.unstubAllGlobals()
   })
 })

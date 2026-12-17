@@ -38,7 +38,7 @@ export function DocumentView({ text, path, root, onOpen, placeKey }: {
     picture: (src: string) => { const to = root && linkedPath(path, src); return to ? api.rawFileURL(`${root}/${to}`) : null },
   }), [path, root])
   return (
-    <div ref={page} className="document-page" data-testid="document">
+    <div ref={page} className="document-page" data-testid="document" data-quote-label={path}>
       <div><Markdown text={text} onOpenFile={links.go} resolveImage={links.picture} /></div>
     </div>)
 }

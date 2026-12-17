@@ -1,5 +1,6 @@
 import { documentOf, documentRef, isMarkdown, pathWithin } from '../shared/documents.ts'
 import type { DiffFile, Project, Session, Stack, Worktree } from '../shared/types.ts'
+import { isAside } from '../shared/quotes.ts'
 import type { Notice } from '../shared/notices.ts'
 import { reviewName, reviewOf, reviewRef, reviewTarget, WINDOW_KINDS, WINDOWS, windowStatus, type Artifact, type Screen, type SpaceWindow, type Workspace as Space } from '../shared/spaces.ts'
 
@@ -94,7 +95,7 @@ function describeWorktree(workspace: Workspace, worktree: Worktree) {
   return {
     id: worktree.id, name: worktree.name, branch: worktree.branch, base: worktree.baseBranch, path: worktree.path,
     folder: worktree.group ?? MAIN_FOLDER, main: worktree.isMain, pinned: !!worktree.isPinned, archived: !!worktree.isArchived,
-    sessions: workspace.sessions.filter((session) => session.worktreeID === worktree.id).map((session) => ({
+    sessions: workspace.sessions.filter((session) => session.worktreeID === worktree.id && !isAside(session)).map((session) => ({
       id: session.id, title: session.title, engine: session.engine,
       pinned: session.isPinned, archived: session.isArchived, running: workspace.running.includes(session.id),
     })),

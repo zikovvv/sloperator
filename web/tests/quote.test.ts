@@ -1,6 +1,6 @@
-// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { appendQuote, compose, formatQuote, hunkLines } from '../src/lib/quote.ts'
+import { artifactQuote, formatQuote, parseQuote, withQuotes } from '../shared/quotes.ts'
+import { hunkLines } from '../src/lib/quote.ts'
 
 describe('formatQuote', () => {
   it('names the source on the first line and quotes the rest, tidied', () => {
@@ -14,19 +14,36 @@ describe('formatQuote', () => {
   })
 })
 
-describe('appendQuote', () => {
-  it('starts a fresh draft with the quote, or adds it below what is written', () => {
-    expect(appendQuote('', '> [a]\n> b')).toBe('> [a]\n> b\n')
-    expect(appendQuote('so, \n\n', '> [a]\n> b')).toBe('so,\n\n> [a]\n> b\n')
+describe('withQuotes', () => {
+  it('puts the quotes before the words, all of what one is from when asked, and what was said about it', () => {
+    expect(withQuotes([], 'hi')).toBe('hi')
+    expect(withQuotes([{ label: 'a', text: 'b' }, { label: 'a.py:3', text: 'x = 1', note: 'why?' }], 'so')).toBe('> [a]\n> b\n\n> [a.py:3]\n> x = 1\n\nwhy?\n\nso')
+    const reply = { label: 'Claude said', text: 'two', whole: 'one\ntwo\nthree' }
+    expect(withQuotes([reply], '')).toBe('> [Claude said]\n> two')
+    expect(withQuotes([{ ...reply, full: true }], 'hm')).toBe('> [Claude said]\n> two\n\n> [Claude said: all of it]\n> one\n> two\n> three\n\nhm')
+    expect(withQuotes([{ label: 'a', text: 'b', full: true }], 'hm')).toBe('> [a]\n> b\n\nhm')
+    expect(withQuotes([{ ...reply, full: true, whole: 'x'.repeat(20_005) }], '')).toContain('> … 5 more characters')
+  })
+  it('keeps a slash command first', () => {
+    expect(withQuotes([{ label: 'a', text: 'b' }], '/review this')).toBe('/review this\n\n> [a]\n> b')
   })
 })
 
-describe('compose', () => {
-  it('hands the text to whoever holds the composer', () => {
-    const seen: string[] = []
-    window.addEventListener('orchestrator:compose', (event) => seen.push((event as CustomEvent).detail.text))
-    compose('> [x]\n> y')
-    expect(seen).toEqual(['> [x]\n> y'])
+describe('a quote from outside', () => {
+  it('is one with a label and a text, on one line of label', () => {
+    expect(parseQuote({ label: 'Claude\nsaid', text: 'x', whole: 'xyz', note: 'ignored' })).toEqual({ label: 'Claude said', text: 'x', whole: 'xyz' })
+    expect(parseQuote({ label: 'a', text: 'x', whole: 3 })).toEqual({ label: 'a', text: 'x' })
+    for (const value of [null, undefined, 'x', { label: 'a' }, { label: 3, text: 'x' }, { label: 'a', text: '  ' }]) expect(parseQuote(value)).toBeNull()
+  })
+})
+
+describe('an artifact as a quote', () => {
+  const artifact = { title: 'GPU use', description: 'What is running', command: 'x', content: 'unused', last: { output: ' 3 pods \n' } } as any
+  it('says what it is for and what it shows now, the rest on request', () => {
+    expect(artifactQuote(artifact)).toEqual({ label: 'artifact "GPU use"', text: 'What is running\n\n3 pods' })
+    expect(artifactQuote({ ...artifact, last: null, description: '' })).toEqual({ label: 'artifact "GPU use"', text: 'It shows nothing yet.' })
+    const long = artifactQuote({ ...artifact, command: null, content: 'y'.repeat(3000) })
+    expect([long.text.length, long.whole!.length]).toEqual([2000 + 'What is running\n\n'.length, 3000])
   })
 })
 

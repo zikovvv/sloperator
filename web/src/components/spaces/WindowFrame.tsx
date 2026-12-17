@@ -25,11 +25,13 @@ const DROP_HELD_MS = 1500
  * on screen as the pointer does and is saved once, where it is let go; it stays there until the server's
  * word on it arrives, however late, or goes back if it could not be saved.
  */
-export function WindowFrame({ window, title, kind, status = 'idle', top, z, spread, screens, currentScreen, children, onPlace, onFill, onRaise, onClose, onSend }: {
+export function WindowFrame({ window, title, kind, status = 'idle', quoteTarget, top, z, spread, screens, currentScreen, children, onPlace, onFill, onRaise, onClose, onSend }: {
   window: SpaceWindow
   title: string
   kind: string
   status?: WindowStatus
+  /** The session that gets what is quoted from it. */
+  quoteTarget?: string | null
   top: boolean
   /** Stacking is by z, not by order in the page: a raised window keeps its node, its focus and its frame. */
   z: number
@@ -100,7 +102,7 @@ export function WindowFrame({ window, title, kind, status = 'idle', top, z, spre
   }
   const others = screens.filter((screen) => screen.id !== currentScreen)
   return (
-    <div ref={frame} className={`spaces-window ${top ? 'spaces-window-top' : ''} ${full ? 'spaces-window-full' : ''}`} data-testid="window" data-alert={calls(status) || undefined} data-status={status} data-kind={window.kind} data-id={window.id}
+    <div ref={frame} className={`spaces-window ${top ? 'spaces-window-top' : ''} ${full ? 'spaces-window-full' : ''}`} data-testid="window" data-alert={calls(status) || undefined} data-status={status} data-kind={window.kind} data-id={window.id} data-quote-target={quoteTarget ?? undefined}
          style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%`, zIndex: z, ...(spread && { transform: `translate(calc(${spread.x}px - ${(rect.x / rect.w) * 100}%), calc(${spread.y}px - ${(rect.y / rect.h) * 100}%)) scale(${spread.scale})` }) }}
          onPointerDownCapture={() => { if (!top) onRaise() }}>
       <div className="spaces-titlebar" onPointerDown={start('move')} onPointerMove={move} onPointerUp={end} onPointerCancel={end}

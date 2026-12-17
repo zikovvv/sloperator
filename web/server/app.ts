@@ -1,3 +1,4 @@
+import { isAside, parseQuote, withQuotes } from '../shared/quotes.ts'
 import express from 'express'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { createServer } from 'node:http'
@@ -265,7 +266,7 @@ export async function startServer(options: ServerOptions) {
     const stored = state.boards[projectID] ?? emptyBoard()
     let board = syncBoard(stored,
       state.worktrees.filter((worktree) => worktree.projectID === projectID),
-      state.sessions.filter((session) => state.worktrees.some((worktree) => worktree.id === session.worktreeID && worktree.projectID === projectID)))
+      state.sessions.filter((session) => !isAside(session) && state.worktrees.some((worktree) => worktree.id === session.worktreeID && worktree.projectID === projectID)))
     // A PR node named before the list knew the pull request takes its title and state once it does.
     for (const node of board.nodes) {
       if (node.kind !== 'pr') continue
@@ -480,7 +481,7 @@ export async function startServer(options: ServerOptions) {
         pushState()
         if (event.summary) append(session.id, { role: 'info', text: event.summary })
         const turn = running.get(session.id)   // none when the session was deleted while its last line was on the way
-        notices.raise({
+        if (!session.sideOf) notices.raise({   // a side chat is already in front of the person
           kind: turn && Date.now() - turn.startedAt >= LONG_TURN_MS ? 'long' : 'answer', title: `${session.title} finished`, sessionID: session.id,
           body: itemsOf(session.id).findLast((item) => item.role === 'assistant' && (!turn || item.timestamp >= turn.startedAt))?.text ?? event.summary ?? 'The turn finished.',
         })
@@ -654,7 +655,11 @@ export async function startServer(options: ServerOptions) {
     const seen = state.lastSeen[sessionID]?.[session.engine] ?? 0
     const otherSeen = state.lastSeen[sessionID]?.[other] ?? 0
     const resuming = session.engine === 'claude' ? session.claudeSessionID : session.codexThreadID
-    const needsBridge = !resuming || otherSeen > seen
+    // A side chat's first turn starts from what was said beside it: all of it, or what a copied thread has not heard.
+    const main = session.sideOf && !state.lastSeen[sessionID] ? state.lastSeen[session.sideOf] ?? {} : null
+    const heard = (resuming && main?.[session.engine]) || 0
+    const beside = main && (!resuming || (main[other] ?? 0) > heard) ? itemsOf(session.sideOf!).slice(heard) : []
+    const needsBridge = !resuming || otherSeen > seen || beside.length > 0
     // What is being sent is the prompt, not also context: its own messages are left out and nothing else,
     // wherever they sit (a retry's note follows its message; a reply can follow a queued one).
     const sending = new Set<TranscriptItem | undefined>()
@@ -663,7 +668,7 @@ export async function startServer(options: ServerOptions) {
       sending.add(items.findLast((item) => item.role === 'user' && item.text === text && !sending.has(item)))
     }
     // A thread that starts fresh knows nothing, whatever this engine saw in a thread it no longer has.
-    const unseen = items.slice(resuming ? seen : 0).filter((item) => !sending.has(item))
+    const unseen = [...beside, ...items.slice(resuming ? seen : 0).filter((item) => !sending.has(item))]
     const bridge = needsBridge ? bridgePrompt(unseen, 0) : null
     const prompt = bridge ? bridge + queued.join('\n\n') : queued.join('\n\n')
 
@@ -847,7 +852,7 @@ export async function startServer(options: ServerOptions) {
    * user made most recently anywhere. Set the engine once and every later session follows.
    */
   function inheritedSettings(worktreeID: string) {
-    const previous = state.sessions.filter((session) => session.worktreeID === worktreeID && !session.isArchived).at(-1)
+    const previous = state.sessions.filter((session) => session.worktreeID === worktreeID && !session.isArchived && !session.sideOf).at(-1)
     const defaults = state.settings.sessionDefaults
     // Always Claude, on the model last used with Claude; access and steering follow the last session here.
     return {
@@ -874,6 +879,7 @@ export async function startServer(options: ServerOptions) {
     for (const key of SESSION_PATCHABLE) {
       if (key in body) (session as unknown as Record<string, unknown>)[key] = body[key]
     }
+    if (body.sideOf === null) delete session.sideOf   // kept: a session like any other
     if (session.accessMode !== before.accessMode) { delete session.alwaysAllow; allowedOnce.delete(session.id) }
     if ('title' in body) {
       session.titleIsManual = true
@@ -1006,6 +1012,38 @@ export async function startServer(options: ServerOptions) {
     if (history.length) saveTranscript(session.id, history)
     saveState(state)
     pushState()
+    response.json(session)
+  })
+
+  /** A question beside a session: asked of a copy that knows what it knows, only reads, and leaves it to its work. */
+  app.post('/api/session/:id/side', (request, response) => {
+    const beside = state.sessions.find((candidate) => candidate.id === request.params.id)
+    if (!beside) return response.status(404).json({ error: 'no such session' })
+    const quote = parseQuote(request.body?.quote)
+    const text = String(request.body?.text ?? '').trim()
+    if (!quote || !text) return response.status(400).json({ error: 'A side chat takes a quote and a question.' })
+    if (isAside(beside)) return response.status(400).json({ error: 'This is a side chat already: ask in it.' })
+    for (const session of state.sessions.filter(isAside)) {   // one at a time
+      if (running.has(session.id)) interrupt(session.id)
+      session.isArchived = true
+    }
+    const forked = beside.engine === 'claude' && !!beside.claudeSessionID
+    const session: Session = {
+      id: crypto.randomUUID(), worktreeID: beside.worktreeID, sideOf: beside.id,
+      title: titleFromMessage(text) ?? 'Side chat', titleIsManual: true,
+      engine: beside.engine, model: beside.model, effort: beside.effort, accessMode: 'safe', steeringMode: 'queue',
+      claudeSessionID: forked ? beside.claudeSessionID : null, ...(forked ? { forkOnResume: true } : {}), codexThreadID: null,
+      isPinned: false, isArchived: false, totalCostUSD: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0,
+    }
+    state.sessions.push(session)
+    transcripts.set(session.id, [])
+    // What was said it knows; what a quote from anywhere else is from goes along in full.
+    const prompt = `${withQuotes([{ ...quote, full: !itemsOf(beside.id).some((item) => item.text === quote.whole) }], text)}\n\n(Asked aside: answer this only, the work itself goes on elsewhere.)`
+    append(session.id, { role: 'user', text: prompt, engine: session.engine })
+    state.queuedMessages[session.id] = [prompt]
+    saveState(state)
+    pushState()
+    launchQueued(session.id)
     response.json(session)
   })
 

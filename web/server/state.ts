@@ -112,6 +112,7 @@ function normalizeSession(raw: any): Session {
     effort: raw.effort ?? null,
     claudeSessionID: raw.claudeSessionID ?? null,
     ...(raw.forkOnResume ? { forkOnResume: true } : {}),
+    ...(raw.sideOf ? { sideOf: raw.sideOf } : {}),
     ...(raw.fromClaude ? { fromClaude: raw.fromClaude } : {}),
     ...(Array.isArray(raw.alwaysAllow) ? { alwaysAllow: raw.alwaysAllow } : {}),
     ...(raw.workspaceID ? { workspaceID: raw.workspaceID, role: raw.role ?? 'worker' } : {}),

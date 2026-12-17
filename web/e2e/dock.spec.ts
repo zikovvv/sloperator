@@ -131,9 +131,7 @@ test('⌥↓ spreads the windows themselves, live, and puts them back; all scree
   for (const side of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(small[side] - card[side])).toBeLessThan(2)
   await expect(terminal.locator('.xterm')).toBeVisible()
   await page.keyboard.press('Alt+ArrowDown')
-  await page.waitForTimeout(400)
-  const after = (await terminal.boundingBox())!
-  for (const side of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(after[side] - before[side])).toBeLessThan(2)
+  await expect.poll(async () => { const after = (await terminal.boundingBox())!; return Math.max(...(['x', 'y', 'width', 'height'] as const).map((side) => Math.abs(after[side] - before[side]))) }).toBeLessThan(2)
 
   // From another screen: what the shell prints there shows in the thumbnail.
   await page.keyboard.press('Alt+ArrowRight')

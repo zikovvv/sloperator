@@ -204,7 +204,7 @@ test('review: quote a selection to chat with cmd-Enter; the chat column tucks aw
   await page.keyboard.press('End'); await page.keyboard.press('Shift+Home')
   await expect(page.getByRole('button', { name: /Quote → chat/ })).toBeVisible()
   await page.getByRole('button', { name: /Quote → chat/ }).click()
-  await expect(page.locator('main')).toContainText(/From src\/app\.py:\d+/)
+  await expect(page.locator('main')).toContainText(/src\/app\.py:\d+, from the diff/)
   await page.getByRole('button', { name: 'Hide chat' }).click()   // the review takes the whole room
   await expect(page.getByPlaceholder(/Message the agent/)).toBeHidden()
   await page.getByRole('button', { name: 'Show chat' }).click()
