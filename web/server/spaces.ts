@@ -4,7 +4,7 @@ import { basename } from 'node:path'
 import type { ServerEvent, Session, Worktree } from '../shared/types.ts'
 import {
   addScreen, fillScreen, browseWindow, pageAddress, ARTIFACT_VIEWS, boardText, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow, pruneWorkspace,
-  raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, setCard, setWindowRect, WINDOW_KINDS, WORKSPACE_COLORS,
+  raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, reviewOf, setCard, setWindowRect, showInReview, WINDOW_KINDS, WORKSPACE_COLORS,
   type Artifact, type ArtifactRun, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
 } from '../shared/spaces.ts'
 import { numberOf } from '../shared/artifactView.ts'
@@ -43,13 +43,19 @@ export const GLOBAL_MANAGER_PROMPT = 'You are Sloperator\'s global manager, the 
 /** What the manager of a workspace is called; the name follows the workspace's. */
 const managerTitle = (title: string) => `Manager · ${title}`
 
+/** How a session finds its way on the screens; which one is whose is asked when it matters, as it changes while a turn runs. */
+const SCREENS_PROMPT = 'Your conversation is in a window on one of this workspace\'s screens. What you make because the person asked goes on that screen: leave screen out, and it does. '
+  + 'screen "here" is the screen the person is looking at right now: "put it on this screen" is arrange_screen with send_window and screen "here", which moves the window there is instead of making another. '
+  + 'list_workspaces shows every screen and window, which screen is yours and which one the person is looking at; read_window reads what a window shows. '
+  + 'Asked for a review window on a branch or a pull request, call open_review: it needs no worktree. Asked to show another one in that window, or instead, give it the window.'
+
 /** What a session in a workspace is told on top of everything else: where it is and what keeps the state. */
 export function workspacePrompt(state: AppState, session: Session): string {
   const projectID = state.worktrees.find((entry) => entry.id === session.worktreeID)?.projectID
   if (state.projects.find((project) => project.id === projectID)?.isHome) return GLOBAL_MANAGER_PROMPT
   const workspace = state.workspaces.find((entry) => entry.id === session.workspaceID)
   if (!workspace) return ''
-  const where = `You are in the Sloperator workspace "${workspace.title}" (id ${workspace.id}). Its board (workspace_board) is the shared memory of everyone working here: read it before you start, and keep it current instead of relying on this conversation.`
+  const where = `You are in the Sloperator workspace "${workspace.title}" (id ${workspace.id}). Its board (workspace_board) is the shared memory of everyone working here: read it before you start, and keep it current instead of relying on this conversation. ${SCREENS_PROMPT}`
   if (session.role === 'manager') {
     return `${where} You are its manager: its board and its layout (screens and the windows on them) are yours to keep. Turn each request into cards (set_card), start a sub-session for work that takes more than a few minutes (start_subsession) and keep every card's column true. `
       + 'When the person wants to watch something (machines and pods running, GPU use, spend, training progress, CI, pull requests), make a live artifact (add_artifact): a shell command that prints JSON or a table, with a refresh interval in seconds; it is re-run only while someone looks at it. '
@@ -229,6 +235,14 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     response.json({ ok: true })
   })
 
+  /** The screen of each workspace the person looked at last, as their page says; only for as long as the app runs. */
+  const looking = new Map<string, string>()
+  app.post('/api/workspace/:id/looking', (request, response) => {
+    if (!workspaceOf(request.params.id)) return fail(response, 404, 'No such workspace')
+    looking.set(request.params.id, String(request.body.screenID ?? ''))
+    response.json({ ok: true })
+  })
+
   /** One change to a workspace's screens, windows or cards; the whole workspace comes back. */
   app.post('/api/workspace/:id/op', (request, response) => {
     const workspace = workspaceOf(request.params.id)
@@ -259,6 +273,12 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
           break
         }
         case 'move_window': next = setWindowRect(workspace, id, rect()); break
+        case 'show_in_review': {
+          const ref = String(body.ref ?? '')
+          if (!reviewOf(ref) && !state.worktrees.some((entry) => entry.id === ref && entry.projectID === workspace.projectID)) return fail(response, 400, 'ref is a checkout, a branch or a pull request of this project.')
+          next = showInReview(workspace, id, ref)
+          break
+        }
         case 'fill_screen': next = fillScreen(workspace, id, !!body.full); break
         case 'raise_window': next = raiseWindow(workspace, id); break
         case 'close_window': next = removeWindow(workspace, id); break
@@ -341,7 +361,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     const { session } = await managerOf(workspace, false, request.body.place === false ? undefined : request.body.screenID)
     // "Here" and "this screen" mean the one the person is looking at.
     const looking = workspace.screens.find((screen) => screen.id === request.body.screenID)
-    await deps.call('POST', `/api/session/${session.id}/send`, { text: looking ? `${words}\n\n(I am looking at screen "${looking.title}", id ${looking.id}.)` : words })
+    await deps.call('POST', `/api/session/${session.id}/send`, { text: looking ? `${words}\n\n(I am looking at screen "${looking.title}", id ${looking.id}. What you make for this goes there.)` : words })
     response.json({ sessionID: session.id })
   }))
 
@@ -538,5 +558,5 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     commit({ ...left, managerID: null })
   }
 
-  return { settle, vacated, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }
+  return { settle, vacated, lookingAt: (workspaceID: string) => looking.get(workspaceID) ?? null, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }
 }

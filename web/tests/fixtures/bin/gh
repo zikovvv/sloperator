@@ -38,6 +38,15 @@ if [ "$1" = "pr" ] && [ "$2" = "edit" ]; then
   exit 0
 fi
 # The branch a pull request was opened against: #9 is stacked on feature/one, #0 has no such thing.
+if [ "$1" = "pr" ] && [ "$2" = "view" ] && [[ "$*" == *headRefName,baseRefName* ]]; then
+  case "$3" in
+    7) echo '{"headRefName":"pr-head","baseRefName":"main","title":"Print seven"}' ;;
+    8) echo '{"headRefName":"onto-one","baseRefName":"feature/one"}' ;;
+    9) echo '{}' ;;
+    *) echo "no such pull request" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
   case "$3" in
     9) echo '{"baseRefName":"feature/one"}' ;;

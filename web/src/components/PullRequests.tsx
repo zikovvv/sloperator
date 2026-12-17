@@ -191,7 +191,7 @@ export function sortPRs(prs: PRRow[], sortID: string, flipped: boolean): PRRow[]
 const SORT_KEY = 'orchestrator.prSort'
 
 export function PullRequestsTab({
-  projects, worktrees, sessions, defaultProjectID, onOpenSession, onChanged, initialQuery,
+  projects, worktrees, sessions, defaultProjectID, onOpenSession, onChanged, onReview, initialQuery,
 }: {
   projects: Project[]
   worktrees: Worktree[]
@@ -199,6 +199,8 @@ export function PullRequestsTab({
   defaultProjectID: string | null
   onOpenSession: (id: string) => void
   onChanged: () => void
+  /** Shows a pull request's changes without a worktree, where there is a window for it. */
+  onReview?: (number: number) => void
   /** Opens already narrowed to one branch, for the session that is working on it. */
   initialQuery?: string
 }) {
@@ -447,6 +449,7 @@ export function PullRequestsTab({
                     <button className="btn-quiet" disabled={busy === pr.number}
                             title="New worktree under PR Reviews, then run the project's reviewer"
                             onClick={() => void review(pr)}>Review</button>)}
+                  {onReview && <button className="btn-quiet" title="Its changes in a review window, read straight from git: no worktree" onClick={() => onReview(pr.number)}>Changes</button>}
                   <a className="btn-quiet text-center" href={pr.url} target="_blank" rel="noreferrer">GitHub</a>
                   {pr.linearURL
                     ? <a className="btn-quiet text-center" href={pr.linearURL} target="_blank" rel="noreferrer"

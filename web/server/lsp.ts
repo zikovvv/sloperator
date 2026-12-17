@@ -128,9 +128,9 @@ class Client {
     this.notify('initialized', {})
   }
 
-  sync(path: string, languageId: string) {
+  /** `text`: the file as another branch has it; without it, as it is on disk. */
+  sync(path: string, languageId: string, text = readFileSync(path, 'utf8')) {
     const uri = pathToFileURL(path).href
-    const text = readFileSync(path, 'utf8')
     const version = (this.openDocuments.get(uri) ?? 0) + 1
     this.openDocuments.set(uri, version)
     if (version === 1) {
@@ -141,6 +141,14 @@ class Client {
       })
     }
     return uri
+  }
+
+  /** Back to the file on disk after an answer about another branch's version, so that the next one is about what is here. */
+  restore(path: string, languageId: string) {
+    if (existsSync(path)) { this.sync(path, languageId); return }
+    const uri = pathToFileURL(path).href
+    this.openDocuments.delete(uri)
+    this.notify('textDocument/didClose', { textDocument: { uri } })
   }
 
   async definition(uri: string, line: number, character: number) {
@@ -220,43 +228,49 @@ export function lspStatus(path: string) {
   return { supported: true, installed: !!resolve(server.command), command: server.command }
 }
 
-export async function definition(workspace: string, path: string, line: number, character: number) {
+export async function definition(workspace: string, path: string, line: number, character: number, text?: string) {
   const entry = await clientFor(workspace, path)
   if (!entry) {
     const status = lspStatus(path)
     return { locations: [], error: status.supported && !status.installed ? `${status.command} is not installed` : null }
   }
-  const uri = entry.client.sync(path, entry.languageId)
+  const uri = entry.client.sync(path, entry.languageId, text)
   try {
     return { locations: await entry.client.definition(uri, line, character), error: null }
   } catch (error) {
     return { locations: [], error: (error as Error).message }
+  } finally {
+    if (text !== undefined) entry.client.restore(path, entry.languageId)
   }
 }
 
 /** Every place a symbol is used — the same answer an editor's "find usages" gives. */
-export async function references(workspace: string, path: string, line: number, character: number) {
+export async function references(workspace: string, path: string, line: number, character: number, text?: string) {
   const entry = await clientFor(workspace, path)
   if (!entry) {
     const status = lspStatus(path)
     return { locations: [], error: status.supported && !status.installed ? `${status.command} is not installed` : null }
   }
-  const uri = entry.client.sync(path, entry.languageId)
+  const uri = entry.client.sync(path, entry.languageId, text)
   try {
     return { locations: await entry.client.references(uri, line, character), error: null }
   } catch (error) {
     return { locations: [], error: (error as Error).message }
+  } finally {
+    if (text !== undefined) entry.client.restore(path, entry.languageId)
   }
 }
 
-export async function hover(workspace: string, path: string, line: number, character: number) {
+export async function hover(workspace: string, path: string, line: number, character: number, text?: string) {
   const entry = await clientFor(workspace, path)
   if (!entry) return { text: null, error: null }
-  const uri = entry.client.sync(path, entry.languageId)
+  const uri = entry.client.sync(path, entry.languageId, text)
   try {
     return { text: await entry.client.hover(uri, line, character), error: null }
   } catch (error) {
     return { text: null, error: (error as Error).message }
+  } finally {
+    if (text !== undefined) entry.client.restore(path, entry.languageId)
   }
 }
 

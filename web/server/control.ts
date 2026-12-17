@@ -1,5 +1,5 @@
 import type { DiffFile, Project, Session, Stack, Worktree } from '../shared/types.ts'
-import { WINDOW_KINDS, type Artifact, type Workspace as Space } from '../shared/spaces.ts'
+import { reviewName, reviewOf, reviewRef, reviewTarget, WINDOW_KINDS, WINDOWS, windowStatus, type Artifact, type Screen, type SpaceWindow, type Workspace as Space } from '../shared/spaces.ts'
 
 /**
  * What an agent may do to the app itself: the things the sidebar does, by name instead of by
@@ -13,6 +13,8 @@ export interface Workspace {
   sessions: Session[]
   stacks: Stack[]
   running: string[]
+  /** Sessions with a request waiting for the person. */
+  asking: string[]
   spaces: Space[]
   artifacts: Artifact[]
 }
@@ -25,6 +27,8 @@ export interface ControlContext {
   sessionID: string | null
   /** A workspace's board as an agent reads it. */
   boardText: (space: Space) => string
+  /** The screen of a workspace the person looked at last. */
+  lookingAt: (spaceID: string) => string | null
 }
 
 type Arguments = Record<string, unknown>
@@ -36,7 +40,7 @@ export interface ControlOperation {
   /** Changes only the project map, never code or sessions: free in every access mode too. */
   mapOnly?: true
   /** Free for these arguments only: an artifact without a command runs nothing. */
-  freeWhen?: (args: Arguments) => boolean
+  freeWhen?: (args: Arguments, context: ControlContext) => boolean
   description: string
   inputSchema: { type: 'object'; properties: Record<string, object>; required?: string[] }
   run: (args: Arguments, context: ControlContext) => Promise<unknown>
@@ -61,7 +65,7 @@ export function pick<T extends { id: string }>(
     || (wanted.length >= 4 && item.id.startsWith(wanted))
     || names(item).some((name) => name?.toLowerCase() === wanted))
   if (matches.length === 1) return matches[0]
-  if (!matches.length) throw new Error(`No ${kind} matches "${reference}". list_workspace shows what there is.`)
+  if (!matches.length) throw new Error(`No ${kind} matches "${reference}". ${['workspace', 'window', 'artifact', 'card'].includes(kind) ? 'list_workspaces' : 'list_workspace'} shows what there is.`)
   const listed = matches.map((item) => `${names(item)[0]} (${item.id.slice(0, 8)})`).join(', ')
   throw new Error(`"${reference}" matches ${matches.length} ${kind}s: ${listed}. Use the id.`)
 }
@@ -577,7 +581,7 @@ CONTROL_OPERATIONS.push(
 // ---- Spaces: workspaces, their boards, artifacts and screens --------------------------------------
 
 const SPACE = text('Workspace id, start of an id, or its title. Omit for the workspace your session is in.')
-const SCREEN = text('A screen: its number (1 is the first), title or id. Omit for the first screen.')
+const SCREEN = text('A screen: its number (1 is the first), title or id, or "here" for the one the person is looking at. Omit for the screen your own window is on.')
 
 /** The workspace named, else the caller's own, else the project's only one. */
 function spaceOf(context: ControlContext, reference: unknown): Space {
@@ -593,16 +597,73 @@ function spaceOf(context: ControlContext, reference: unknown): Space {
   return pick('workspace', reference, within.workspace.spaces, (space) => [space.title], current)
 }
 
-const screenOf = (space: Space, reference: unknown) => {
+/** The screens the caller's own window is on. */
+const ownScreens = (context: ControlContext, space: Space) =>
+  space.screens.filter((screen) => screen.windows.some((window) => window.kind === 'session' && window.ref === context.sessionID))
+
+/** A screen by name; "here" is the person's, and none is the caller's own: on several, the one the person is at. */
+const screenOf = (context: ControlContext, space: Space, reference: unknown): Screen => {
   const wanted = given(reference)
-  if (!wanted) return space.screens[0]
+  const here = space.screens.find((entry) => entry.id === context.lookingAt(space.id))
+  if (!wanted) {
+    const own = ownScreens(context, space)
+    return own.find((entry) => entry === here) ?? own[0] ?? here ?? space.screens[0]
+  }
+  if (wanted.toLowerCase() === 'here') {
+    if (!here) throw new Error(`The person has not looked at ${space.title} since the app started: name the screen.`)
+    return here
+  }
   const screen = space.screens[Number(wanted) - 1] ?? space.screens.find((entry) => entry.id === wanted || entry.title.toLowerCase() === wanted.toLowerCase())
   if (!screen) throw new Error(`No screen "${wanted}" in ${space.title}: there are ${space.screens.map((entry, index) => `${index + 1} ${entry.title}`).join(', ')}.`)
   return screen
 }
 
+const titleOfWindow = (context: ControlContext, window: SpaceWindow): string => {
+  const { sessions, artifacts, worktrees } = context.workspace()
+  const target = window.kind === 'review' ? reviewOf(window.ref) : null
+  return target ? `Review ${reviewName(target)}` : [...sessions, ...artifacts].find((thing) => thing.id === window.ref)?.title
+    ?? [WINDOWS[window.kind].name, worktrees.find((worktree) => worktree.id === window.ref)?.name].filter(Boolean).join(' ')
+}
+const WINDOW = 'its id, its title as list_workspaces has it, its kind when only one is of that kind, or "me" for your own'
+const windowOf = (context: ControlContext, space: Space, reference: unknown): SpaceWindow => {
+  const windows = space.screens.flatMap((screen) => screen.windows)
+  const mine = given(reference)?.toLowerCase() === 'me' ? ownScreens(context, space).flatMap((screen) => screen.windows).find((window) => window.ref === context.sessionID) : null
+  return mine ?? pick('window', reference, windows, (window) => [titleOfWindow(context, window), window.kind, window.kind === 'review' ? window.ref : null])
+}
+
+/** What a review is asked to show: a checkout, which has its uncommitted changes too, or a branch or pull request straight from git. */
+function reviewed(context: ControlContext, space: Space, reference: unknown): string {
+  const wanted = given(reference)
+  if (!wanted) return scope(context).worktree(undefined).id
+  const checkouts = context.workspace().worktrees.filter((worktree) => worktree.projectID === space.projectID && !worktree.isArchived)
+  const named = checkouts.filter((worktree) => worktree.id === wanted || (wanted.length >= 8 && worktree.id.startsWith(wanted)) || [worktree.name, worktree.branch, worktree.path].includes(wanted))
+  const target = reviewTarget(wanted)
+  if (named.length === 1) return named[0].id
+  if (!target) throw new Error('Say what to review: a pull request (#12 or its address), a branch, base...branch, or a worktree.')
+  return reviewRef(target)
+}
+/** What a review compares, from the route its window reads. */
+async function compared(context: ControlContext, space: Space, ref: string, fresh: boolean) {
+  const { projects, worktrees } = context.workspace()
+  const checkout = worktrees.find((worktree) => worktree.id === ref)
+  const path = checkout?.path ?? projects.find((project) => project.id === space.projectID)!.path
+  const scoped = checkout?.isMain ? 'uncommitted' : 'branch'
+  const diff = await context.call('GET', `/api/diff?path=${encodeURIComponent(path)}&scope=${scoped}${checkout ? '' : `&at=${encodeURIComponent(ref)}`}${fresh ? '&fresh=1' : ''}`) as { files: DiffFile[]; base: string | null; of?: { branch: string; title: string | null } }
+  return {
+    showing: checkout ? checkout.name : reviewName(reviewOf(ref)!), branch: diff.of?.branch ?? checkout?.branch, base: diff.base, ...(diff.of?.title ? { title: diff.of.title } : {}),
+    files: diff.files.map((file) => ({ path: file.path, status: file.status, added: file.added, removed: file.removed })),
+  }
+}
+
 const artifactOf = (context: ControlContext, reference: unknown) =>
   pick('artifact', reference, context.workspace().artifacts, (artifact) => [artifact.title])
+
+/** The screen something new goes on: a new one when asked for, else the one named or the caller's own. */
+async function landOn(context: ControlContext, space: Space, args: Arguments): Promise<[Space, Screen]> {
+  if (!given(args.new_screen)) return [space, screenOf(context, space, args.screen)]
+  const made = (await context.call('POST', `/api/workspace/${space.id}/op`, { op: 'add_screen', title: given(args.new_screen) })).workspace as Space
+  return [made, made.screens.at(-1)!]
+}
 
 function describeArtifact(artifact: Artifact) {
   return {
@@ -615,16 +676,18 @@ CONTROL_OPERATIONS.push(
   {
     name: 'list_workspaces',
     readOnly: true,
-    description: 'The project\'s Spaces workspaces: each one\'s manager, cards per column, screens with the windows on them, and its live artifacts.',
+    description: 'The project\'s Spaces workspaces: each one\'s manager, cards per column, screens with the windows on them (what each is, its status), which screen yours is on (yours) and which the person is looking at (here), and its live artifacts.',
     inputSchema: { type: 'object', properties: { project: PROJECT } },
     run: async (args, context) => {
       const project = scope(context).project(args.project)
       const { workspaces, artifacts } = await context.call('GET', `/api/project/${project.id}/spaces`)
-      const sessions = context.workspace().sessions
+      const { sessions, running, asking } = context.workspace()
+      const facts = { running: (id: string) => running.includes(id), asking: (id: string) => asking.includes(id), artifact: (id: string) => (artifacts as Artifact[]).find((artifact) => artifact.id === id) }
       return (workspaces as Space[]).map((space) => ({
         id: space.id, title: space.title, manager: sessions.find((session) => session.id === space.managerID)?.title,
         cards: Object.fromEntries(['todo', 'doing', 'review', 'done'].map((column) => [column, space.cards.filter((card) => card.column === column).length])),
-        screens: space.screens.map((screen, index) => ({ number: index + 1, title: screen.title, windows: screen.windows.map((window) => ({ id: window.id, kind: window.kind, ...(window.ref ? { shows: window.ref.slice(0, 8) } : {}), x: window.x, y: window.y, w: window.w, h: window.h })) })),
+        screens: space.screens.map((screen, index) => ({ number: index + 1, title: screen.title, ...(ownScreens(context, space).includes(screen) ? { yours: true } : {}), ...(context.lookingAt(space.id) === screen.id ? { here: true } : {}),
+          windows: screen.windows.map((window) => ({ id: window.id, kind: window.kind, title: titleOfWindow(context, window), status: windowStatus(window, facts), ...(window.ref ? { shows: reviewOf(window.ref) ? window.ref : window.ref.slice(0, 8) } : {}), ...(window.url ? { url: window.url } : {}), x: window.x, y: window.y, w: window.w, h: window.h })) })),
         artifacts: (artifacts as Artifact[]).filter((artifact) => artifact.workspaceID === space.id).map(describeArtifact),
       }))
     },
@@ -677,24 +740,22 @@ CONTROL_OPERATIONS.push(
     name: 'arrange_screen',
     mapOnly: true,
     description: 'Changes a workspace\'s screens and the windows on them, when asked to. action: move_window (window, x, y, w, h in percent of the screen; what is left out stays), '
-      + 'close_window (window), send_window (window, screen = where to), add_screen (title), rename_screen (screen, title), remove_screen (screen; its windows go to the screen beside it). list_workspaces gives window ids and places.',
+      + 'close_window (window), send_window (window, screen = where to, the one the person is looking at when left out; it is moved, not copied), raise_window (window: in front on its screen), add_screen (title), rename_screen (screen, title), remove_screen (screen; its windows go to the screen beside it). list_workspaces gives window ids and places.',
     inputSchema: { type: 'object', required: ['action'], properties: {
-      action: { type: 'string', enum: ['move_window', 'close_window', 'send_window', 'add_screen', 'rename_screen', 'remove_screen'] },
-      workspace: SPACE, window: text('A window: its id, or the title of the session or artifact it shows, or its kind when only one is of that kind.'), screen: SCREEN, title: text('A screen\'s title.'),
+      action: { type: 'string', enum: ['move_window', 'close_window', 'send_window', 'raise_window', 'add_screen', 'rename_screen', 'remove_screen'] },
+      workspace: SPACE, window: text(`A window: ${WINDOW}.`), screen: text('A screen: its number, title or id, or "here" for the one the person is looking at.'), title: text('A screen\'s title.'),
       x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' },
     } },
     run: async (args, context) => {
       const space = spaceOf(context, args.workspace)
-      const { sessions, artifacts } = context.workspace()
       const change = async (body: Record<string, unknown>) => {
         const { workspace } = await context.call('POST', `/api/workspace/${space.id}/op`, body)
         return { workspace: space.id, screens: (workspace as Space).screens.map((screen) => ({ id: screen.id, title: screen.title, windows: screen.windows.length })) }
       }
-      const window = () => pick('window', args.window, space.screens.flatMap((screen) => screen.windows),
-        (entry) => [[...sessions, ...artifacts].find((thing) => thing.id === entry.ref)?.title ?? entry.kind, entry.kind])
+      const window = () => windowOf(context, space, args.window)
       const screen = () => {
         if (!given(args.screen)) throw new Error('Say which screen.')
-        return screenOf(space, args.screen)
+        return screenOf(context, space, args.screen)
       }
       switch (args.action) {
         case 'move_window': {
@@ -703,11 +764,12 @@ CONTROL_OPERATIONS.push(
           return change({ op: 'move_window', id, x, y, w, h, ...asked })
         }
         case 'close_window': return change({ op: 'close_window', id: window().id })
-        case 'send_window': return change({ op: 'window_to_screen', id: window().id, screenID: screen().id })
+        case 'send_window': return change({ op: 'window_to_screen', id: window().id, screenID: screenOf(context, space, given(args.screen) ?? 'here').id })
+        case 'raise_window': return change({ op: 'raise_window', id: window().id })
         case 'add_screen': return change({ op: 'add_screen', title: given(args.title) })
         case 'rename_screen': return change({ op: 'rename_screen', id: screen().id, title: given(args.title) })
         case 'remove_screen': return change({ op: 'remove_screen', id: screen().id })
-        default: throw new Error('action is one of: move_window, close_window, send_window, add_screen, rename_screen, remove_screen.')
+        default: throw new Error('action is one of: move_window, close_window, send_window, raise_window, add_screen, rename_screen, remove_screen.')
       }
     },
   },
@@ -734,7 +796,7 @@ CONTROL_OPERATIONS.push(
         ...(args.every !== undefined ? { every: args.every } : {}), ...(given(args.view) ? { view: given(args.view) } : {}),
         ...(args.content !== undefined ? { content: String(args.content) } : {}),
         ...(watcher ? { watcherID: watcher.toLowerCase() === 'me' ? within.session(undefined).id : within.session(watcher).id } : {}),
-        screenID: screenOf(space, args.screen).id,
+        screenID: screenOf(context, space, args.screen).id,
       }
       const { artifact } = await context.call('POST', `/api/workspace/${space.id}/artifact`, body)
       return describeArtifact(artifact)
@@ -770,10 +832,65 @@ CONTROL_OPERATIONS.push(
     },
   },
   {
+    name: 'open_review',
+    mapOnly: true,
+    description: 'Opens a review window: the changes of a branch, a pull request or a worktree, file by file. A branch or pull request is read straight from git (base...branch), so it needs no worktree and none is made; '
+      + 'it is read-only and shows what is committed. of: a pull request as #12 or its address, a branch, base...branch to compare with another base, or a worktree (its uncommitted work shows too). '
+      + 'window: a review window that is open already, to show this in it instead of opening another: what "repurpose", "in that window" or "show me X instead" mean. Returns the files changed.',
+    inputSchema: { type: 'object', required: ['of'], properties: {
+      workspace: SPACE, of: text('#12, a pull request\'s address, a branch, base...branch, or a worktree.'), window: text(`An open review window to reuse: ${WINDOW}.`),
+      screen: SCREEN, new_screen: text('Title of a new screen to put it on.'),
+    } },
+    run: async (args, context) => {
+      let space = spaceOf(context, args.workspace)
+      if (!given(args.of)) throw new Error('Say what to review: a pull request (#12 or its address), a branch, base...branch, or a worktree.')
+      const ref = reviewed(context, space, args.of)
+      const reused = given(args.window) ? windowOf(context, space, args.window) : null
+      if (reused && reused.kind !== 'review') throw new Error(`${titleOfWindow(context, reused)} is a ${reused.kind} window: only a review window can show another review.`)
+      const shown = await compared(context, space, ref, true)   // first: what is not there opens no window
+      if (reused) {
+        const { workspace } = await context.call('POST', `/api/workspace/${space.id}/op`, { op: 'show_in_review', id: reused.id, ref })
+        const screen = (workspace as Space).screens.find((entry) => entry.windows.some((window) => window.id === reused.id))!
+        return { window: reused.id, screen: screen.title, ...shown }
+      }
+      let screen: Screen
+      [space, screen] = await landOn(context, space, args)
+      const { workspace } = await context.call('POST', `/api/workspace/${space.id}/op`, { op: 'place', kind: 'review', ref, screenID: screen.id })
+      const window = (workspace as Space).screens.find((entry) => entry.id === screen.id)!.windows.find((entry) => entry.kind === 'review' && entry.ref === ref)!
+      return { window: window.id, screen: screen.title, ...shown }
+    },
+  },
+  {
+    name: 'read_window',
+    // A terminal holds what the person typed and what it printed, keys included.
+    freeWhen: (args, context) => { try { return windowOf(context, spaceOf(context, args.workspace), args.window).kind !== 'terminal' } catch { return true } },
+    description: `Reads what a window shows. ${WINDOW_KINDS.filter((kind) => WINDOWS[kind].reads !== 'nothing').map((kind) => `${kind}: ${WINDOWS[kind].reads}`).join('; ')}.`,
+    inputSchema: { type: 'object', required: ['window'], properties: { workspace: SPACE, window: text(`A window: ${WINDOW}.`) } },
+    run: async (args, context) => {
+      const space = spaceOf(context, args.workspace)
+      const window = windowOf(context, space, args.window)
+      const contract = WINDOWS[window.kind]
+      const said = { window: window.id, kind: window.kind, title: titleOfWindow(context, window), can: contract.does }
+      switch (window.kind) {
+        case 'session': return { ...said, ...await runControl('read_session', { session: window.ref, last: 10 }, context) as object }
+        case 'board': return { ...said, board: context.boardText(space) }
+        case 'artifact': {
+          const artifact = artifactOf(context, window.ref)
+          return { ...said, ...describeArtifact(artifact), shows: (artifact.command ? artifact.last?.output ?? '' : artifact.content).slice(0, 8000) }
+        }
+        case 'review': return { ...said, ...await compared(context, space, window.ref!, false) }
+        case 'terminal': return { ...said, ...await context.call('GET', `/api/worktree/${window.ref}/terminal-text`) as object }
+        case 'files': return { ...said, path: scope(context).worktree(window.ref).path }
+        case 'browser': return { ...said, url: window.url ?? null }
+        default: return { ...said, shows: contract.reads }
+      }
+    },
+  },
+  {
     name: 'place_window',
     mapOnly: true,
-    description: `Puts a window on a workspace screen, where it covers least of what is there; the person moves it from there. kind: ${WINDOW_KINDS.join(', ')}. `
-      + 'item is the session (session), artifact (artifact) or worktree (terminal, review, files) it shows, or the http(s) address of a page (browser); the others need none: board, prs, usage, tasks, and the lists to pick from (sessions, worktrees, artifacts). new_screen makes a screen with that title first.',
+    description: `Puts a window on a workspace screen, where it covers least of what is there; the person moves it from there. kind, and what read_window gives you of it: ${WINDOW_KINDS.map((kind) => `${kind} (${WINDOWS[kind].reads})`).join(', ')}. `
+      + 'item is the session (session), artifact (artifact) or worktree (terminal, files, review) it shows, for a review also a branch or pull request (open_review says more about it), or the http(s) address of a page (browser); the others need none: board, prs, usage, tasks, and the lists to pick from (sessions, worktrees, artifacts). new_screen makes a screen with that title first.',
     inputSchema: { type: 'object', required: ['kind'], properties: {
       workspace: SPACE, kind: { type: 'string', enum: WINDOW_KINDS }, item: text('What it shows.'), screen: SCREEN, new_screen: text('Title of a new screen to put it on.'),
     } },
@@ -783,13 +900,11 @@ CONTROL_OPERATIONS.push(
       const within = scope(context)
       const ref = kind === 'session' ? within.session(args.item).id
         : kind === 'artifact' ? artifactOf(context, args.item).id
-          : kind === 'terminal' || kind === 'review' || kind === 'files' ? within.worktree(args.item).id
+          : kind === 'review' ? reviewed(context, space, args.item)
+            : kind === 'terminal' || kind === 'files' ? within.worktree(args.item).id
             : kind === 'board' ? space.id : null
-      let screen = given(args.new_screen) ? null : screenOf(space, args.screen)
-      if (!screen) {
-        space = (await context.call('POST', `/api/workspace/${space.id}/op`, { op: 'add_screen', title: given(args.new_screen) })).workspace
-        screen = space.screens.at(-1)!
-      }
+      let screen: Screen
+      [space, screen] = await landOn(context, space, args)
       const { workspace } = await context.call('POST', `/api/workspace/${space.id}/op`, { op: 'place', kind, ref, screenID: screen.id, ...(kind === 'browser' ? { url: given(args.item) } : {}) })
       return { workspace: workspace.id, screen: screen.title, windows: (workspace as Space).screens.find((entry) => entry.id === screen!.id)!.windows.length }
     },
@@ -797,7 +912,7 @@ CONTROL_OPERATIONS.push(
   {
     name: 'start_subsession',
     description: 'Starts a session in the workspace on a card: in the given worktree, a new worktree of its own (new_worktree), or the project\'s checkout. '
-      + 'It gets a card in Doing (the card given, or a new one titled like it) and its window on the first screen; brief is its first message.',
+      + 'It gets a card in Doing (the card given, or a new one titled like it) and its window on the screen yours is on; brief is its first message.',
     inputSchema: { type: 'object', required: ['title'], properties: {
       workspace: SPACE, title: text('What it works on; also its card\'s title.'), brief: text('Its first message: the task, with what it needs to know.'),
       worktree: WORKTREE, new_worktree: flag('A new worktree and branch of its own.'), card: text('An existing card to put it on.'),
@@ -809,7 +924,7 @@ CONTROL_OPERATIONS.push(
       const made = await context.call('POST', `/api/workspace/${space.id}/session`, {
         title: given(args.title), brief: given(args.brief), newWorktree: !!args.new_worktree, role: given(args.role) ?? 'worker', by: context.sessionID ?? 'agent',
         ...(given(args.worktree) ? { worktreeID: scope(context).worktree(args.worktree).id } : {}),
-        ...(card ? { cardID: card.id } : {}), screenID: screenOf(space, args.screen).id,
+        ...(card ? { cardID: card.id } : {}), screenID: screenOf(context, space, args.screen).id,
       })
       return { session: made.session.id, title: made.session.title, card: made.cardID }
     },

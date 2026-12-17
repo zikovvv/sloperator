@@ -14,13 +14,14 @@ import { pidIsAlive, readRunningRecord, reapOrphans, writeRunningRecord } from '
 import * as gitService from './git.ts'
 import { snapshotTree } from './git.ts'
 import { parseDiff } from './diff.ts'
+import { branchReview, carryLine, fileAt, insideRepo, type BranchReview } from './branchReview.ts'
 import { infraItems, readInfraFile, writeInfraFile, skillCatalog, type InfraCategory } from './infra.ts'
 import { usageReport } from './usage.ts'
 import { planUsage } from './planUsage.ts'
 import { codexPlanUsage, codexRates, codexUsageReport } from './codexUsage.ts'
 import {
   failureText, listMyPRComments, mergePullRequest, openPullRequestFor, postLineComment, preferredMergeMethod,
-  pullRequestBase, pullRequestBaseFor, pullRequestConversations, retargetPullRequest, reviewerCommand,
+  pullRequestBase, pullRequestBaseFor, pullRequestConversations, pullRequestNames, retargetPullRequest, reviewerCommand,
 } from './github.ts'
 import { PRCache } from './prCache.ts'
 import { descendantsOf, processTable } from './processes.ts'
@@ -35,7 +36,8 @@ import { allowedRoots, fetchSiteIsAllowed, hostIsLocal, isInsideAny, originIsAll
 import { approvalRule, sameRequest } from '../shared/approvals.ts'
 import { approveTool, askUserAnswer, handleMCP, PermissionBroker, PROMPT_SERVER, renameTool, type MCPTool } from './permissions.ts'
 import { CONTROL_OPERATIONS, runControl, type ControlContext } from './control.ts'
-import { dockOf } from '../shared/spaces.ts'
+import { dockOf, reviewOf } from '../shared/spaces.ts'
+import { plainOutput } from '../shared/terminalText.ts'
 import { mountSpaces, workspacePrompt } from './spaces.ts'
 import { stopAllRuns } from './artifacts.ts'
 import { parseScene, type Scene } from '../shared/scene.ts'
@@ -1018,6 +1020,39 @@ export async function startServer(options: ServerOptions) {
   const KNOWN_SCOPES = ['uncommitted', 'staged', 'branch', 'main', 'remote', 'commit', 'turn'] as const
   const isScope = (value: string): value is (typeof KNOWN_SCOPES)[number] => (KNOWN_SCOPES as readonly string[]).includes(value)
 
+  /** What a pull request's branches are called, asked of GitHub once; the listing already here is used first. */
+  const prNames = new Map<string, { at: number; names: ReturnType<typeof pullRequestNames> }>()
+  const ASK_AGAIN_MS = 60_000   // offline: not asked again for every file
+  async function namesOf(project: Project, number: number, fresh: boolean) {
+    const listed = prCache.peek(project.id).find((pr) => pr.number === number)
+    if (listed) return listed
+    const key = `${project.id} ${number}`
+    const known = prNames.get(key)
+    if (known && !fresh && (Date.now() - known.at < ASK_AGAIN_MS || await known.names)) return known.names
+    const names = pullRequestNames(project.path, number)
+    prNames.set(key, { at: Date.now(), names })
+    return names
+  }
+
+  /**
+   * The branch or pull request a review request is about when it names one with `at`, read from git with no
+   * checkout of it. Null when it is about the checkout itself; undefined when it was refused and answered.
+   */
+  async function reviewAt(at: unknown, path: string, response: express.Response, fresh = false, against?: 'main'): Promise<BranchReview | null | undefined> {
+    if (!at) return null
+    const target = reviewOf(String(at))
+    const project = state.projects.find((candidate) => candidate.path === path)
+    if (!target || !project) { response.status(400).json({ error: 'at is a branch or pull request of a project, as a review window names it.' }); return undefined }
+    const onto = against && 'branch' in target ? { ...target, base: null } : target
+    try {
+      return await branchReview(path, onto, {
+        fresh, names: async (number) => { const names = await namesOf(project, number, fresh); return names && against ? { ...names, baseRefName: await gitService.defaultBranch(path) } : names },
+        baseOf: async (branch) => (against ? null : pullRequestBaseFor(branch, prCache.peek(project.id))
+          ?? state.worktrees.find((worktree) => worktree.projectID === project.id && worktree.branch === branch && !worktree.isMain)?.baseBranch) ?? gitService.defaultBranch(path),
+      })
+    } catch (error) { response.status(404).json({ error: (error as Error).message }); return undefined }
+  }
+
   /**
    * What a review request compares, from its query: the scope, the branch it is measured against
    * (echoed back so the panel can say which), and the turn a "turn" scope shows. A scope of null is
@@ -1025,7 +1060,7 @@ export async function startServer(options: ServerOptions) {
    * answered already.
    */
   async function scopeOf(request: express.Request, response: express.Response, path: string): Promise<{
-    scope: gitService.DiffScope | null; base: string | null; turn: { sessionID: string; endedAt: number } | null
+    scope: gitService.DiffScope | null; base: string | null; turn: { sessionID: string; endedAt: number } | null; of?: BranchReview
   } | null> {
     const scopeKind = String(request.query.scope ?? 'uncommitted')
     if (!isScope(scopeKind)) { response.status(400).json({ error: `Unknown scope: ${scopeKind}` }); return null }
@@ -1034,6 +1069,11 @@ export async function startServer(options: ServerOptions) {
       const sha = commitSHA(request.query.sha)
       if (!sha) { response.status(400).json({ error: 'sha must be a commit hash' }); return null }
       return { scope: { kind: 'commit', sha }, base: null, turn: null }
+    }
+    if (request.query.at) {
+      if (scopeKind !== 'branch' && scopeKind !== 'main') { response.status(400).json({ error: `A branch that is not checked out has no ${scopeKind} changes.` }); return null }
+      const of = await reviewAt(request.query.at, path, response, request.query.fresh === '1', scopeKind === 'main' ? 'main' : undefined)
+      return of ? { scope: { kind: 'turn', before: of.from, after: of.head }, base: of.base, turn: null, of } : null
     }
     if (scopeKind === 'turn') {
       const record = state.lastTurn[worktree?.id ?? '']
@@ -1057,13 +1097,13 @@ export async function startServer(options: ServerOptions) {
     const context = Number(request.query.context ?? 3)
     const resolved = await scopeOf(request, response, path)
     if (!resolved) return
-    const { scope, base, turn } = resolved
+    const { scope, base, turn, of } = resolved
     if (!scope) return response.json({ files: [], base, turn })
     // The refresh button: origin's copy of the branch compared against is brought up to date first.
     const fresh = request.query.fresh === '1'
-    if (fresh && base) await gitService.fetchBranch(path, base)
+    if (fresh && base && !of) await gitService.fetchBranch(path, base)
     if (fresh && scope.kind === 'remote') await gitService.fetchBranch(path)
-    response.json({ files: parseDiff(await gitService.diff(path, scope, base, context)), base, turn })
+    response.json({ files: parseDiff(await gitService.diff(path, scope, base, context)), base, turn, ...(of ? { of: { branch: of.branch, title: of.title } } : {}) })
   })
 
   /** One file whole, as it is on each side of the scope: what the review's editor shows. */
@@ -1083,7 +1123,8 @@ export async function startServer(options: ServerOptions) {
   app.get('/api/commits', async (request, response) => {
     const path = String(request.query.path ?? '')
     const base = request.query.base ? String(request.query.base) : null
-    response.json({ commits: await gitService.commits(path, base) })
+    const of = await reviewAt(request.query.at, path, response)
+    if (of !== undefined) response.json({ commits: await gitService.commits(path, base, undefined, of ?? undefined) })
   })
 
   app.get('/api/branches', async (request, response) => {
@@ -1098,15 +1139,18 @@ export async function startServer(options: ServerOptions) {
     if (refuseOutsideRoots(path, response)) return
     if (!existsSync(path)) return response.status(404).json({ error: 'not found' })
     const scope = String(request.query.scope ?? 'uncommitted')
+    const of = await reviewAt(request.query.at, path, response, false, scope === 'main' ? 'main' : undefined)
+    if (of === undefined) return
     const sha = scope === 'commit' ? commitSHA(request.query.sha) : null
     if (scope === 'commit' && !sha) return response.status(400).json({ error: 'sha must be a commit hash' })
     const kind: gitService.DiffScope | null = sha ? { kind: 'commit', sha }
+      : of ? { kind: 'turn', before: of.from, after: of.head }
       : scope === 'uncommitted' || scope === 'staged' || scope === 'branch' || scope === 'remote' ? { kind: scope } : null
     if (!kind) return response.status(400).json({ error: `Unknown scope: ${scope}` })
     const base = request.query.base ? String(request.query.base) : null
     const [tracked, untracked, diff] = await Promise.all([
-      gitService.git(path, ['ls-files', '-z']),
-      gitService.git(path, ['ls-files', '-z', '--others', '--exclude-standard']),
+      gitService.git(path, of ? ['ls-tree', '-r', '-z', '--name-only', of.head] : ['ls-files', '-z']),
+      of ? '' : gitService.git(path, ['ls-files', '-z', '--others', '--exclude-standard']),
       gitService.diff(path, kind, base, 0),
     ])
     const changed = new Map(parseDiff(diff).map((file) => [file.path, file]))
@@ -1141,9 +1185,22 @@ export async function startServer(options: ServerOptions) {
     })
   })
 
-  app.get('/api/file', (request, response) => {
+  /** The project a path lies in and the path inside it, for a request about a branch that is not checked out. */
+  const within = (path: string) => {
+    const [project] = state.projects.filter((candidate) => insideRepo(candidate.path, path) !== null).sort((a, b) => b.path.length - a.path.length)   // the innermost
+    return project ? { repo: project.path, file: insideRepo(project.path, path)! } : null
+  }
+
+  app.get('/api/file', async (request, response) => {
     const path = String(request.query.path ?? '')
     if (refuseOutsideRoots(path, response)) return
+    const place = request.query.at ? within(path) : null
+    if (place) {
+      const of = await reviewAt(request.query.at, place.repo, response)
+      if (!of) return
+      const shown = await fileAt(place.repo, of.head, place.file)
+      return shown === null ? response.status(404).json({ error: `${place.file} is not on ${of.branch}.` }) : response.json({ path, name: basename(path), text: shown })
+    }
     if (!existsSync(path)) return response.status(404).json({ error: 'not found' })
     response.json({ path, name: basename(path), text: readFileSync(path, 'utf8') })
   })
@@ -1153,6 +1210,11 @@ export async function startServer(options: ServerOptions) {
   server.requestTimeout = 0
   app.get('/api/worktree/:id/terminals', (request, response) => {
     response.json({ terminals: listTerminals(request.params.id) })
+  })
+
+  /** What a checkout's shells printed last, as text. */
+  app.get('/api/worktree/:id/terminal-text', (request, response) => {
+    response.json({ shells: listTerminals(request.params.id).map(({ id, title }) => ({ title, text: plainOutput(getTerminal(id)!.scrollback.slice(-16_000)) })) })
   })
 
   app.post('/api/worktree/:id/terminals', (request, response) => {
@@ -2171,10 +2233,10 @@ export async function startServer(options: ServerOptions) {
     sessionID,
     workspace: () => ({
       projects: state.projects.filter((project) => !project.isHome), worktrees: state.worktrees, sessions: state.sessions, stacks: state.stacks,
-      running: [...running.keys()], spaces: state.workspaces, artifacts: state.artifacts,
+      running: [...running.keys()], asking: [...permissionItems.values()].map((entry) => entry.sessionID), spaces: state.workspaces, artifacts: state.artifacts,
     }),
     call: selfCall,
-    boardText: spaces.boardText,
+    boardText: spaces.boardText, lookingAt: spaces.lookingAt,
   })
 
   /** Shows a request in the session's chat and waits for the person's answer to it. */
@@ -2200,7 +2262,7 @@ export async function startServer(options: ServerOptions) {
     name: operation.name, description: operation.description, inputSchema: operation.inputSchema,
     call: async (args, callID) => {
       const session = state.sessions.find((candidate) => candidate.id === sessionID)!
-      if (!operation.readOnly && !operation.mapOnly && !operation.freeWhen?.((args ?? {}) as Record<string, unknown>) && session.accessMode !== 'full') {
+      if (!operation.readOnly && !operation.mapOnly && !operation.freeWhen?.((args ?? {}) as Record<string, unknown>, controlContext(sessionID)) && session.accessMode !== 'full') {
         const decision = await askPerson(sessionID, `mcp__${PROMPT_SERVER}__${operation.name}`, args, callID ?? crypto.randomUUID())
         if (decision.behavior === 'deny') throw new Error(decision.message)
       }
@@ -2296,19 +2358,50 @@ export async function startServer(options: ServerOptions) {
     response.status(404).json({ error: 'Nothing unanswered to ask again' })
   })
 
+  /** A file as the branch reviewed has it; a file outside the project is the same for every branch. */
+  const versionOf = async (of: BranchReview, repo: string, path: string) => {
+    const file = insideRepo(repo, path)
+    return file ? await fileAt(repo, of.head, file) ?? undefined : undefined
+  }
+  /**
+   * Where a symbol is defined or used. For a branch that is not checked out the language server is given the
+   * branch's version of the file asked from and the checkout for the rest; lines of other files are carried over to the branch.
+   */
+  async function lookUp(ask: typeof definition, request: express.Request, response: express.Response) {
+    const { path, line, character, at, onlyHere } = request.body
+    const workspace = String(request.body.workspace)
+    const of = await reviewAt(at, workspace, response)
+    if (of === undefined) return
+    const answer = await ask(workspace, String(path), Number(line), Number(character), of ? await versionOf(of, workspace, String(path)) : undefined)
+    const locations = answer.locations.flatMap((found) => (found && (!onlyHere || found.path === path) ? [found] : []))
+    if (of) {
+      // Each file is read once, however many places in it.
+      const texts = new Map<string, { here: string; there: string } | null>()
+      for (const found of locations) {
+        if (found.path === path) continue
+        if (!texts.has(found.path)) {
+          const there = await versionOf(of, workspace, found.path)
+          texts.set(found.path, there !== undefined && existsSync(found.path) ? { here: readFileSync(found.path, 'utf8'), there } : null)
+        }
+        const text = texts.get(found.path)
+        if (text) found.line = carryLine(found.line, text.here, text.there)
+      }
+    }
+    response.json({ ...answer, locations })
+  }
+
   app.post('/api/lsp/definition', async (request, response) => {
-    const { workspace, path, line, character } = request.body
-    response.json(await definition(String(workspace), String(path), Number(line), Number(character)))
+    await lookUp(definition, request, response)
   })
 
   app.post('/api/lsp/references', async (request, response) => {
-    const { workspace, path, line, character } = request.body
-    response.json(await references(String(workspace), String(path), Number(line), Number(character)))
+    await lookUp(references, request, response)
   })
 
   app.post('/api/lsp/hover', async (request, response) => {
-    const { workspace, path, line, character } = request.body
-    response.json(await hover(String(workspace), String(path), Number(line), Number(character)))
+    const { workspace, path, line, character, at } = request.body
+    const of = await reviewAt(at, String(workspace), response)
+    if (of !== undefined) response.json(await hover(String(workspace), String(path), Number(line), Number(character), of ? await versionOf(of, String(workspace), String(path)) : undefined))
   })
 
   // ---- settings ---------------------------------------------------------------------------

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { LAUNCHERS, WINDOW_KINDS, WINDOW_SIZE, type Artifact, type Card, type Screen, type SpaceWindow, type WindowKind, type Workspace } from '../../../shared/spaces.ts'
+import { LAUNCHERS, reviewName, reviewOf, reviewRef, WINDOW_KINDS, WINDOWS, windowStatus, type Artifact, type Card, type Screen, type SpaceWindow, type WindowKind, type Workspace } from '../../../shared/spaces.ts'
 import type { Project, Session, Worktree } from '../../../shared/types.ts'
 import { api } from '../../lib/api.ts'
 import type { LogDensity } from '../../lib/density.ts'
 import { useDock } from '../../lib/dock.ts'
+import { quiet } from '../../lib/quiet.ts'
 import { useKeptValue, useStoredValue } from '../../lib/resizable.ts'
 import { appendQuote, compose } from '../../lib/quote.ts'
 import { steady } from '../../lib/steady.tsx'
@@ -46,10 +47,6 @@ const APPS: Array<[string, string, string]> = [
   ['usage', 'Usage', 'What has been spent'], ['tasks', 'Tasks', 'What runs in the background'], ['settings', 'Settings', 'Settings, and the switch back to Classic or Map'],
 ]
 const CREATES: Array<[string, string]> = [['session', 'New session'], ['terminal', 'New terminal'], ['browser', 'New browser window'], ['artifact', 'New artifact']]
-const GROUPS: Record<WindowKind, string> = {
-  session: 'Sessions', terminal: 'Terminals', review: 'Reviews', artifact: 'Artifacts', browser: 'Browsers', files: 'Files', board: 'Boards', prs: 'Git', usage: 'Usage', tasks: 'Tasks',
-  sessions: 'Sessions', worktrees: 'Worktrees', artifacts: 'Artifacts',
-}
 /** The one that most wants looking at speaks for its kind. */
 const WORST: WindowStatus[] = ['asks', 'error', 'working', 'done', 'idle']
 /** Clicks on one kind this close together walk back through its windows; later, they start again at the last one used. */
@@ -142,6 +139,16 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const screen = workspace?.screens[index]
   const spread = useExpose(screen, overview === 'expose', stage)
 
+  // Agents are told where the person is: "put it here" means this screen.
+  const [workspaceID, screenID] = [workspace?.id, screen?.id]
+  useEffect(() => {
+    if (!workspaceID || !screenID || !connected) return
+    const report = () => void api.lookingAt(workspaceID, screenID).catch(quiet)
+    report()
+    window.addEventListener('focus', report)   // of two pages open, the one used last counts
+    return () => window.removeEventListener('focus', report)
+  }, [workspaceID, screenID, connected])
+
   const look = (screenID: string) => setRemembered((current) => ({ ...current, screen: { ...current.screen, [workspace!.id]: screenID } }))
   const go = (next: number) => look(workspace!.screens[Math.max(0, Math.min(workspace!.screens.length - 1, next))].id)
   const adding = useRef(false)   // a key pressed twice makes one screen
@@ -177,7 +184,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     const fresh = !!front && !screen!.windows.some((window) => window.kind === kind && window.ref === ref)
     // A list to pick from, and what is picked in it, stay here.
     if (fresh && dock.newWindows === 'screen' && !LAUNCHERS.includes(kind) && !LAUNCHERS.includes(front.kind)) { void addScreen(index + 1).then((screenID) => { if (screenID) void op({ op: 'place', kind, ref, screenID }) }); return }
-    void op({ op: 'place', kind, ref, screenID: screen!.id, ...(fresh && dock.newWindows === 'cascade' ? { x: front.x + 3, y: front.y + 4, ...WINDOW_SIZE[kind] } : {}) })
+    void op({ op: 'place', kind, ref, screenID: screen!.id, ...(fresh && dock.newWindows === 'cascade' ? { x: front.x + 3, y: front.y + 4, ...WINDOWS[kind].size } : {}) })
   }
 
   // ⌥←/→ screens, a new one past the ends; ⌥⌫ removes this one; ⌥1–9 a screen by number; ⌥↑ all screens, ⌥↓ this screen's windows, each again to close; Esc closes an overview.
@@ -219,14 +226,10 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       case 'session': return sessionOf(window.ref)?.title ?? 'Session'
       case 'artifact': return artifactOf(window.ref)?.title ?? 'Artifact'
       case 'terminal': return `Terminal · ${worktreeOf(window.ref)?.name ?? ''}`
-      case 'review': return `Review · ${worktreeOf(window.ref)?.name ?? ''}`
-      case 'board': return 'Board'
-      case 'prs': return 'Pull requests'
-      case 'usage': return 'Usage'
-      case 'tasks': return 'Tasks'
+      case 'review': { const target = reviewOf(window.ref); return `Review · ${target ? reviewName(target) : worktreeOf(window.ref)?.name ?? ''}` }
       case 'files': return `Files · ${worktreeOf(window.ref)?.name ?? ''}`
       case 'browser': return window.url ? `Browser · ${window.url.replace(/^https?:\/\//, '').split('/')[0]}` : 'Browser'
-      default: return GROUPS[window.kind]
+      default: return WINDOWS[window.kind].name
     }
   }
   /** A quote from a review goes to a session of that checkout on this screen; else into the manager's draft, and the manager comes here. */
@@ -262,6 +265,13 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         return worktree ? <Terminals worktreeID={worktree.id} worktreeName={worktree.name} onClose={() => void op({ op: 'close_window', id: window.id })} /> : <Gone what="This worktree" />
       }
       case 'review': {
+        const target = reviewOf(window.ref)
+        if (target) {
+          // Its files are not on disk, so whoever gets a quote is told which branch it is from.
+          const from = (text: string) => sendQuote(window.ref!, `From ${'pr' in target ? `pull request ${reviewName(target)}` : `branch ${reviewName(target)}`}, read from git:\n${text}`)
+          return <Reviews key={window.ref} worktreeID={`${project.id}.${window.ref}`} worktreePath={project.path} branch={null} baseBranch={null} isMain={false} at={window.ref!} generation={generation} onQuote={from} onCompose={from}
+                          onAddComment={(comment) => from(`> [${comment.file}:${comment.line}]\n> ${comment.snippet}\n\n${comment.body}\n`)} />
+        }
         const worktree = worktreeOf(window.ref)
         return worktree ? (
           <Reviews key={worktree.id} worktreeID={worktree.id} worktreePath={worktree.path} branch={worktree.branch} baseBranch={worktree.baseBranch} isMain={worktree.isMain}
@@ -269,7 +279,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                        onQuote={(text) => sendQuote(worktree.id, text)} onCompose={(text) => sendQuote(worktree.id, text)}
                        onAddComment={(comment) => sendQuote(worktree.id, `> [${comment.file}:${comment.line}]\n> ${comment.snippet}\n\n${comment.body}\n`)} />) : <Gone what="This worktree" />
       }
-      case 'prs': return <PullRequests projects={projects} worktrees={worktrees} sessions={sessions} defaultProjectID={project.id} onOpenSession={(id) => place('session', id)} onChanged={onChanged} />
+      case 'prs': return <PullRequests projects={projects} worktrees={worktrees} sessions={sessions} defaultProjectID={project.id} onOpenSession={(id) => place('session', id)} onChanged={onChanged} onReview={(number) => place('review', reviewRef({ pr: number }))} />
       case 'usage': return <div className="h-full overflow-auto" data-scroll><UsageView /></div>
       case 'sessions': return (
         <div className="spaces-app" data-scroll data-testid="picker">
@@ -277,7 +287,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                          onShow={(id) => place('session', id)} onMove={(id) => void api.adoptSession(workspace!.id, id).catch(reportError)}
                          onNew={() => setStarting({})} onImport={() => setImporting(true)} />
         </div>)
-      case 'worktrees': return <WorktreesApp worktrees={live} onOpen={place} />
+      case 'worktrees': return <WorktreesApp project={project} worktrees={live} onOpen={place} />
       case 'artifacts': return <ArtifactsApp artifacts={artifacts.filter((artifact) => artifact.workspaceID === workspace!.id)} onShow={(id) => place('artifact', id)} onNew={() => setDialog({})} />
       case 'files': {
         const worktree = worktreeOf(window.ref)
@@ -299,11 +309,8 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   // Anything in the project waiting for an approval shows, in a workspace or not.
   const waiting = projectSessions.filter((session) => asking.has(session.id))
   const waitingIn = (projectID: string) => sessions.some((session) => asking.has(session.id) && worktreeOf(session.worktreeID)?.projectID === projectID)
-  const statusOf = (window: SpaceWindow): WindowStatus => {
-    if (window.kind === 'session') return asking.has(window.ref!) ? 'asks' : running.has(window.ref!) ? 'working' : 'idle'
-    if (window.kind === 'artifact') return artifactOf(window.ref)?.last?.ok === false ? 'error' : 'idle'
-    return 'idle'
-  }
+  const facts = { running: (id: string) => running.has(id), asking: (id: string) => asking.has(id), artifact: artifactOf }
+  const statusOf = (window: SpaceWindow) => windowStatus(window, facts)
   const asks = (window: SpaceWindow) => statusOf(window) === 'asks'
   const liveOf = (window: SpaceWindow) => (
     <WindowThumb window={window} kind={kindOf(window)} session={window.kind === 'session' ? sessionOf(window.ref) : undefined} artifact={window.kind === 'artifact' ? artifactOf(window.ref) : undefined}
@@ -354,7 +361,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   }
   const groups: DockGroup[] = WINDOW_KINDS.filter((kind) => !LAUNCHERS.includes(kind)).map((kind) => {
     const windows = byUse(kind).map((entry) => ({ window: entry.window, title: titleOf(entry.window), screen: entry.at + 1, status: statusOf(entry.window) }))
-    return { kind, label: GROUPS[kind], status: WORST.find((status) => windows.some((entry) => entry.status === status))!, windows }
+    return { kind, label: WINDOWS[kind].group, status: WORST.find((status) => windows.some((entry) => entry.status === status))!, windows }
   }).filter((group) => group.windows.length)
   const opened = new Set<string>(everyWindow.map((entry) => (entry.window.kind === 'prs' ? 'git' : entry.window.kind)))
   const askManager = () => {

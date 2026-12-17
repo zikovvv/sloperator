@@ -189,3 +189,16 @@ describe('when the tab is on screen before the projects have arrived', () => {
     await waitFor(() => expect(calls).toEqual(['p', 'p2']))
   })
 })
+
+describe('a pull request\'s changes without a worktree', () => {
+  it('open in a review window where there is one to open them in', async () => {
+    await mount([pr()])
+    expect(screen.queryByRole('button', { name: 'Changes' })).toBeNull()   // the Classic tab has no windows
+    const { PullRequestsTab } = await import('../../src/components/PullRequests.tsx')
+    const onReview = vi.fn()
+    cleanup()
+    render(<PullRequestsTab projects={[project]} worktrees={[]} sessions={[]} defaultProjectID="p" onOpenSession={vi.fn()} onChanged={vi.fn()} onReview={onReview} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Changes' }))
+    expect(onReview).toHaveBeenCalledWith(7)
+  })
+})

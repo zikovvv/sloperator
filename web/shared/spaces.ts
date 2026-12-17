@@ -4,9 +4,71 @@
  * Every function returns a new workspace and leaves its argument alone; nothing moves by itself.
  */
 export type WindowKind = 'session' | 'board' | 'artifact' | 'terminal' | 'review' | 'prs' | 'usage' | 'tasks' | 'sessions' | 'worktrees' | 'artifacts' | 'files' | 'browser'
-export const WINDOW_KINDS: WindowKind[] = ['session', 'board', 'artifact', 'terminal', 'review', 'prs', 'usage', 'tasks', 'sessions', 'worktrees', 'artifacts', 'files', 'browser']
-/** Lists to pick from: opened, used and closed again, with Esc too. */
-export const LAUNCHERS: WindowKind[] = ['sessions', 'worktrees', 'artifacts']
+
+/**
+ * What the app and its agents know of each kind of window. A new kind starts with a row here and a
+ * drawing in WindowIcon.tsx; both are typed by `WindowKind`, so one left out does not compile.
+ */
+export interface WindowContract {
+  name: string
+  /** Several of them, in the dock. */
+  group: string
+  /** What its `ref` names. A checkout's windows go when it goes; a review can also name a branch or pull request. */
+  shows: 'session' | 'artifact' | 'checkout' | 'workspace' | 'page' | null
+  /** What a new one starts as, in percent of the screen. */
+  size: { w: number; h: number }
+  /** A list to pick from: opened, used and closed again, with Esc too. */
+  launcher?: true
+  /** What read_window gives an agent, and what else an agent can do with it. */
+  reads: string
+  does: string
+}
+export const WINDOWS: Record<WindowKind, WindowContract> = {
+  session: { name: 'Session', group: 'Sessions', shows: 'session', size: { w: 34, h: 86 }, reads: 'the end of its conversation', does: 'send_message, read_session' },
+  board: { name: 'Board', group: 'Boards', shows: 'workspace', size: { w: 56, h: 60 }, reads: 'every card by column', does: 'set_card' },
+  artifact: { name: 'Artifact', group: 'Artifacts', shows: 'artifact', size: { w: 40, h: 44 }, reads: 'what it shows now', does: 'update_artifact, remove_artifact' },
+  terminal: { name: 'Terminal', group: 'Terminals', shows: 'checkout', size: { w: 50, h: 40 }, reads: 'the last output of its shells (asks the person first)', does: 'place it' },
+  review: { name: 'Review', group: 'Reviews', shows: 'checkout', size: { w: 50, h: 90 }, reads: 'what it compares and the files changed', does: 'open_review, also to show another branch or pull request in it' },
+  prs: { name: 'Pull requests', group: 'Git', shows: null, size: { w: 42, h: 60 }, reads: 'where to look: list_pull_requests', does: 'place it' },
+  usage: { name: 'Usage', group: 'Usage', shows: null, size: { w: 42, h: 60 }, reads: 'nothing', does: 'place it' },
+  tasks: { name: 'Tasks', group: 'Tasks', shows: null, size: { w: 42, h: 60 }, reads: 'where to look: list_running', does: 'place it' },
+  sessions: { name: 'Sessions', group: 'Sessions', shows: null, launcher: true, size: { w: 30, h: 70 }, reads: 'where to look: list_workspace', does: 'place it' },
+  worktrees: { name: 'Worktrees', group: 'Worktrees', shows: null, launcher: true, size: { w: 34, h: 44 }, reads: 'where to look: list_workspace', does: 'place it' },
+  artifacts: { name: 'Artifacts', group: 'Artifacts', shows: null, launcher: true, size: { w: 30, h: 50 }, reads: 'where to look: list_workspaces', does: 'place it' },
+  files: { name: 'Files', group: 'Files', shows: 'checkout', size: { w: 60, h: 80 }, reads: 'which checkout it lists', does: 'place it' },
+  browser: { name: 'Browser', group: 'Browsers', shows: 'page', size: { w: 56, h: 76 }, reads: 'the address it was sent to', does: 'place it' },
+}
+export const WINDOW_KINDS = Object.keys(WINDOWS) as WindowKind[]
+export const LAUNCHERS = WINDOW_KINDS.filter((kind) => WINDOWS[kind].launcher)
+
+/** What a window is up to. */
+export type WindowStatus = 'working' | 'asks' | 'done' | 'error' | 'idle'
+export interface WindowFacts { running: (sessionID: string) => boolean; asking: (sessionID: string) => boolean; artifact: (id: string) => Artifact | undefined }
+/** The same answer for the colour on its icon and for an agent that lists the screens. */
+export function windowStatus(window: SpaceWindow, facts: WindowFacts): WindowStatus {
+  const ref = String(window.ref)
+  if (window.kind === 'session') return facts.asking(ref) ? 'asks' : facts.running(ref) ? 'working' : 'idle'
+  return window.kind === 'artifact' && facts.artifact(ref)?.last?.ok === false ? 'error' : 'idle'
+}
+
+/** A branch or pull request a review shows straight from git, with no checkout of it. */
+export type ReviewTarget = { pr: number } | { branch: string; base: string | null }
+const BRANCH_NAME = /^(?!-)(?!.*\.\.)[^\s~^:?*[\\\x00-\x1f]{1,250}$/
+/** "#12", "12" or a pull request's address; a branch; or "base...branch". Null for what can be none of them. */
+export function reviewTarget(value: unknown): ReviewTarget | null {
+  const asked = String(value ?? '').trim()
+  const pr = /^(?:pr:|#)?(\d{1,9})$/i.exec(asked) ?? /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/pull\/(\d{1,9})(?:[/?#].*)?$/.exec(asked)
+  if (pr) return Number(pr[1]) ? { pr: Number(pr[1]) } : null
+  const names = asked.replace(/^branch:/, '').split('...')
+  if (names.length > 2 || !names.every((name) => BRANCH_NAME.test(name))) return null
+  return { branch: names.at(-1)!, base: names.length === 2 ? names[0] : null }
+}
+/** How a window keeps a target in its `ref`, told apart from a checkout's id by its start. */
+export const reviewRef = (target: ReviewTarget) => ('pr' in target ? `pr:${target.pr}` : `branch:${target.base ? `${target.base}...` : ''}${target.branch}`)
+/** The target a window's `ref` names, or null when it names a checkout. */
+export const reviewOf = (ref: string | null): ReviewTarget | null => (ref && /^(pr|branch):/.test(ref) ? reviewTarget(ref) : null)
+/** The target as the window's title has it. */
+export const reviewName = (target: ReviewTarget) => ('pr' in target ? `#${target.pr}` : `${target.base ? `${target.base}...` : ''}${target.branch}`)
 
 export interface Rect { x: number; y: number; w: number; h: number }
 /** `full`: it fills its screen; its own place and size wait underneath. */
@@ -77,13 +139,6 @@ function freeSpot(windows: Rect[], size: { w: number; h: number }): Rect {
   }
   return best.rect
 }
-/** What a new window of each kind starts as, in percent of the screen. */
-export const WINDOW_SIZE: Record<WindowKind, { w: number; h: number }> = {
-  session: { w: 34, h: 86 }, board: { w: 56, h: 60 }, artifact: { w: 40, h: 44 }, terminal: { w: 50, h: 40 },
-  review: { w: 50, h: 90 }, prs: { w: 42, h: 60 }, usage: { w: 42, h: 60 }, tasks: { w: 42, h: 60 },
-  sessions: { w: 30, h: 70 }, worktrees: { w: 34, h: 44 }, artifacts: { w: 30, h: 50 }, files: { w: 60, h: 80 }, browser: { w: 56, h: 76 },
-}
-
 /** How the dock behaves; kept with the app's settings. */
 export interface DockSettings {
   side: 'bottom' | 'left' | 'right'
@@ -197,7 +252,7 @@ export function placeWindow(workspace: Workspace, screenID: string, window: { id
   if (!screen) return workspace
   const existing = screen.windows.find((entry) => entry.kind === window.kind && entry.ref === window.ref)
   if (existing) return raiseWindow(workspace, existing.id)
-  const placed: SpaceWindow = { id: window.id, kind: window.kind, ref: window.ref, ...(window.url ? { url: window.url } : {}), ...clampRect(rect ?? freeSpot(screen.windows, WINDOW_SIZE[window.kind])) }
+  const placed: SpaceWindow = { id: window.id, kind: window.kind, ref: window.ref, ...(window.url ? { url: window.url } : {}), ...clampRect(rect ?? freeSpot(screen.windows, WINDOWS[window.kind].size)) }
   return mapScreens(workspace, (entry) => (entry.id === screenID ? { ...entry, windows: [...entry.windows, placed] } : entry))
 }
 
@@ -217,6 +272,14 @@ export function setWindowRect(workspace: Workspace, windowID: string, rect: Rect
 /** A browser window goes to another page. */
 export function browseWindow(workspace: Workspace, windowID: string, url: string): Workspace {
   return changeWindow(workspace, windowID, (window) => [window.kind === 'browser' ? { ...window, url } : window])
+}
+
+/** A review window goes to another checkout, branch or pull request, in front; one that showed it on that screen already gives way. */
+export function showInReview(workspace: Workspace, windowID: string, ref: string): Workspace {
+  const screen = workspace.screens.find((entry) => entry.windows.some((window) => window.id === windowID && window.kind === 'review'))
+  if (!screen) return workspace
+  const twin = screen.windows.find((window) => window.id !== windowID && window.kind === 'review' && window.ref === ref)
+  return raiseWindow(changeWindow(twin ? removeWindow(workspace, twin.id) : workspace, windowID, (window) => [{ ...window, ref }]), windowID)
 }
 
 /** Fills its screen, on top of the others, or goes back to its own place and size. */
@@ -310,10 +373,12 @@ export interface Alive { sessions: Set<string>; artifacts: Set<string>; worktree
 export function pruneWorkspace(workspace: Workspace, alive: Alive): Workspace {
   const lives = (window: SpaceWindow) => {
     const ref = String(window.ref)
-    if (window.kind === 'session') return alive.sessions.has(ref)
-    if (window.kind === 'artifact') return alive.artifacts.has(ref)
-    if (['terminal', 'review', 'files'].includes(window.kind)) return alive.worktrees.has(ref)
-    return true
+    switch (WINDOWS[window.kind].shows) {
+      case 'session': return alive.sessions.has(ref)
+      case 'artifact': return alive.artifacts.has(ref)
+      case 'checkout': return alive.worktrees.has(ref) || (window.kind === 'review' && !!reviewOf(window.ref))
+      default: return true
+    }
   }
   let next = mapScreens(workspace, (screen) => (screen.windows.every(lives) ? screen : { ...screen, windows: screen.windows.filter(lives) }))
   if (next.managerID && !alive.sessions.has(next.managerID)) next = { ...next, managerID: null }

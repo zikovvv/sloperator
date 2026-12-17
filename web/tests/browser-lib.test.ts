@@ -5,7 +5,7 @@ import { loadDensity, saveDensity } from '../src/lib/density.ts'
 import { reportError, toast } from '../src/lib/toast.ts'
 import { showNotice } from '../src/lib/notice.ts'
 import { useEscape } from '../src/lib/useEscape.ts'
-import { api } from '../src/lib/api.ts'
+import { api, readingAt } from '../src/lib/api.ts'
 
 describe('density', () => {
   it('round-trips and falls back to compact on junk or a throwing storage', () => {
@@ -92,7 +92,13 @@ describe('api wrappers', () => {
     await api.branches('/r'); await api.file('/f'); await api.infra('skills'); await api.infraFile('/f'); await api.saveInfraFile('/f', 'x', 1)
     await api.skills(); await api.usage('claude'); await api.planUsage('codex'); await api.prs('p'); await api.prComments('p'); await api.reviewPR('p', 1, 't'); await api.autofixPR('p', 1, 't')
     await api.lspStatus('/f.py'); await api.definition('/w', '/f', 0, 0); await api.hover('/w', '/f', 0, 0); await api.settings(); await api.saveSettings({ a: 1 })
-    await api.tasks(); await api.killProcess(1); await api.terminals('w'); await api.openTerminal('w'); await api.openTerminal('w', { ifNone: true }); await api.closeTerminal('t'); await api.transcriptEnd('s')
+    await api.tasks(); await api.killProcess(1); await api.terminals('w'); await api.openTerminal('w'); await api.openTerminal('w', { ifNone: true }); await api.closeTerminal('t'); await api.transcriptEnd('s'); await api.lookingAt('ws', 'sc')
+    const at = readingAt('pr:12'); await at.diff('/r', 'branch', null, 3); await at.diffFile('/r', 'branch', null, 'a.py'); await at.commits('/r'); await at.tree('/r', 'branch'); await at.file('/r/a.py')
+    await at.references('/r', '/r/a.py', 1, 2, true)
+    expect(JSON.parse(String(calls.at(-1)!.init!.body))).toEqual({ workspace: '/r', path: '/r/a.py', line: 1, character: 2, at: 'pr:12', onlyHere: true })
+    await at.definition('/r', '/r/a.py', 1, 2)
+    expect(calls.filter((call) => /[?&]at=pr%3A12/.test(call.url)).map((call) => call.url.split('?')[0])).toEqual(['/api/diff', '/api/diff/file', '/api/commits', '/api/tree', '/api/file'])
+    expect(JSON.parse(String(calls.at(-1)!.init!.body))).toEqual({ workspace: '/r', path: '/r/a.py', line: 1, character: 2, at: 'pr:12' })
     await api.attention('s', true); await api.draft('s'); await api.saveDraft('s', 'd'); await api.voiceStatus(); await api.transcribe(new Blob(['x']))
     const methods = calls.map((call) => `${call.init?.method ?? 'GET'} ${call.url.replace(/\?.*/, '')}`)
     expect(methods).toContain('DELETE /api/session/s'); expect(methods).toContain('PATCH /api/worktree/w'); expect(methods).toContain('PUT /api/settings')

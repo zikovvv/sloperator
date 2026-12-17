@@ -79,7 +79,43 @@ export interface AgentTask {
 }
 export interface TasksResponse { tasks: AgentTask[]; terminals: TerminalInfo[] }
 
+/** What a review reads; `target` is a branch or pull request read straight from git, and without it the checkout itself is. */
+const reads = (target?: string) => {
+  const at = (path: string) => encodeURIComponent(path) + (target ? `&at=${encodeURIComponent(target)}` : '')
+  const of = target ? { at: target } : {}
+  return {
+    diffFile: (path: string, scope: string, base: string | null | undefined, file: string, sha?: string) =>
+      json<{ before: string | null; after: string | null }>(
+        `/api/diff/file?path=${at(path)}&scope=${scope}&file=${encodeURIComponent(file)}` +
+        (base ? `&base=${encodeURIComponent(base)}` : '') + (sha ? `&sha=${sha}` : '')),
+    diff: (path: string, scope: string, base?: string | null, context = 3, sha?: string, fresh?: boolean) =>
+      json<{ files: any[]; base?: string | null; turn?: { sessionID: string; endedAt: number } | null; of?: { branch: string; title: string | null } }>(
+        `/api/diff?path=${at(path)}&scope=${scope}&context=${context}` +
+        (base ? `&base=${encodeURIComponent(base)}` : '') + (sha ? `&sha=${sha}` : '') + (fresh ? '&fresh=1' : '')),
+    commits: (path: string, base?: string | null) =>
+      json<{ commits: any[] }>(
+        `/api/commits?path=${at(path)}` + (base ? `&base=${encodeURIComponent(base)}` : '')),
+    file: (path: string) => json<{ text: string }>(`/api/file?path=${at(path)}`),
+    tree: (path: string, scope: string, base?: string | null, sha?: string) =>
+      json<{ files: Array<{ path: string; status: string | null; added: number; removed: number }> }>(
+        `/api/tree?path=${at(path)}&scope=${scope}` +
+        (base ? `&base=${encodeURIComponent(base)}` : '') + (sha ? `&sha=${sha}` : '')),
+    /** `onlyHere`: the uses in this file alone, for what is painted as the cursor moves. */
+    references: (workspace: string, path: string, line: number, character: number, onlyHere?: boolean) =>
+      json<{ locations: Array<{ path: string; line: number; character: number }>; error: string | null }>(
+        '/api/lsp/references', { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ workspace, path, line, character, ...of, ...(onlyHere && { onlyHere }) }) }),
+    definition: (workspace: string, path: string, line: number, character: number) =>
+      post('/api/lsp/definition', { workspace, path, line, character, ...of }) as
+        Promise<{ locations: Array<{ path: string; line: number; character: number }>; error: string | null }>,
+    hover: (workspace: string, path: string, line: number, character: number) =>
+      post('/api/lsp/hover', { workspace, path, line, character, ...of }) as
+        Promise<{ text: string | null; error: string | null }>,
+  }
+}
+
 export const api = {
+  ...reads(),
   send: (sessionID: string, text: string, comments?: unknown[]) =>
     post(`/api/session/${sessionID}/send`, { text, comments }),
   stop: (sessionID: string) => post(`/api/session/${sessionID}/stop`),
@@ -162,21 +198,9 @@ export const api = {
     json<{ liveBranch: string | null; changedFiles: number; branchesInUse: string[] }>(
       `/api/worktree/${id}/info`),
 
-  diffFile: (path: string, scope: string, base: string | null | undefined, file: string, sha?: string) =>
-    json<{ before: string | null; after: string | null }>(
-      `/api/diff/file?path=${encodeURIComponent(path)}&scope=${scope}&file=${encodeURIComponent(file)}` +
-      (base ? `&base=${encodeURIComponent(base)}` : '') + (sha ? `&sha=${sha}` : '')),
-  diff: (path: string, scope: string, base?: string | null, context = 3, sha?: string, fresh?: boolean) =>
-    json<{ files: any[]; base?: string | null; turn?: { sessionID: string; endedAt: number } | null }>(
-      `/api/diff?path=${encodeURIComponent(path)}&scope=${scope}&context=${context}` +
-      (base ? `&base=${encodeURIComponent(base)}` : '') + (sha ? `&sha=${sha}` : '') + (fresh ? '&fresh=1' : '')),
-  commits: (path: string, base?: string | null) =>
-    json<{ commits: any[] }>(
-      `/api/commits?path=${encodeURIComponent(path)}` + (base ? `&base=${encodeURIComponent(base)}` : '')),
   branches: (path: string) =>
     json<{ branches: string[]; defaultBranch: string }>(
       `/api/branches?path=${encodeURIComponent(path)}`),
-  file: (path: string) => json<{ text: string }>(`/api/file?path=${encodeURIComponent(path)}`),
 
   skills: () => json<{ skills: any[] }>('/api/skills'),
   infra: (category: string) => json<{ items: any[] }>(`/api/infra?category=${category}`),
@@ -226,22 +250,8 @@ export const api = {
     json<{ ok: boolean; url?: string; message?: string }>('/api/pr/comment', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
     }),
-  tree: (path: string, scope: string, base?: string | null, sha?: string) =>
-    json<{ files: Array<{ path: string; status: string | null; added: number; removed: number }> }>(
-      `/api/tree?path=${encodeURIComponent(path)}&scope=${scope}` +
-      (base ? `&base=${encodeURIComponent(base)}` : '') + (sha ? `&sha=${sha}` : '')),
   /** A URL the browser can put in an <img>: the file's bytes as they are. */
   rawFileURL: (path: string) => `/api/file/raw?path=${encodeURIComponent(path)}`,
-  references: (workspace: string, path: string, line: number, character: number) =>
-    json<{ locations: Array<{ path: string; line: number; character: number }>; error: string | null }>(
-      '/api/lsp/references', { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ workspace, path, line, character }) }),
-  definition: (workspace: string, path: string, line: number, character: number) =>
-    post('/api/lsp/definition', { workspace, path, line, character }) as
-      Promise<{ locations: Array<{ path: string; line: number; character: number }>; error: string | null }>,
-  hover: (workspace: string, path: string, line: number, character: number) =>
-    post('/api/lsp/hover', { workspace, path, line, character }) as
-      Promise<{ text: string | null; error: string | null }>,
 
   settings: () => json<any>('/api/settings'),
   models: () => json<import('../../shared/models.ts').ModelCatalog>('/api/models'),
@@ -258,6 +268,8 @@ export const api = {
   /** The last messages only, for a small window. */
   transcriptEnd: (id: string) => json<TranscriptItem[]>(`/api/transcript/${id}?tail=12`),
   closeTerminal: (id: string) => json(`/api/terminal/${id}`, { method: 'DELETE' }),
+  /** The screen of a workspace the person has in front of them. */
+  lookingAt: (workspaceID: string, screenID: string) => post(`/api/workspace/${workspaceID}/looking`, { screenID }),
   attention: (sessionID: string | null, focused: boolean) =>
     post('/api/attention', { sessionID, focused }),
   draft: (sessionID: string) => json<{ text: string }>(`/api/session/${sessionID}/draft`),
@@ -277,3 +289,5 @@ export const api = {
     return body.text as string
   },
 }
+
+export const readingAt = reads

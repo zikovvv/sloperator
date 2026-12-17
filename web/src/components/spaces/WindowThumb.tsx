@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useState } from 'react'
 import { parseOutput } from '../../../shared/artifactView.ts'
 import type { Artifact, SpaceWindow, Workspace } from '../../../shared/spaces.ts'
 import type { Session, TranscriptItem, Worktree } from '../../../shared/types.ts'
+import { plainOutput } from '../../../shared/terminalText.ts'
 import { api } from '../../lib/api.ts'
 import { quiet } from '../../lib/quiet.ts'
 import { mergeTranscript, useStreamed } from '../../lib/transcript.ts'
@@ -37,15 +38,6 @@ function ChatEnd({ sessionID }: { sessionID: string }) {
   const streamed = useStreamed(sessionID)
   const items = useMemo(() => mergeTranscript(history, streamed).filter((item) => ['user', 'assistant', 'tool'].includes(item.role) && item.text.trim()).slice(-ITEMS), [history, streamed])
   return <div className="spaces-live-chat"><div>{items.length ? items.map((item) => <Said key={item.id} item={item} />) : <p className="text-ink-500">No messages yet.</p>}</div></div>
-}
-
-/** What a terminal's output reads like: no colours, what was cleared or written over is gone. */
-export function plainOutput(raw: string, lines = 40): string {
-  return raw.split(/\x1b\[2J|\x1bc/).at(-1)!
-    .replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[()][0-9A-Z]|\x1b./g, '')
-    .replace(/\r\n/g, '\n').split('\n')
-    .map((line) => { while (/[^\x08]\x08/.test(line)) line = line.replace(/[^\x08]\x08/g, ''); return line.split('\r').findLast((part) => part.trim()) ?? '' })
-    .join('\n').replace(/\n+$/, '').split('\n').slice(-lines).join('\n')
 }
 
 /** The end of what the newest shell of a checkout printed; it only listens, the shell keeps its size. */

@@ -102,6 +102,24 @@ is back at exactly its own place and size, which were never changed underneath (
 state, so a reload keeps it). A full window is not dragged or sized, and Esc is not its key. One menu of
 the bar is open at a time: a click on another opens that one at once.
 
+What each kind of window is stands in one place, `WINDOWS` in `shared/spaces.ts`: its name, size, what it shows
+(`ref`), what an agent reads of it and may do with it. The dock, the titles, the agent tools and the pruning of
+windows whose thing is gone all read that. `windowStatus` says what a window is up to (working, asks, error).
+
+## Screens and agents
+
+A new window an agent makes lands on the screen its own window is on, else the one the person is looking at (the
+client reports it to `/api/workspace/:id/looking`; kept in memory), else the first. `"here"` is the person's screen:
+"put it on this screen" is `send_window` there. Nothing an agent does moves the person to another screen.
+
+## Reviews without a worktree
+
+A review window's `ref` is a worktree's id, `pr:12`, or `branch:[base...]name`. The last two are read from git by
+`server/branchReview.ts`: the routes a review uses take `at=<ref>` and answer from the commit (since the branch left
+its base), so nothing is checked out and nothing is written but fetched refs (`refs/orch/pr/N` for a pull request).
+Read-only. A language server gets the branch's text for the open file and is put back after each question; a line it
+finds in another file is carried over to where the branch has it. Agents open and turn these with `open_review`.
+
 ## Build order
 
 1. `shared/spaces.ts` (types, pure operations) and `shared/artifactView.ts` (output to table,

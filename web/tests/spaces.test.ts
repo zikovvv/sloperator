@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   addScreen, boardText, clampRect, findWindow, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow, pruneWorkspace, raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, setCard, setWindowRect, type Workspace, resizeRect, fillScreen, exposeLayout,
+  LAUNCHERS, reviewName, reviewOf, reviewRef, reviewTarget, showInReview, WINDOW_KINDS, WINDOWS, windowStatus, type Artifact, type SpaceWindow,
 } from '../shared/spaces.ts'
 
 const fresh = () => newWorkspace('w1', 'p1', 'GPU training', '#e08a45', 100)
@@ -222,5 +223,56 @@ describe('sizes of a window', () => {
         for (const b of places.slice(at + 1)) expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height + 24 <= b.y || b.y + b.height + 24 <= a.y).toBe(true)
       }
     }
+  })
+})
+
+describe('what every kind of window is', () => {
+  it('each has a name, a size, and what an agent reads and does; the lists are the launchers', () => {
+    for (const kind of WINDOW_KINDS) {
+      const { name, group, size, reads, does } = WINDOWS[kind]
+      expect([name, group, reads, does].every(Boolean) && size.w >= 12 && size.h >= 12).toBe(true)
+    }
+    expect(LAUNCHERS).toEqual(['sessions', 'worktrees', 'artifacts'])
+  })
+  it('says what it is up to', () => {
+    const facts = { running: (id: string) => id !== 'idle', asking: (id: string) => id === 'asks', artifact: (id: string) => (id === 'none' ? undefined : { last: id === 'new' ? null : { ok: id === 'fine' } } as Artifact) }
+    const status = (kind: SpaceWindow['kind'], ref: string | null) => windowStatus({ id: 'x', kind, ref, x: 0, y: 0, w: 20, h: 20 }, facts)
+    expect([status('session', 'asks'), status('session', 'busy'), status('session', 'idle')]).toEqual(['asks', 'working', 'idle'])
+    expect([status('artifact', 'broken'), status('artifact', 'fine'), status('artifact', 'new'), status('artifact', 'none')]).toEqual(['error', 'idle', 'idle', 'idle'])
+    expect(status('usage', null)).toBe('idle')
+  })
+})
+
+describe('a review of a branch or a pull request', () => {
+  it('is understood however it is written, and refused when it can be neither', () => {
+    for (const asked of ['12', '#12', ' pr:12 ', 'https://github.com/acme/app/pull/12', 'https://github.com/acme/app/pull/12/files?w=1']) expect(reviewTarget(asked)).toEqual({ pr: 12 })
+    expect(reviewTarget('feature/x')).toEqual({ branch: 'feature/x', base: null })
+    expect(reviewTarget('branch:12')).toEqual({ branch: '12', base: null })   // a branch that looks like a number, said to be one
+    expect(reviewTarget('main...feature/x')).toEqual({ branch: 'feature/x', base: 'main' })
+    for (const asked of [null, '', '0', '--upload-pack=x', 'two words', 'a..b', 'a...b...c', '...b', 'main...-x', 'a:b', 'a~1', 'x'.repeat(251)]) expect(reviewTarget(asked)).toBeNull()
+  })
+  it('keeps its target in the window, told apart from a checkout', () => {
+    for (const asked of ['#12', 'feature/x', 'main...feature/x', 'branch:12']) {
+      const target = reviewTarget(asked)!
+      expect(reviewOf(reviewRef(target))).toEqual(target)
+      expect(reviewTarget(reviewName(target)) !== null).toBe(true)
+    }
+    expect([reviewOf(null), reviewOf('0b6f-4a')]).toEqual([null, null])
+    expect(['#12', 'a...b', 'b'].map((asked) => reviewName(reviewTarget(asked)!))).toEqual(['#12', 'a...b', 'b'])
+  })
+  it('outlives every checkout, where a checkout\'s own review goes with it', () => {
+    const at = { x: 1, y: 1, w: 20, h: 20 }
+    const base = fresh()
+    const workspace = { ...base, screens: [{ ...base.screens[0], windows: [{ id: 'a', kind: 'review' as const, ref: 'pr:1', ...at }, { id: 'b', kind: 'review' as const, ref: 'gone', ...at }, { id: 'c', kind: 'files' as const, ref: 'pr:1', ...at }] }] }
+    expect(ids(pruneWorkspace(workspace, { sessions: new Set(), artifacts: new Set(), worktrees: new Set() }))).toEqual(['a'])
+  })
+  it('a review window is turned to another, in front; the one that showed it there gives way; no other kind is', () => {
+    const at = { x: 1, y: 1, w: 20, h: 20 }
+    const base = fresh()
+    const workspace = { ...base, screens: [{ ...base.screens[0], windows: [{ id: 'a', kind: 'review' as const, ref: 'w', ...at }, { id: 'b', kind: 'review' as const, ref: 'pr:2', ...at }, { id: 'c', kind: 'board' as const, ref: 'w1', ...at }] }] }
+    expect(showInReview(workspace, 'a', 'pr:2').screens[0].windows).toEqual([{ id: 'c', kind: 'board', ref: 'w1', ...at }, { id: 'a', kind: 'review', ref: 'pr:2', ...at }])
+    expect(ids(showInReview(workspace, 'a', 'pr:3'))).toEqual(['b', 'c', 'a'])
+    expect(showInReview(workspace, 'c', 'pr:3')).toBe(workspace)
+    expect(showInReview(workspace, 'nope', 'pr:3')).toBe(workspace)
   })
 })

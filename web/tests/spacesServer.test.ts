@@ -163,7 +163,7 @@ describe('sessions in a workspace', () => {
       expect(after.screens[0].windows.some((window) => window.kind === 'session' && window.ref === sessionID)).toBe(true)
       await idle(sessionID)
       expect(readFileSync(log, 'utf8')).toContain('You are its manager')
-      expect((await transcript(sessionID)).find((item) => item.role === 'user')!.text).toBe(`What is running?\n\n(I am looking at screen "Screen 1", id ${workspace.screens[0].id}.)`)
+      expect((await transcript(sessionID)).find((item) => item.role === 'user')!.text).toBe(`What is running?\n\n(I am looking at screen "Screen 1", id ${workspace.screens[0].id}. What you make for this goes there.)`)
       const again = await json(await h.post(`/api/workspace/${workspace.id}/ask`, { text: 'And now?' }))
       expect(again.sessionID).toBe(sessionID)
       await idle(sessionID)
@@ -454,7 +454,7 @@ describe('agents driving Spaces', () => {
     const listed2 = await run('list_workspaces', { project: projectID })
     expect(listed2.find((entry: any) => entry.title === 'Research').manager).toBe('Manager · Research')
     expect(listed2.find((entry: any) => entry.title === 'Main').screens[1].windows.find((window: any) => window.kind === 'usage')).toEqual(
-      { id: expect.any(String), kind: 'usage', x: expect.any(Number), y: expect.any(Number), w: expect.any(Number), h: expect.any(Number) })   // shows nothing in particular
+      { id: expect.any(String), kind: 'usage', title: 'Usage', status: 'idle', x: expect.any(Number), y: expect.any(Number), w: expect.any(Number), h: expect.any(Number) })   // shows nothing in particular
     expect((await h.del(`/api/workspace/${created.id}`)).status).toBe(200)
     expect(await run('workspace_board', {})).toContain('Workspace "Main"')   // the only one: no need to name it
     expect(await run('get_settings')).toMatchObject({ spacesMode: false })
@@ -504,6 +504,118 @@ describe('agents driving Spaces', () => {
     await idle(worker.id)
     await h.post(`/api/session/${worker.id}/send`, { text: 'SIDEBAR workspace_board {}' })
     await until(() => transcript(worker.id), (list) => list.some((item) => item.role === 'assistant' && item.text.includes('DID: Workspace "Main"\nTo do')), 'its own board')
+    await idle(worker.id)
+  })
+})
+
+describe('agents and the screens', () => {
+  const main = async () => (await spaces()).workspaces.find((entry) => entry.title === 'Main')!
+  const onScreen = (workspace: Workspace, title: string) => workspace.screens.find((screen) => screen.title === title)!
+  const look = (id: string, screenID: string) => h.post(`/api/workspace/${id}/looking`, { screenID })
+  /** What a session is told when it calls one of the app's tools itself. */
+  const as = async (sessionID: string, tool: string, args: object) => {
+    const before = (await transcript(sessionID)).length
+    await h.post(`/api/session/${sessionID}/send`, { text: `SIDEBAR ${tool} ${JSON.stringify(args)}` })
+    const items = await until(() => transcript(sessionID), (list) => list.slice(before).some((item) => /^(DID|FAILED): /m.test(item.text)), `${tool} to answer`)
+    await idle(sessionID)
+    return items.slice(before).find((item) => /^(DID|FAILED): /m.test(item.text))!.text
+  }
+
+  it('what a session makes lands on the screen its own window is on; "here" is where the person is, and a window is moved there', async () => {
+    const { id } = await main()
+    await expect(run('place_window', { workspace: id, kind: 'tasks', screen: 'here' })).rejects.toThrow('The person has not looked at Main since the app started: name the screen.')
+    expect((await h.post('/api/workspace/nope/looking', { screenID: 'x' })).status).toBe(404)
+    for (const title of ['Work', 'Person']) await op(id, { op: 'add_screen', title })
+    const { session: worker } = await json(await h.post(`/api/workspace/${id}/session`, { title: 'Places things', screenID: onScreen(await main(), 'Work').id }))
+    await look(id, onScreen(await main(), 'Person').id)
+    expect(await as(worker.id, 'add_artifact', { title: 'For Work', content: '# x' })).toContain('DID: ')
+    expect(onScreen(await main(), 'Work').windows.map((window) => window.kind)).toEqual(['session', 'artifact'])
+    // On two screens, and the person at one of them: that one.
+    await op(id, { op: 'place', kind: 'session', ref: worker.id, screenID: onScreen(await main(), 'Person').id })
+    expect(await as(worker.id, 'place_window', { kind: 'usage' })).toContain('"screen":"Person"')
+    // No window of its own: where the person is.
+    expect(await run('place_window', { workspace: id, kind: 'tasks' })).toMatchObject({ screen: 'Person' })
+    expect(await as(worker.id, 'arrange_screen', { action: 'send_window', window: 'For Work' })).toContain('DID: ')
+    const after = await main()
+    expect(onScreen(after, 'Work').windows.map((window) => window.kind)).toEqual(['session'])   // moved, not copied
+    expect(onScreen(after, 'Person').windows.at(-1)!.kind).toBe('artifact')
+    expect(await as(worker.id, 'arrange_screen', { action: 'raise_window', window: 'Tasks' })).toContain('DID: ')
+    expect(onScreen(await main(), 'Person').windows.at(-1)!.kind).toBe('tasks')
+    await run('arrange_screen', { workspace: id, action: 'send_window', window: 'Tasks', screen: 'Work' })
+    expect(await as(worker.id, 'arrange_screen', { action: 'raise_window', window: 'me' })).toContain('DID: ')
+    const listed = (await run('list_workspaces', { project: projectID })).find((entry: any) => entry.id === id).screens
+    expect(listed.map((screen: any) => [screen.title, !!screen.here, !!screen.yours]).slice(-2)).toEqual([['Work', false, false], ['Person', true, false]])
+    expect(await as(worker.id, 'list_workspaces', {})).toContain('"title":"Work","yours":true')
+    // Its window closed everywhere, and the person's screen gone: the first one.
+    for (const screen of (await main()).screens) for (const window of screen.windows.filter((entry) => entry.ref === worker.id)) await op(id, { op: 'close_window', id: window.id })
+    expect((await h.post(`/api/workspace/${id}/looking`, {})).status).toBe(200)
+    await look(id, 'gone')
+    expect(await as(worker.id, 'place_window', { kind: 'usage' })).toContain(`"screen":"${(await main()).screens[0].title}"`)
+  })
+
+  it('a review window for a pull request, a branch or a worktree, with no worktree made, and turned to another', async () => {
+    const { id } = await main()
+    await look(id, onScreen(await main(), 'Person').id)
+    const trees = (await appState()).worktrees.length
+    const opened = await run('open_review', { workspace: id, of: '#7' })
+    expect(opened).toMatchObject({ screen: 'Person', showing: '#7', branch: 'pr-head', base: 'main', title: 'Print seven', files: [{ path: 'src.py', status: 'A', added: 1, removed: 0 }] })
+    expect(await run('open_review', { workspace: id, of: 'feature/one', window: opened.window })).toMatchObject({ window: opened.window, screen: 'Person', showing: 'feature/one', files: [] })
+    expect(onScreen(await main(), 'Person').windows.at(-1)).toMatchObject({ id: opened.window, kind: 'review', ref: 'branch:feature/one' })
+    const apart = await run('open_review', { workspace: id, of: 'main...feature/one', new_screen: 'Reviews' })
+    expect(apart).toMatchObject({ screen: 'Reviews', showing: 'main...feature/one', base: 'main' })
+    expect(await run('open_review', { workspace: id, of: mainID, window: apart.window })).toMatchObject({ window: apart.window, branch: 'main', showing: expect.any(String) })
+    expect((await appState()).worktrees).toHaveLength(trees)
+    const count = (await main()).screens.flatMap((screen) => screen.windows).length
+    await expect(run('open_review', { workspace: id, of: 'nowhere' })).rejects.toThrow('nowhere is not in this repository or on its origin.')
+    await expect(run('open_review', { workspace: id, of: 'two words' })).rejects.toThrow('Say what to review: ')
+    await expect(run('open_review', { workspace: id })).rejects.toThrow('Say what to review: ')
+    await expect(run('open_review', { workspace: id, of: '#7', window: (await main()).screens.flatMap((screen) => screen.windows).find((window) => window.kind === 'board')!.id })).rejects.toThrow('only a review window can show another review')
+    expect((await main()).screens.flatMap((screen) => screen.windows)).toHaveLength(count)   // nothing opened for any of them
+    expect(await run('place_window', { workspace: id, kind: 'review', item: '7', screen: 'Work' })).toMatchObject({ screen: 'Work' })
+    expect(await run('place_window', { workspace: id, kind: 'files', item: mainID, screen: 'Work' })).toMatchObject({ screen: 'Work' })
+    await expect(run('place_window', { workspace: id, kind: 'review' })).rejects.toThrow('Say which worktree')
+    expect((await op(id, { op: 'show_in_review', id: opened.window, ref: 'neither' })).status).toBe(400)
+    expect((await op(id, { op: 'show_in_review', id: opened.window })).status).toBe(400)
+  })
+
+  it('reads what any window shows; a terminal\'s output asks the person first', async () => {
+    const { id } = await main()
+    const read = (window: string) => run('read_window', { workspace: id, window })
+    expect(await run('set_card', { workspace: id, title: 'On the board' })).toBeTruthy()
+    const board = (await main()).screens.flatMap((screen) => screen.windows).find((window) => window.kind === 'board')!
+    expect((await read(board.id)).board).toContain('On the board')
+    const { session: worker } = await json(await h.post(`/api/workspace/${id}/session`, { title: 'Reads things', screenID: onScreen(await main(), 'Work').id }))
+    await as(worker.id, 'workspace_board', {})
+    expect(await read('Reads things')).toMatchObject({ kind: 'session', title: 'Reads things', can: expect.stringContaining('send_message'), items: expect.any(Array) })
+    const screenID = onScreen(await main(), 'Work').id
+    await run('add_artifact', { workspace: id, title: 'Written', content: '# words', screen: 'Work' })
+    expect(await read('Written')).toMatchObject({ kind: 'artifact', shows: '# words' })
+    const counted = await run('add_artifact', { workspace: id, title: 'Counted', command: 'echo 42', screen: 'Work' })
+    expect((await read('Counted')).shows).toBe('')
+    await h.post(`/api/artifact/${counted.id}/run`, {})
+    expect((await read('Counted')).shows.trim()).toBe('42')
+    expect(await read('Review #7')).toMatchObject({ kind: 'review', showing: '#7', files: [{ path: 'src.py' }] })
+    for (const [kind, ref, over] of [['files', mainID, { path: expect.stringContaining('orch-repo-') }], ['prs', null, { shows: 'where to look: list_pull_requests' }]] as const) {
+      const placed = (await op(id, { op: 'place', kind, ref, screenID })).body.workspace as Workspace
+      expect(await read(placed.screens.find((screen) => screen.id === screenID)!.windows.at(-1)!.id)).toMatchObject({ kind, ...over })
+    }
+    await op(id, { op: 'place', kind: 'browser', url: 'http://localhost:4000/', screenID })
+    expect(await read('browser')).toMatchObject({ url: 'http://localhost:4000/' })
+    await op(id, { op: 'place', kind: 'browser', screenID })
+    const blank = onScreen(await main(), 'Work').windows.at(-1)!
+    expect(await read(blank.id)).toMatchObject({ url: null })
+    // The terminal.
+    await h.post(`/api/worktree/${mainID}/terminals`, {})
+    await op(id, { op: 'place', kind: 'terminal', ref: mainID, screenID })
+    const terminal = onScreen(await main(), 'Work').windows.at(-1)!.id
+    expect((await read(terminal)).shells).toEqual([{ title: expect.any(String), text: expect.any(String) }])
+    await h.patch(`/api/session/${worker.id}`, { accessMode: 'edits' })
+    expect(await as(worker.id, 'read_window', { window: 'Written' })).toContain('# words')   // free
+    expect(await as(worker.id, 'read_window', { window: 'no such window' })).toContain('FAILED: ')
+    await h.post(`/api/session/${worker.id}/send`, { text: `SIDEBAR read_window {"window":"${terminal}"}` })
+    await until(() => transcript(worker.id), (list) => list.some((item) => item.role === 'permission' && item.text.includes('read_window')), 'the question about the terminal')
+    expect((await run('list_workspaces', { project: projectID })).find((entry: any) => entry.id === id).screens.flatMap((screen: any) => screen.windows).find((window: any) => window.title === 'Reads things').status).toBe('asks')
+    await h.post(`/api/session/${worker.id}/stop`, {})
     await idle(worker.id)
   })
 })

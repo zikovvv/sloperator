@@ -163,9 +163,21 @@ describe('what the scrollbar marks', () => {
       { range: { startLineNumber: 1, startColumn: 5, endLineNumber: 1, endColumn: 10 } },
       { range: { startLineNumber: 3, startColumn: 3, endLineNumber: 3, endColumn: 3 } },
     ])
-    expect(api.references).toHaveBeenLastCalledWith('/w', '/w/a.py', 9, 0)
+    expect(api.references).toHaveBeenLastCalledWith('/w', '/w/a.py', 9, 0, true)
     expect(await providers.highlights.provideDocumentHighlights(model, { lineNumber: 1, column: 1 })
       .catch(() => 'threw')).toBeDefined()
+    // A review of a branch that is not checked out asks about that branch.
+    const branch = { references: vi.fn(async () => ({ error: null, locations: [] })) }
+    vi.resetModules()
+    const readingAt = vi.fn(() => branch)
+    vi.doMock('../src/lib/api.ts', () => ({ api, readingAt }))
+    const again = await import('../src/lib/lspProviders.ts')
+    again.ensureProviders({ languages: { registerDefinitionProvider: () => {}, registerReferenceProvider: () => {}, registerHoverProvider: () => {},
+      registerDocumentHighlightProvider: (_l: string, p: any) => { providers.highlights = p } } } as any, 'python')
+    again.wireLanguageServers({ current: () => ({ workspace: '/w', path: '/w/a.py', at: 'pr:12' }), navigate: vi.fn(), notice: vi.fn(), toFileLine: (row: number) => row, toRow: (line: number) => line })
+    expect(await providers.highlights.provideDocumentHighlights(model, { lineNumber: 1, column: 1 })).toEqual([])
+    expect(readingAt).toHaveBeenCalledWith('pr:12')
+    expect(branch.references).toHaveBeenCalledWith('/w', '/w/a.py', 0, 0, true)
   })
 })
 

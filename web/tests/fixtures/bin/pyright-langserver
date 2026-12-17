@@ -11,10 +11,14 @@ def read():
     return json.loads(sys.stdin.buffer.read(int(headers["content-length"])))
 def write(msg):
     body = json.dumps(msg).encode(); sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body); sys.stdout.buffer.flush()
+docs = {}
 while True:
     m = read()
     if m is None: break
     method = m.get("method")
+    if method == "textDocument/didOpen": docs[m["params"]["textDocument"]["uri"]] = m["params"]["textDocument"]["text"]
+    if method == "textDocument/didChange": docs[m["params"]["textDocument"]["uri"]] = m["params"]["contentChanges"][0]["text"]
+    if method == "textDocument/didClose": docs.pop(m["params"]["textDocument"]["uri"])
     if method == "initialize":
         # Frames arrive as they please: a junk header block, a split frame, notifications, odd requests.
         sys.stdout.buffer.write(b"X-Junk: yes\r\n\r\n"); sys.stdout.buffer.flush()
@@ -30,6 +34,7 @@ while True:
         if m["params"]["position"]["line"] == 50: write({"jsonrpc":"2.0","id":m["id"],"result":[]})
         elif m["params"]["position"]["line"] == 51: write({"jsonrpc":"2.0","id":m["id"],"error":{"message":"references exploded"}})
         elif m["params"]["position"]["line"] == 52: write({"jsonrpc":"2.0","id":m["id"],"result":None})
+        elif m["params"]["position"]["line"] == 53: write({"jsonrpc":"2.0","id":m["id"],"result":[{"uri":uri.rsplit("/",1)[0]+"/other.py","range":{"start":{"line":line,"character":0}}} for line in (0, 3)]})
         else: write({"jsonrpc":"2.0","id":m["id"],"result":[{"uri":uri,"range":{"start":{"line":2,"character":4}}},{"uri":uri.rsplit("/",1)[0]+"/other.py","range":{"start":{"line":9,"character":0}}}]})
     elif method == "textDocument/definition":
         uri = m["params"]["textDocument"]["uri"]
@@ -41,6 +46,7 @@ while True:
     elif method == "textDocument/hover":
         line = m["params"]["position"]["line"]
         if line == 99: write({"jsonrpc":"2.0","id":m["id"],"result":None})
+        elif line == 94: write({"jsonrpc":"2.0","id":m["id"],"result":{"contents":json.dumps(sorted(docs.values()))}})   # what it was told the open files say
         elif line == 98: write({"jsonrpc":"2.0","id":m["id"],"result":{"contents":"plain text hover"}})
         elif line == 96: write({"jsonrpc":"2.0","id":m["id"],"result":{"contents":{"kind":"markdown"}}})
         elif line == 95: write({"jsonrpc":"2.0","id":m["id"],"error":{"message":"hover exploded"}})

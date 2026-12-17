@@ -4,7 +4,7 @@ import Editor, { DiffEditor, type Monaco } from '@monaco-editor/react'
 import { ContextMenu } from './ContextMenu.tsx'
 import { compose, formatQuote, hunkLines } from '../lib/quote.ts'
 import { copyText } from '../lib/clipboard.ts'
-import { api } from '../lib/api.ts'
+import { api, readingAt } from '../lib/api.ts'
 import { matchChanged } from '../lib/fileRef.ts'
 import { splitTotals } from '../../shared/testPaths.ts'
 import type { DiffFile, PRConversationResult } from '../../shared/types.ts'
@@ -62,6 +62,8 @@ interface Props {
   branch: string | null
   baseBranch: string | null
   isMain: boolean
+  /** A branch or pull request shown straight from git, with `worktreePath` the project's own checkout and `worktreeID` its name. */
+  at?: string
   generation: number
   onAddComment: (comment: ReviewComment) => void
   /** Sends a quoted selection to the open session right away, no composer step. */
@@ -83,10 +85,15 @@ export function describeScope(scope: string, base: string | null): string {
 }
 
 export function ReviewPanel({
-  worktreeID, worktreePath, branch, baseBranch, isMain, generation, onAddComment, onQuote, onCompose = compose, onCollapse, open,
+  worktreeID, worktreePath, branch: ownBranch, baseBranch, isMain, at, generation, onAddComment, onQuote, onCompose = compose, onCollapse, open,
 }: Props) {
   const [state, setState] = useStoredValue<ReviewState>(`orchestrator.review.${worktreeID}`, initialState(isMain))
   const patch = useCallback((changes: Partial<ReviewState>) => setState((current) => ({ ...current, ...changes })), [setState])
+  const git = useMemo(() => (at ? readingAt(at) : api), [at])
+  /** What the branch read from git is called: a pull request's is only known once the server has said. */
+  const [of, setOf] = useState<{ branch: string; title: string | null } | null>(null)
+  const branch = at ? of?.branch ?? null : ownBranch
+  const root = useRef<HTMLDivElement>(null)
   const [files, setFiles] = useState<DiffFile[]>([])
   const [everything, setEverything] = useState<TreeFile[]>([])
   const [commits, setCommits] = useState<any[]>([])
@@ -119,14 +126,15 @@ export function ReviewPanel({
     setLoading(true)
     try {
       const [diff, log] = await Promise.all([
-        api.diff(worktreePath, scope, isMain ? null : baseBranch, 3, commitSHA ?? undefined, fresh || undefined),
-        api.commits(worktreePath, isMain ? null : baseBranch).catch(() => ({ commits: [] })),
+        git.diff(worktreePath, scope, isMain ? null : baseBranch, 3, commitSHA ?? undefined, fresh || undefined),
+        git.commits(worktreePath, isMain ? null : baseBranch).catch(() => ({ commits: [] })),
       ])
       if (mine !== requestRef.current) return
       const changed: DiffFile[] = diff.files ?? []
       setFiles(changed)
       setTurn(diff.turn ?? null)
       setBase(diff.base ?? null)
+      setOf(diff.of ?? null)
       setCommits(log.commits ?? [])
       setState((current) => ({
         ...current,
@@ -140,7 +148,7 @@ export function ReviewPanel({
     } finally {
       if (mine === requestRef.current) { setLoading(false); setDiffKnown(true) }
     }
-  }, [worktreePath, scope, baseBranch, isMain, commitSHA, setState])
+  }, [git, worktreePath, scope, baseBranch, isMain, commitSHA, setState])
 
   // Another worktree starts from nothing: the previous one's diff must not stand in for it while it loads.
   useEffect(() => { setFiles([]); setCommits([]); setTurn(null); setBase(null); setFailure(null); setDiffKnown(false); freshRef.current = true }, [worktreePath])
@@ -149,10 +157,10 @@ export function ReviewPanel({
   // The whole project is only listed when someone is looking at it.
   useEffect(() => {
     if (treeMode !== 'all') return
-    void api.tree(worktreePath, scope, isMain ? null : baseBranch, commitSHA ?? undefined)
+    void git.tree(worktreePath, scope, isMain ? null : baseBranch, commitSHA ?? undefined)
       .then((result) => setEverything(result.files))
       .catch((error) => setNotice((error as Error).message))
-  }, [treeMode, worktreePath, scope, baseBranch, isMain, commitSHA, generation])
+  }, [git, treeMode, worktreePath, scope, baseBranch, isMain, commitSHA, generation])
 
   const [conversations, setConversations] = useState<PRConversationResult | null>(null)
   useEffect(() => {
@@ -182,8 +190,8 @@ export function ReviewPanel({
 
   useEffect(() => {
     if (mode !== 'file' || !viewing) return
-    void api.file(absolute(viewing.path)).then((file) => setFileText(file.text)).catch((error) => { setFileText(''); setNotice((error as Error).message) })
-  }, [mode, viewing, absolute])
+    void git.file(absolute(viewing.path)).then((file) => setFileText(file.text)).catch((error) => { setFileText(''); setNotice((error as Error).message) })
+  }, [git, mode, viewing, absolute])
 
   // The chat asked for a file: a changed one opens in the diff being reviewed, at its line; anything else as a file.
   const lastOpen = useRef<number | null>(null)
@@ -213,10 +221,10 @@ export function ReviewPanel({
   useEffect(() => {
     if (!file) { setSides(null); return }
     const mine = ++sidesRef.current
-    api.diffFile(worktreePath, scope, isMain ? null : baseBranch, file.path, commitSHA ?? undefined)
+    git.diffFile(worktreePath, scope, isMain ? null : baseBranch, file.path, commitSHA ?? undefined)
       .then((text) => { if (mine === sidesRef.current) setSides({ path: file.path, before: text.before ?? '', after: text.after ?? '' }) })
       .catch((error: Error) => { if (mine === sidesRef.current) setFailure(error.message) })
-  }, [file, worktreePath, scope, baseBranch, isMain, commitSHA, generation])
+  }, [git, file, worktreePath, scope, baseBranch, isMain, commitSHA, generation])
   const totals = useMemo(() => splitTotals(files), [files])
   const shownPath = mode === 'file' && viewing ? viewing.path : file?.path ?? null
   const commentLine = draftComment?.path === shownPath ? draftComment : null
@@ -238,14 +246,15 @@ export function ReviewPanel({
   }
 
   // The language servers answer for whatever is on screen; the providers are shared by every editor.
-  const currentRef = useRef({ workspace: worktreePath, path: shownPath ? absolute(shownPath) : worktreePath })
-  currentRef.current = { workspace: worktreePath, path: shownPath ? absolute(shownPath) : worktreePath }
+  const current = { workspace: worktreePath, path: shownPath ? absolute(shownPath) : worktreePath, at }
+  const currentRef = useRef(current)
+  currentRef.current = current
   // Every view shows a whole file, so a rendered row is that line of the file.
   const toFileLine = useCallback((row: number) => row, [])
   const toRow = useCallback((line: number) => line, [])
-  useEffect(() => {
-    wireLanguageServers({ current: () => currentRef.current, toFileLine, toRow, navigate: showFile, notice: setNotice })
-  }, [showFile, toFileLine, toRow])
+  // With several reviews on a screen, they answer for the one under the mouse or the keys.
+  const wire = useCallback(() => wireLanguageServers({ current: () => currentRef.current, toFileLine, toRow, navigate: showFile, notice: setNotice }), [showFile, toFileLine, toRow])
+  useEffect(wire, [wire])
   const threadCount = conversations?.ok ? conversations.threads.length : null
   const openThread = useCallback((path: string, line: number | null) => {
     showFile(absolute(path), line ?? undefined)
@@ -287,6 +296,9 @@ export function ReviewPanel({
   useEffect(() => {
     const onMouse = (event: MouseEvent) => {
       if (event.button !== 3 && event.button !== 4) return
+      // Among windows only the one under the mouse; alone on a page, wherever the mouse is.
+      const over = (event.target as Element).closest?.('[data-testid="review-panel"], .spaces-window')
+      if (over ? !over.contains(root.current) : root.current!.closest('.spaces-window')) return
       event.preventDefault()
       if (event.type !== 'mouseup') return   // act once, on release
       if (event.button === 3) back()
@@ -397,7 +409,7 @@ export function ReviewPanel({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-ink-900" data-testid="review-panel">
+    <div className="flex h-full min-h-0 flex-col bg-ink-900" data-testid="review-panel" ref={root} onPointerEnter={wire} onFocusCapture={wire}>
       <div className="flex items-center gap-1.5 border-b border-ink-800 px-2 py-1.5">
         {onCollapse && (
           <PanelToggle collapsed={false} onClick={onCollapse}
@@ -419,6 +431,7 @@ export function ReviewPanel({
           {shownPath ?? scopeLabel}{mode === 'file' && viewing?.line ? `:${viewing.line}` : ''}
         </span>
         {mode === 'diff' && shownPath && <span className="chip text-[10px]">{scopeLabel}</span>}
+        {at && of && <span className="chip truncate text-[10px] text-ink-400" title={`${of.title ? `${of.title}. ` : ''}Read from git as it is committed on ${of.branch}; nothing is checked out`} data-testid="review-of">{of.title || of.branch}</span>}
         {loading && <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />}
         <span className="ml-auto font-mono text-[11px] text-ok" title="Lines added, every file counted, as GitHub counts them">+{totals.source.added + totals.tests.added}</span>
         <span className="font-mono text-[11px] text-bad" title="Lines removed, every file counted">−{totals.source.removed + totals.tests.removed}</span>
@@ -525,7 +538,7 @@ export function ReviewPanel({
                   else patch({ commitSHA: null, scope: value })
                 }}
               >
-                {SCOPES.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+                {SCOPES.filter((entry) => !at || entry.id === 'branch' || entry.id === 'main').map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
                 {commits.length > 0 && (
                   <optgroup label="Commits">
                     {commits.map((commit) => (

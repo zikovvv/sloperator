@@ -1,11 +1,11 @@
 import type { Monaco } from '@monaco-editor/react'
-import { api } from './api.ts'
+import { api, readingAt } from './api.ts'
 
 export interface Location { path: string; line: number; character: number }
 
 interface Wiring {
   /** The file the editor shows right now; providers outlive components, so they read through this. */
-  current: () => { workspace: string; path: string }
+  current: () => { workspace: string; path: string; /** A branch that is not checked out. */ at?: string }
   /** A diff shows only the hunks, renumbered from 1: these map its rows to real lines and back. */
   toFileLine: (row: number) => number
   toRow: (line: number) => number | null
@@ -21,6 +21,7 @@ let wiring: Wiring | null = null
 /** Every editor shares one set of providers per language; the wiring says which file is open. */
 export function wireLanguageServers(next: Wiring) { wiring = next }
 
+const reading = (at?: string) => (at ? readingAt(at) : api)
 const inModel = (location: Location, path: string) => location.path === path
 
 /**
@@ -37,8 +38,8 @@ export function ensureProviders(monaco: Monaco, language: string) {
   monaco.languages.registerDefinitionProvider(language, {
     provideDefinition: async (model, at) => {
       if (!wiring) return []
-      const { workspace, path } = wiring.current()
-      const result = await api.definition(workspace, path, wiring.toFileLine(at.lineNumber) - 1, at.column - 1)
+      const { workspace, path, at: branch } = wiring.current()
+      const result = await reading(branch).definition(workspace, path, wiring.toFileLine(at.lineNumber) - 1, at.column - 1)
       if (result.error) wiring.notice(result.error)
       const target = result.locations[0]
       if (!target) return []
@@ -51,8 +52,8 @@ export function ensureProviders(monaco: Monaco, language: string) {
   monaco.languages.registerReferenceProvider(language, {
     provideReferences: async (model, at) => {
       if (!wiring) return []
-      const { workspace, path } = wiring.current()
-      const result = await api.references(workspace, path, wiring.toFileLine(at.lineNumber) - 1, at.column - 1)
+      const { workspace, path, at: branch } = wiring.current()
+      const result = await reading(branch).references(workspace, path, wiring.toFileLine(at.lineNumber) - 1, at.column - 1)
       if (result.error) wiring.notice(result.error)
       const shown = result.locations.filter((location) => inModel(location, path) && wiring!.toRow(location.line) !== null)
       const elsewhere = result.locations.filter((location) => !shown.includes(location))
@@ -68,8 +69,8 @@ export function ensureProviders(monaco: Monaco, language: string) {
   monaco.languages.registerDocumentHighlightProvider(language, {
     provideDocumentHighlights: async (model, at) => {
       if (!wiring) return []
-      const { workspace, path } = wiring.current()
-      const result = await api.references(workspace, path, wiring.toFileLine(at.lineNumber) - 1, at.column - 1)
+      const { workspace, path, at: branch } = wiring.current()
+      const result = await reading(branch).references(workspace, path, wiring.toFileLine(at.lineNumber) - 1, at.column - 1, true)
       const here: Array<{ range: ReturnType<typeof position> }> = []
       for (const location of result.locations) {
         if (!inModel(location, path)) continue
@@ -86,8 +87,8 @@ export function ensureProviders(monaco: Monaco, language: string) {
   monaco.languages.registerHoverProvider(language, {
     provideHover: async (_model, at) => {
       if (!wiring) return null
-      const { workspace, path } = wiring.current()
-      const result = await api.hover(workspace, path, wiring.toFileLine(at.lineNumber) - 1, at.column - 1)
+      const { workspace, path, at: branch } = wiring.current()
+      const result = await reading(branch).hover(workspace, path, wiring.toFileLine(at.lineNumber) - 1, at.column - 1)
       return result.text ? { contents: [{ value: result.text }] } : null
     },
   })

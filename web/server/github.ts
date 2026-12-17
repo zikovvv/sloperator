@@ -24,6 +24,17 @@ export async function pullRequestBase(projectPath: string, number: number): Prom
   }
 }
 
+/** What a pull request's branches are called; null when GitHub cannot say. */
+export interface PullRequestNames { headRefName: string; baseRefName: string; title: string }
+export async function pullRequestNames(projectPath: string, number: number): Promise<PullRequestNames | null> {
+  try {
+    const { headRefName, baseRefName, title } = JSON.parse(await gh(projectPath, ['pr', 'view', String(number), '--json', 'headRefName,baseRefName,title'], 15_000))
+    return headRefName && baseRefName ? { headRefName, baseRefName, title: String(title ?? '') } : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * The base of the open pull request a branch belongs to, from a listing already in hand. A PR
  * checked out for review lives on `orch/pr-<number>`; one checked out by name is its own head.
@@ -35,10 +46,10 @@ export function pullRequestBaseFor(branch: string | null, prs: PullRequest[]): s
   return pr?.baseRefName || null
 }
 
-async function gh(cwd: string, args: string[]): Promise<string> {
+async function gh(cwd: string, args: string[], timeout = 0): Promise<string> {
   // ENOENT from execFile is ambiguous between a missing binary and a missing cwd.
   if (!existsSync(cwd)) throw new Error(`Project folder is missing: ${cwd}`)
-  const { stdout } = await run(binary('gh'), args, { cwd, env: agentEnv(), maxBuffer: 32 * 1024 * 1024 })
+  const { stdout } = await run(binary('gh'), args, { cwd, env: agentEnv(), maxBuffer: 32 * 1024 * 1024, timeout })
   return stdout
 }
 

@@ -21,7 +21,8 @@ async function mount(handlers: Record<string, any> = {}) {
   const calls: Array<[string, any[]]> = []
   const api = new Proxy({}, { get: (_t, key: string) => (...args: any[]) => { calls.push([key, args]); return handlers[key] ? handlers[key](...args) : Promise.resolve({}) } })
   vi.doMock('../../src/lib/api.ts', () => ({ api }))
-  const { WindowThumb, plainOutput } = await import('../../src/components/spaces/WindowThumb.tsx')
+  const { WindowThumb } = await import('../../src/components/spaces/WindowThumb.tsx')
+  const { plainOutput } = await import('../../shared/terminalText.ts')
   const { changeStreamed } = await import('../../src/lib/transcript.ts')
   return { calls, WindowThumb, plainOutput, changeStreamed }
 }

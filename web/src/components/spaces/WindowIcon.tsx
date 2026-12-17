@@ -1,11 +1,11 @@
 import { memo, type ReactNode } from 'react'
+import type { WindowKind, WindowStatus } from '../../../shared/spaces.ts'
 
-/** What a window is up to, as a colour on its icon. */
-export type WindowStatus = 'working' | 'asks' | 'done' | 'error' | 'idle'
+export type { WindowStatus }
 const SAYS: Record<WindowStatus, string> = { working: 'working', asks: 'needs you', done: 'done', error: 'failed', idle: '' }
 
 /** One drawing and one colour for each kind of window, on a 24 grid: told apart by shape first, by colour second. */
-const KINDS: Record<string, { color: string; name: string; draw: ReactNode }> = {
+const KINDS: Record<WindowKind | 'worker' | 'manager' | 'watcher' | 'git' | 'settings', { color: string; name: string; draw: ReactNode }> = {
   session: { color: '#e08a45', name: 'Session', draw: <path d="M4 5h16v11H11l-5 4v-4H4z" /> },
   worker: { color: '#e08a45', name: 'Session', draw: <path d="M4 5h16v11H11l-5 4v-4H4z" /> },
   manager: { color: '#f2c14e', name: 'Manager', draw: <path d="M3 8l5 4 4-7 4 7 5-4-2 11H5z" /> },
@@ -27,7 +27,7 @@ const KINDS: Record<string, { color: string; name: string; draw: ReactNode }> = 
 }
 
 export const WindowIcon = memo(function WindowIcon({ kind, status = 'idle', size = 16 }: { kind: string; status?: WindowStatus; size?: number }) {
-  const { color, name, draw } = KINDS[kind] ?? KINDS.tasks
+  const { color, name, draw } = KINDS[kind as keyof typeof KINDS] ?? KINDS.tasks
   return (
     <span className="spaces-icon" data-kind={kind} data-status={status} style={{ ['--icon' as string]: color, width: size, height: size }} title={SAYS[status] ? `${name}, ${SAYS[status]}` : name}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{draw}</svg>

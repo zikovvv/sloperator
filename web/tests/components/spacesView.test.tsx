@@ -63,10 +63,10 @@ async function mount(over: Record<string, any> = {}, impl: Record<string, any> =
     <div data-testid="chat">{props.session.title}<span data-testid="pictures">{props.resolveImage('shot.png')} {props.resolveImage('/abs.png')}</span><button onClick={() => props.onOpenFile('a.py')}>open-file</button><button onClick={props.onContinue}>continue</button>
       <button onClick={() => { props.onRemoveComment('x'); props.onClearComments() }}>comments</button></div>) }))
   vi.doMock('../../src/components/ReviewPanel.tsx', () => ({ ReviewPanel: (props: any) => (
-    <div data-testid="review" data-generation={props.generation}><button onClick={() => props.onQuote('> quoted')}>quote</button><button onClick={() => props.onCompose('> composed')}>compose</button>
+    <div data-testid="review" data-generation={props.generation} data-at={props.at} data-path={props.worktreePath}><button onClick={() => props.onQuote('> quoted')}>quote</button><button onClick={() => props.onCompose('> composed')}>compose</button>
       <button onClick={() => props.onAddComment({ id: 'c', file: 'a.py', line: 3, snippet: 'x = 1', body: 'why?' })}>comment</button></div>) }))
   vi.doMock('../../src/components/TerminalDrawer.tsx', () => ({ TerminalDrawer: (props: any) => <div data-testid="terminal"><button onClick={props.onClose}>close-terminal</button></div> }))
-  vi.doMock('../../src/components/PullRequests.tsx', () => ({ PullRequestsTab: (props: any) => <div data-testid="prs"><button onClick={() => props.onOpenSession('s3')}>pr-session</button></div> }))
+  vi.doMock('../../src/components/PullRequests.tsx', () => ({ PullRequestsTab: (props: any) => <div data-testid="prs"><button onClick={() => props.onOpenSession('s3')}>pr-session</button><button onClick={() => props.onReview(12)}>pr-changes</button></div> }))
   vi.doMock('../../src/components/Tabs.tsx', () => ({ UsageTab: () => <div data-testid="usage" /> }))
   vi.doMock('../../src/components/TasksTab.tsx', () => ({ TasksTab: (props: any) => (
     <div data-testid="tasks"><button onClick={() => props.onOpenSession('s1')}>task-session</button><button onClick={() => props.onStopSession('s1')}>task-stop</button></div>) }))
@@ -172,6 +172,33 @@ describe('Spaces', () => {
     cleanup(); vi.resetModules()
     await mount({ asking: new Set(['m']) })
     expect(screen.getByRole('button', { name: 'Needs you' })).toBeTruthy()
+  })
+
+  it('a review of a branch or pull request reads the project\'s git, is titled by it, and its quotes say where they are from', async () => {
+    const at = (windows: SpaceWindow[]) => ({ storeWorkspaces: [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows }] })] })
+    const { calls } = await mount(at([win('r1', 'review', 'pr:12'), win('r2', 'review', 'branch:main...topic'), win('mw', 'session', 'm'), win('prs', 'prs', null)]))
+    expect(screen.getAllByTestId('review').map((element) => [element.dataset.at, element.dataset.path])).toEqual([['pr:12', '/acme'], ['branch:main...topic', '/acme']])
+    for (const title of ['Review · #12', 'Review · main...topic']) expect(screen.getAllByText(title).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getAllByText('quote')[0])
+    fireEvent.click(screen.getAllByText('comment')[1])
+    expect(quotes).toEqual([{ text: 'From pull request #12, read from git:\n> quoted', sessionID: 'm' },
+      { text: 'From branch main...topic, read from git:\n> [a.py:3]\n> x = 1\n\nwhy?\n', sessionID: 'm' }])
+    fireEvent.click(screen.getByText('pr-changes'))
+    expect(ops(calls)).toEqual([{ op: 'place', kind: 'review', ref: 'pr:12', screenID: 'sc1' }])
+  })
+
+  it('says which screen the person is at: on arriving, on switching, and when the page is used again', async () => {
+    const { calls, view, props, SpacesView } = await mount()
+    const said = () => calls.filter(([name]) => name === 'lookingAt').map(([, args]) => args)
+    expect(said()).toEqual([['ws', 'sc1']])
+    alt({ key: 'ArrowRight' })
+    expect(said().at(-1)).toEqual(['ws', 'sc2'])
+    fireEvent(window, new Event('focus'))
+    expect(said()).toHaveLength(3)
+    view.rerender(<SpacesView {...props} connected={false} />)   // the app is away: told again once it is back
+    expect(said()).toHaveLength(3)
+    view.rerender(<SpacesView {...props} connected />)
+    await waitFor(() => expect(said()).toHaveLength(4))
   })
 
   it('a review quotes into a session of its checkout on the screen, else the manager, else says where to look', async () => {
@@ -455,7 +482,7 @@ describe('Spaces', () => {
     expect(screen.queryByRole('dialog', { name: 'New artifact' })).toBeNull()
     const trees = screen.getAllByTestId('window').find((element) => element.dataset.kind === 'worktrees')!
     expect(within(trees).getAllByText(/acme|Runs/).length).toBe(2)   // not the archived one
-    fireEvent.click(within(trees).getAllByRole('button', { name: 'Review' })[1])
+    fireEvent.click(within(trees).getAllByRole('button', { name: 'Review' })[2])   // the first is for any branch
     fireEvent.change(screen.getAllByLabelText('Address')[0], { target: { value: 'localhost:4000' } })
     fireEvent.submit((screen.getAllByLabelText('Address')[0] as HTMLInputElement).form!)
     expect(ops(calls)).toEqual([

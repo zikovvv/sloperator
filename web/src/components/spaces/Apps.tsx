@@ -1,16 +1,29 @@
 import { useEffect, useState } from 'react'
-import { pageAddress, type Artifact } from '../../../shared/spaces.ts'
-import type { Worktree } from '../../../shared/types.ts'
+import { pageAddress, reviewRef, reviewTarget, type Artifact } from '../../../shared/spaces.ts'
+import type { Project, Worktree } from '../../../shared/types.ts'
 import { api } from '../../lib/api.ts'
 import { languageOf } from '../../lib/highlight.ts'
 import { useKeptValue } from '../../lib/resizable.ts'
-import { reportError } from '../../lib/toast.ts'
+import { reportError, toast } from '../../lib/toast.ts'
 import { CodeBlock, Markdown } from '../Markdown.tsx'
 
 /** Every checkout of the project, and what can be opened on each. */
-export function WorktreesApp({ worktrees, onOpen }: { worktrees: Worktree[]; onOpen: (kind: 'review' | 'terminal' | 'files', worktreeID: string) => void }) {
+export function WorktreesApp({ project, worktrees, onOpen }: { project: Project; worktrees: Worktree[]; onOpen: (kind: 'review' | 'terminal' | 'files', worktreeID: string) => void }) {
+  const [asked, setAsked] = useState('')
+  const [branches, setBranches] = useState<string[] | null>(null)
+  const review = () => {
+    const target = reviewTarget(asked)
+    if (target) onOpen('review', reviewRef(target))
+    else toast('Give a branch, base...branch, or a pull request as #12.', 'info')
+  }
   return (
     <div className="spaces-app" data-scroll>
+      <form className="spaces-picker-row" onSubmit={(event) => { event.preventDefault(); review() }}>
+        <input className="field flex-1 py-1 text-[12px]" aria-label="Branch or pull request" placeholder="A branch or #12: no worktree needed" list={`branches-${project.id}`} value={asked}
+               onFocus={() => { if (!branches) void api.branches(project.path).then((reply) => setBranches(reply.branches), reportError) }} onChange={(event) => setAsked(event.target.value)} />
+        <datalist id={`branches-${project.id}`}>{branches?.map((branch) => <option key={branch} value={branch} />)}</datalist>
+        <button type="submit" disabled={!asked.trim()}>Review</button>
+      </form>
       {worktrees.map((worktree) => (
         <div key={worktree.id} className="spaces-picker-row">
           <span className="truncate">{worktree.name}<small>{worktree.branch}</small></span>

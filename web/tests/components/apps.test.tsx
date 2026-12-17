@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dockOf } from '../../shared/spaces.ts'
 
@@ -11,11 +11,26 @@ const heard = () => { const said: string[] = []; window.addEventListener('orches
 
 describe('the apps of the dock', () => {
   it('worktrees: each with its review, terminal and files', async () => {
+    const branches = vi.fn(async () => ({ branches: ['main', 'feature/x'], defaultBranch: 'main' }))
+    vi.doMock('../../src/lib/api.ts', () => ({ api: { branches } }))
+    const said = heard()
     const { WorktreesApp } = await import('../../src/components/spaces/Apps.tsx')
     const onOpen = vi.fn()
-    render(<WorktreesApp worktrees={[worktree('main'), worktree('fix')]} onOpen={onOpen} />)
-    for (const [name, kind] of [['Review', 'review'], ['Terminal', 'terminal'], ['Files', 'files']]) fireEvent.click(screen.getAllByRole('button', { name })[1])
+    const { container } = render(<WorktreesApp project={{ id: 'p', path: '/repo' } as any} worktrees={[worktree('main'), worktree('fix')]} onOpen={onOpen} />)
+    const rows = container.querySelectorAll('div.spaces-picker-row')
+    for (const name of ['Review', 'Terminal', 'Files']) fireEvent.click(within(rows[1] as HTMLElement).getByRole('button', { name }))
     expect(onOpen.mock.calls).toEqual([['review', 'fix'], ['terminal', 'fix'], ['files', 'fix']])
+    // Any branch or pull request, with no worktree of it: typed, with the branches there are offered once asked for.
+    const box = screen.getByLabelText('Branch or pull request')
+    expect(branches).not.toHaveBeenCalled()
+    fireEvent.focus(box); fireEvent.blur(box)
+    await waitFor(() => expect([...container.querySelectorAll('datalist option')].map((option) => option.getAttribute('value'))).toEqual(['main', 'feature/x']))
+    fireEvent.focus(box)
+    expect(branches.mock.calls).toEqual([['/repo']])
+    const ask = (value: string) => { fireEvent.change(box, { target: { value } }); fireEvent.submit(container.querySelector('form')!) }
+    ask(' #12 '); ask('main...feature/x'); ask('not a branch')
+    expect(onOpen.mock.calls.slice(3)).toEqual([['review', 'pr:12'], ['review', 'branch:main...feature/x']])
+    expect(said).toEqual(['Give a branch, base...branch, or a pull request as #12.'])
   })
 
   it('artifacts: shown by a click, made from the first row, and said when there are none', async () => {

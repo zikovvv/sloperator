@@ -15,13 +15,13 @@ export interface GitResult {
 }
 
 /** Never throws: callers that only want output can ignore the rest. */
-export async function gitResult(repo: string, args: string[]): Promise<GitResult> {
+export async function gitResult(repo: string, args: string[], timeout = 0): Promise<GitResult> {
   try {
     // quotePath=false: git would otherwise octal-escape every non-ASCII path in diff
     // headers, status and ls-files, and nothing downstream could open the file.
     const { stdout, stderr } = await run('/usr/bin/git', ['-C', repo, '-c', 'core.quotePath=false', ...args], {
       maxBuffer: 64 * 1024 * 1024,
-      encoding: 'utf8',
+      encoding: 'utf8', timeout,
     })
     return { ok: true, stdout, stderr }
   } catch (error) {
@@ -129,6 +129,7 @@ export async function resolveRef(repo: string, name: string): Promise<string> {
 
 /** Brings origin's copy of a branch (or all of them) up to date; a machine that cannot reach it keeps what it has. */
 export async function fetchBranch(repo: string, name?: string): Promise<void> {
+  if (name?.startsWith('-')) return   // git would read it as an option
   try {
     await run('/usr/bin/git', ['-C', repo, 'fetch', '--quiet', 'origin', ...(name ? [name] : [])], { encoding: 'utf8', timeout: 15_000 })
   } catch { /* offline, or no such branch on origin */ }
@@ -215,9 +216,11 @@ export interface CommitInfo {
   relativeDate: string
 }
 
-export async function commits(repo: string, base?: string | null, limit = 100): Promise<CommitInfo[]> {
+/** `range`: the commits from one to another, when the checkout's own branch is not what is asked about. */
+export async function commits(repo: string, base?: string | null, limit = 100, range?: { from: string; head: string }): Promise<CommitInfo[]> {
   const args = ['log', '--format=%H%x1f%h%x1f%s%x1f%an%x1f%ar', '-n', String(limit)]
-  if (base) {
+  if (range) args.push(`${range.from}..${range.head}`)
+  else if (base) {
     const merge = await mergeBase(repo, await resolveRef(repo, base))
     if (merge) args.push(`${merge}..HEAD`)
   }

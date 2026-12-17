@@ -69,13 +69,14 @@ const mount = async (impl: Record<string, any> = {}, props: Record<string, any> 
     conversations: vi.fn(async () => ({ ok: false, message: 'no gh' })), ...impl,
   }
   api.file = impl.file ?? vi.fn(async () => ({ text: 'def x(): pass' }))
-  vi.doMock('../../src/lib/api.ts', () => ({ api }))
+  const readingAt = vi.fn((_at: string) => api)
+  vi.doMock('../../src/lib/api.ts', () => ({ api, readingAt }))
   const { ReviewPanel } = await import('../../src/components/ReviewPanel.tsx')
   const onAddComment = vi.fn(); const onQuote = vi.fn(); const onCollapse = vi.fn()
   const view = render(<ReviewPanel worktreeID="w1" worktreePath="/w" branch="orch/x" baseBranch="main" isMain={false} generation={1}
                                    onAddComment={onAddComment} onQuote={onQuote} onCollapse={onCollapse} {...props} />)
   await waitFor(() => expect(api.diff).toHaveBeenCalled())
-  return { api, onAddComment, onQuote, onCollapse, ...view }
+  return { api, readingAt, onAddComment, onQuote, onCollapse, ...view }
 }
 const openSidebar = () => fireEvent.click(screen.getByRole('button', { name: 'Files and settings' }))
 const files = () => screen.getAllByTestId('tree-file').map((el) => el.textContent)
@@ -1010,5 +1011,48 @@ describe('long lines and the gutter', () => {
     expect(screen.queryByText('stale failure')).toBeNull()
     fail['src/b.py'](new Error('git show exploded'))
     await waitFor(() => expect(screen.getByText('git show exploded')).toBeTruthy())
+  })
+})
+
+describe('a review of a branch or pull request that is not checked out', () => {
+  const of = { branch: 'topic', title: 'Add topics' }
+  it('reads it from git, says what it is, and offers only what a branch has', async () => {
+    const conversations = vi.fn(async () => ({ ok: true, number: 12, headSHA: 'h', threads: [] }))
+    const { readingAt, api } = await mount({ diff: vi.fn(async () => ({ ...diff, base: 'main', of })), conversations }, { worktreeID: 'pr:12', worktreePath: '/repo', branch: null, baseBranch: null, at: 'pr:12' })
+    expect(readingAt).toHaveBeenCalledWith('pr:12')
+    expect(api.diff.mock.calls[0].slice(0, 3)).toEqual(['/repo', 'branch', null])
+    expect((await screen.findByTestId('review-of')).textContent).toBe('Add topics')
+    openSidebar()
+    expect([...(screen.getByLabelText('What to compare') as HTMLSelectElement).options].map((option) => option.value)).toEqual(['branch', 'main', 'sha:abc123'])
+    fireEvent.click(screen.getByRole('button', { name: /Conversations/ }))
+    await waitFor(() => expect(conversations).toHaveBeenCalledWith('/repo', 'topic'))   // the name GitHub knows it by
+    await waitFor(() => expect(screen.getByText('No comments on #12 yet.')).toBeTruthy())
+  })
+  it('is called by its branch when it has no title', async () => {
+    await mount({ diff: vi.fn(async () => ({ ...diff, of: { branch: 'topic', title: null } })) }, { at: 'branch:topic', branch: null })
+    expect((await screen.findByTestId('review-of')).textContent).toBe('topic')
+    expect(screen.getByTestId('review-of').title).toBe('Read from git as it is committed on topic; nothing is checked out')
+  })
+  it('with two on a screen, definitions answer for the one under the mouse, and its side buttons walk only its own trail', async () => {
+    const first = await mount({}, { worktreeID: 'pr:1', worktreePath: '/one', at: 'pr:1' })
+    const { ReviewPanel } = await import('../../src/components/ReviewPanel.tsx')
+    render(<ReviewPanel worktreeID="pr:2" worktreePath="/two" branch={null} baseBranch={null} isMain={false} at="pr:2" generation={1} onAddComment={vi.fn()} onQuote={vi.fn()} />)
+    const panels = screen.getAllByTestId('review-panel')
+    await waitFor(() => expect(screen.getAllByTestId('diff')).toHaveLength(2))
+    await providers.hover.provideHover(null, { lineNumber: 1, column: 1 })
+    expect(first.api.hover.mock.calls.at(-1)).toEqual(['/two', '/two/src/deep/a.py', 0, 0])   // mounted last
+    fireEvent.pointerEnter(panels[0])
+    await providers.hover.provideHover(null, { lineNumber: 1, column: 1 })
+    expect(first.api.hover.mock.calls.at(-1)).toEqual(['/one', '/one/src/deep/a.py', 0, 0])
+    // Each goes to a file, then the mouse's back button is pressed over the first.
+    for (const panel of panels) {
+      fireEvent.click(within(panel).getByRole('button', { name: 'Files and settings' }))
+      fireEvent.click(within(panel).getByRole('button', { name: 'All files' }))
+      fireEvent.click(await within(panel).findByText('README.md'))
+      await within(panel).findByRole('button', { name: 'Back' })
+    }
+    fireEvent(panels[0], new MouseEvent('mouseup', { button: 3, bubbles: true, cancelable: true }))
+    expect(within(panels[0]).queryByRole('button', { name: 'Back' })).toBeNull()
+    expect(within(panels[1]).getByRole('button', { name: 'Back' })).toBeTruthy()
   })
 })
