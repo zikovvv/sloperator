@@ -778,7 +778,7 @@ describe('the map', () => {
 describe('Spaces', () => {
   const spacesOn = async () => ({ ...(await tabDefaults.settings()), spacesMode: true, mapMode: true })
   const workspace = { id: 'ws', projectID: 'p', title: 'Main', color: '#e08a45', managerID: null, createdAt: 1, cards: [],
-                      screens: [{ id: 'sc1', title: 'Screen 1', windows: [{ id: 'win', kind: 'session', ref: 's1', x: 1, y: 1, w: 30, h: 30 }] }] }
+                      screens: [{ id: 'sc1', title: 'Screen 1', windows: [{ id: 'win', kind: 'session', ref: 's1', x: 1, y: 1, w: 30, h: 30 }, { id: 'doc', kind: 'document', ref: 'w:notes.md', x: 40, y: 1, w: 30, h: 30 }] }] }
   const spacesStore = () => ({ ...baseStore(), boards: {}, asking: new Set<string>(), workspaces: {}, artifacts: {} })
 
   it('wins over the map: workspaces, a session in the full window and back, Settings and a new project', async () => {
@@ -798,6 +798,10 @@ describe('Spaces', () => {
     // A file named in the window's chat opens in the full view's review, at that file.
     fireEvent.click(await screen.findByText('the file'))
     await waitFor(() => expect(screen.getByTestId('open').textContent).toBe('/acme/a.py'))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('map-window')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }))   // a document's file, in the review of its checkout
+    await waitFor(() => expect(screen.getByTestId('open').textContent).toBe('/acme/notes.md'))
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByTestId('map-window')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Full view' }))

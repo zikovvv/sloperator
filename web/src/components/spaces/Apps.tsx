@@ -1,3 +1,5 @@
+import { isMarkdown } from '../../../shared/documents.ts'
+import { DocumentView, useLiveFile } from '../DocumentView.tsx'
 import { useEffect, useState } from 'react'
 import { pageAddress, reviewRef, reviewTarget, type Artifact } from '../../../shared/spaces.ts'
 import type { Project, Worktree } from '../../../shared/types.ts'
@@ -5,7 +7,7 @@ import { api } from '../../lib/api.ts'
 import { languageOf } from '../../lib/highlight.ts'
 import { useKeptValue } from '../../lib/resizable.ts'
 import { reportError, toast } from '../../lib/toast.ts'
-import { CodeBlock, Markdown } from '../Markdown.tsx'
+import { CodeBlock } from '../Markdown.tsx'
 
 /** Every checkout of the project, and what can be opened on each. */
 export function WorktreesApp({ project, worktrees, onOpen }: { project: Project; worktrees: Worktree[]; onOpen: (kind: 'review' | 'terminal' | 'files', worktreeID: string) => void }) {
@@ -49,27 +51,19 @@ export function ArtifactsApp({ artifacts, onShow, onNew }: { artifacts: Artifact
 
 const SHOWN = 400
 /** The files of a checkout and what is in the one picked: markdown as a page, the rest as code. */
-export function FilesApp({ worktree }: { worktree: Worktree }) {
+export function FilesApp({ worktree, onWindow }: { worktree: Worktree; onWindow: (path: string) => void }) {
   const [files, setFiles] = useState<string[] | null>(null)
   const [filter, setFilter] = useKeptValue(`files.filter.${worktree.id}`, '')
   const [open, setOpen] = useKeptValue<string | null>(`files.open.${worktree.id}`, null)
-  const [text, setText] = useState<{ path: string; text: string } | null>(null)
   const [source, setSource] = useState(false)
   useEffect(() => {
     let live = true
     void api.tree(worktree.path, 'uncommitted').then((reply) => { if (live) setFiles(reply.files.map((file) => file.path)) }).catch(reportError)
     return () => { live = false }
   }, [worktree.path])
-  useEffect(() => {
-    if (!open) return
-    let live = true
-    void api.file(`${worktree.path}/${open}`).then((reply) => { if (live) setText({ path: open, text: reply.text }) }).catch(reportError)
-    return () => { live = false }
-  }, [worktree.path, open])
 
   const wanted = filter.trim().toLowerCase()
   const found = (files ?? []).filter((path) => path.toLowerCase().includes(wanted))
-  const markdown = !!open && /\.(md|markdown)$/i.test(open)
   return (
     <div className="spaces-files">
       <div className="spaces-files-list">
@@ -84,15 +78,39 @@ export function FilesApp({ worktree }: { worktree: Worktree }) {
       </div>
       <div className="spaces-files-view" data-scroll>
         {!open && <p className="p-4 text-ink-500">Pick a file on the left.</p>}
-        {open && text?.path === open && (
-          <>
-            <div className="spaces-artifact-bar">
-              <span className="truncate font-mono">{open}</span>
-              {markdown && <button className="chip-button ml-auto" aria-pressed={source} onClick={() => setSource(!source)}>{source ? 'Preview' : 'Source'}</button>}
-            </div>
-            {markdown && !source ? <div className="p-3"><Markdown text={text.text} /></div> : <CodeBlock text={text.text} language={languageOf(open.split('.').pop())} />}
-          </>)}
+        {open && <OpenFile key={open} worktree={worktree} path={open} source={source} onSource={() => setSource(!source)} onOpen={(path) => { setOpen(path); setSource(false) }} onWindow={() => onWindow(open)} />}
       </div>
+    </div>)
+}
+
+/** The file picked: markdown as a page that follows the file, the rest as code. */
+function OpenFile({ worktree, path, source, onSource, onOpen, onWindow }: { worktree: Worktree; path: string; source: boolean; onSource: () => void; onOpen: (path: string) => void; onWindow: () => void }) {
+  const { text, failure } = useLiveFile(`${worktree.path}/${path}`, isMarkdown(path))
+  const markdown = isMarkdown(path)
+  return (
+    <>
+      <div className="spaces-artifact-bar">
+        <span className="truncate font-mono">{path}</span>
+        {markdown && <button className="chip-button ml-auto" aria-pressed={source} onClick={onSource}>{source ? 'Preview' : 'Source'}</button>}
+        {markdown && <button className="chip-button" onClick={onWindow} title="A window of its own, which follows the file">As a window</button>}
+      </div>
+      {failure && <p className="spaces-artifact-error">{failure}</p>}
+      {text !== null && (markdown && !source ? <DocumentView text={text} path={path} root={worktree.path} onOpen={onOpen} placeKey={`orchestrator.fileAt.${worktree.id}.${path}`} /> : <CodeBlock text={text} language={languageOf(path.split('.').pop())} />)}
+    </>)
+}
+
+/** One markdown file in a window of its own, as it is now. */
+export function DocumentApp({ worktree, path, live, onOpen, onSource }: { worktree: Worktree; path: string; live: boolean; onOpen: (path: string) => void; onSource: () => void }) {
+  const { text, failure } = useLiveFile(`${worktree.path}/${path}`, live)
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="spaces-artifact-bar">
+        <span className="truncate font-mono" title={`${worktree.path}/${path}`}>{path}</span>
+        {!worktree.isMain && <span className="chip truncate">{worktree.name}</span>}
+        <button className="chip-button ml-auto shrink-0" onClick={onSource} title="Open the file in the review of its checkout">Source</button>
+      </div>
+      {failure && <p className="spaces-artifact-error">{failure}</p>}
+      {text !== null && <DocumentView text={text} path={path} root={worktree.path} onOpen={onOpen} placeKey={`orchestrator.documentAt.${worktree.id}.${path}`} />}
     </div>)
 }
 

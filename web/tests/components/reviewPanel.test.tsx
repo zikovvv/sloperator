@@ -34,6 +34,8 @@ const placing = () => ({
   onDidChangeModelContent: (run: () => void) => { place.content = run; return { dispose: () => { place.disposed += 1 } } },
 })
 const sideEditors = { original: { updateOptions: vi.fn() }, modified: { updateOptions: vi.fn() } }
+/** The two texts of the diff on screen. */
+const texts = { original: { dispose: vi.fn() }, modified: { dispose: vi.fn() } }
 const providers: Record<string, any> = {}
 const wiring = { registerDefinitionProvider: vi.fn((_l: string, p: any) => { providers.definition = p }),
   registerReferenceProvider: vi.fn((_l: string, p: any) => { providers.references = p }),
@@ -47,7 +49,7 @@ beforeEach(() => {
     DiffEditor: ({ onMount, beforeMount, options, original, modified }: any) => {
       beforeMount?.({ languages: wiring }); diffOptions = options; diffProps = { original, modified }
       // Tests hand in the modified editor they need; both sides also take the gutter options.
-      mounted = (stub: any) => onMount({ ...stub,
+      mounted = (stub: any) => onMount({ getModel: () => texts, ...stub,
         onDidUpdateDiff: (run: () => void) => { place.updated = run; return { dispose: () => { place.disposed += 1 } } },
         getOriginalEditor: () => Object.assign(stub.getOriginalEditor?.() ?? {}, { updateOptions: sideEditors.original.updateOptions }),
         getModifiedEditor: () => Object.assign(stub.getModifiedEditor(), placing(), { updateOptions: sideEditors.modified.updateOptions }) })
@@ -410,7 +412,7 @@ describe('the review panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'All files' }))
     await waitFor(() => expect(api.tree).toHaveBeenCalledWith('/w', 'uncommitted', null, undefined))
     await waitFor(() => expect(screen.getAllByTestId('tree-file').length).toBeGreaterThan(0))
-    fireEvent.click(screen.getByText('README.md'))
+    fireEvent.click(screen.getByText('untouched.py'))
     await waitFor(() => expect(fileMounted).toBeTruthy())
     const listeners: Record<string, any> = {}; let command: any = null
     const blind = { onDidChangeCursorSelection: (cb: any) => { listeners.sel = cb }, addAction: vi.fn(), addCommand: (_k: number, cb: any) => { command = cb }, onMouseDown: (cb: any) => { listeners.mouse = cb },
@@ -429,6 +431,65 @@ describe('the review panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     await waitFor(() => expect(screen.getAllByText(/No changes in “Uncommitted”/).length).toBeGreaterThan(0))   // editor and sidebar both say so
     expect(screen.queryByTestId('file')).toBeNull()
+  })
+
+  it('markdown is a page or its source: a file opened is a page, a change its diff, and each keeps what was chosen', async () => {
+    const changed = { files: [{ path: 'docs/guide.md', status: 'M', added: 1, removed: 0, isBinary: false, hunks: [hunk] }, diff.files[0]] }
+    const onDocument = vi.fn()
+    const { api } = await mount({
+      diff: vi.fn(async () => changed), tree: vi.fn(async () => ({ files: [...everything.files, { path: 'docs/guide.md', status: 'M', added: 1, removed: 0 }] })),
+      diffFile: vi.fn(async () => ({ before: '# Old', after: '# New\n\n[code](../src/untouched.py) [home](../README.md)' })), file: vi.fn(async () => ({ text: '# Read me' })),
+    }, { onDocument })
+    await waitFor(() => expect(screen.getByTestId('diff')).toBeTruthy())
+    expect(screen.queryByTestId('document')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(screen.getByTestId('document').textContent).toContain('New')
+    expect(screen.queryByTestId('diff')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'As a window' }))
+    expect(onDocument).toHaveBeenCalledWith('docs/guide.md')
+    // A link in it opens the file here: markdown as a page, code as code.
+    fireEvent.click(screen.getByRole('link', { name: 'home' }))
+    await waitFor(() => expect(screen.getByTestId('document').textContent).toContain('Read me'))
+    expect(api.file).toHaveBeenLastCalledWith('/w/README.md')
+    fireEvent.click(screen.getByRole('button', { name: 'Source' }))
+    expect(screen.getByTestId('file').textContent).toBe('# Read me')
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => expect(screen.getByTestId('document').textContent).toContain('New'))   // the diff keeps its own choice
+    fireEvent.click(screen.getByRole('link', { name: 'code' }))
+    await waitFor(() => expect(screen.getByTestId('file')).toBeTruthy())
+    expect(screen.queryByRole('button', { name: /Preview|Source|As a window/ })).toBeNull()
+    cleanup(); vi.resetModules()
+    // Kept over a reload; a line asked for is shown in the source all the same.
+    localStorage.setItem('orchestrator.review.w1', JSON.stringify({ ...JSON.parse(localStorage.getItem('orchestrator.review.w1')!), preview: undefined }))
+    const again = await mount({ diff: vi.fn(async () => diff), file: vi.fn(async () => ({ text: '# Read me' })) }, { open: { path: '/w/README.md', line: 1, nonce: 1 } })
+    await waitFor(() => expect(screen.getByTestId('file')).toBeTruthy())
+    expect(screen.queryByRole('button', { name: 'As a window' })).toBeNull()   // no windows here
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(screen.getByTestId('document').textContent).toContain('Read me')
+    expect(again.api.file).toHaveBeenCalled()
+  })
+
+  it('a file read late does not show under the name of the next one', async () => {
+    const answers: Record<string, (text: string) => void> = {}; const fails: Record<string, () => void> = {}
+    await mount({ tree: vi.fn(async () => everything), file: vi.fn((path: string) => new Promise((done, fail) => { answers[path] = (text) => done({ text }); fails[path] = () => fail(new Error('late')) })) })
+    openSidebar(); fireEvent.click(screen.getByRole('button', { name: 'All files' }))
+    const click = async (name: string) => fireEvent.click(await screen.findByText(name))
+    await click('untouched.py'); await click('README.md'); fireEvent.click(await screen.findByRole('button', { name: 'Source' }))
+    await act(async () => { answers['/w/README.md']('# Read me'); answers['/w/src/untouched.py']('late') })
+    expect(screen.getByTestId('file').textContent).toBe('# Read me')
+    await click('untouched.py'); await click('README.md')
+    await act(async () => { answers['/w/README.md']('# Again'); fails['/w/src/untouched.py']() })
+    expect(screen.getByTestId('file').textContent).toBe('# Again')
+  })
+
+  it('a diff lets go of its texts after its editor, not before', async () => {
+    await mount()
+    await waitFor(() => expect(mounted).toBeTruthy())
+    const editor = { getModifiedEditor: () => ({ onDidChangeCursorSelection: vi.fn(), addAction: vi.fn(), addCommand: vi.fn(), onMouseDown: vi.fn(), getModel: () => null, getSelection: () => null, revealLineInCenter: vi.fn(), setPosition: vi.fn() }) }
+    act(() => { mounted(editor) })
+    cleanup()
+    expect(texts.original.dispose).not.toHaveBeenCalled()
+    await waitFor(() => expect([texts.original.dispose.mock.calls.length, texts.modified.dispose.mock.calls.length]).toEqual([1, 1]))
   })
 
   it('says so when the diff cannot be read, when a file cannot, and when there is nothing to show', async () => {

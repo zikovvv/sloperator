@@ -266,7 +266,10 @@
 .spaces-files-list input { @apply m-1 rounded-md bg-ink-950/60 px-2 py-1 outline-none ring-1 ring-white/5 focus:ring-accent/60; }
 .spaces-files-list button { @apply block w-full truncate px-2 py-0.5 text-left font-mono text-[11px] text-ink-300 hover:bg-white/10 hover:text-white; direction: rtl; }
 .spaces-files-list button[aria-current="true"] { @apply bg-white/10 text-white; }
-.spaces-files-view { @apply min-w-0 flex-1 overflow-auto; }
+.spaces-files-view { @apply flex min-w-0 flex-1 flex-col overflow-auto; }
+.document-page { @apply min-h-0 flex-1 overflow-y-auto px-5 py-4 text-[13px] text-ink-200; }
+.document-page > div { @apply mx-auto; max-width: 78ch; }
+.document-page a { overflow-wrap: anywhere; }
 .spaces-stage { @apply relative flex min-h-0 flex-1 flex-col; }
 .spaces-stage[data-dock="left"] { flex-direction: row-reverse; }
 .spaces-stage[data-dock="right"] { flex-direction: row; }
@@ -376,6 +379,8 @@ em[data-status] { color: var(--status); }
 .notice-list > [role="option"][data-unread] { border-left-color: var(--status); background: color-mix(in srgb, var(--status) 7%, transparent); }
 .notice-list > [role="option"][aria-selected="true"], .notice-list > [role="option"]:hover { background: rgb(255 255 255 / 0.07); }
 @keyframes icon-beat { 50% { opacity: 0.35; } }
+.spaces-session-bar { flex-wrap: wrap; gap: 4px 6px; }
+.spaces-branch { @apply min-w-0 truncate font-mono; max-width: 22ch; }
 .spaces-artifact-bar { @apply flex shrink-0 items-center gap-2 border-b border-white/5 px-2.5 py-1 text-[11px] text-ink-400; }
 .spaces-artifact-error { @apply border-b border-bad/30 bg-bad/10 px-2.5 py-1 text-[12px] text-bad; }
 .spaces-table { @apply text-[12.5px]; }

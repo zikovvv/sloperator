@@ -15,7 +15,7 @@ Project
      ├─ cards             (kanban: to do / doing / review / done; each may belong to a session)
      ├─ artifacts         (live panels: a shell command the server re-runs, or content an agent writes)
      └─ screens[]         (ordered; each holds windows)
-          └─ window       (session | board | artifact | terminal | review | files | browser | prs | usage |
+          └─ window       (session | board | artifact | terminal | review | files | document | browser | prs | usage |
                            tasks, and the lists to pick from: sessions | worktrees | artifacts)
                            placed in % of the screen; array order is stacking order
 ```
@@ -88,6 +88,9 @@ four seconds, the one before. Resting on it, holding ⌥, or a right click lists
 A browser window shows web pages: an `<iframe>` in the browser, where a site may refuse to be framed, a `<webview>`
 of its own partition in the desktop app. A page of the app's own origin gets no access to it.
 
+A session's window says on its bar what it runs on, and changes it there: engine, model, reasoning effort, access.
+It is the same `SessionControls` as in the full view, in effect from the next turn.
+
 ## Windows drawn small
 
 ⌥↓ draws nothing: `useExpose` moves and scales the windows themselves, so they stay live. Windows of other
@@ -108,6 +111,11 @@ What each kind of window is stands in one place, `WINDOWS` in `shared/spaces.ts`
 (`ref`), what an agent reads of it and may do with it. The dock, the titles, the agent tools and the pruning of
 windows whose thing is gone all read that. `windowStatus` says what a window is up to:
 waiting for you, failed, long job done, answer ready, a note, working. Its colour is one CSS variable (`--status`).
+
+A document window shows one markdown file of a checkout as a page (`ref` is `<worktree>:<path>`). It asks for the
+file every second and a half while it is on screen, and gets the text only when the file changed. Its links open
+from its own folder: another document in a window, anything else in the review. The same page is the Preview of a
+markdown file in a review and in Files.
 
 ## What happened
 

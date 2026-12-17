@@ -1,3 +1,4 @@
+import { documentOf, documentRef, isMarkdown, pathWithin } from '../shared/documents.ts'
 import type { DiffFile, Project, Session, Stack, Worktree } from '../shared/types.ts'
 import type { Notice } from '../shared/notices.ts'
 import { reviewName, reviewOf, reviewRef, reviewTarget, WINDOW_KINDS, WINDOWS, windowStatus, type Artifact, type Screen, type SpaceWindow, type Workspace as Space } from '../shared/spaces.ts'
@@ -622,6 +623,7 @@ const screenOf = (context: ControlContext, space: Space, reference: unknown): Sc
 const titleOfWindow = (context: ControlContext, window: SpaceWindow): string => {
   const { sessions, artifacts, worktrees } = context.workspace()
   const target = window.kind === 'review' ? reviewOf(window.ref) : null
+  if (window.kind === 'document') return documentOf(window.ref)!.path
   return target ? `Review ${reviewName(target)}` : [...sessions, ...artifacts].find((thing) => thing.id === window.ref)?.title
     ?? [WINDOWS[window.kind].name, worktrees.find((worktree) => worktree.id === window.ref)?.name].filter(Boolean).join(' ')
 }
@@ -630,6 +632,21 @@ const windowOf = (context: ControlContext, space: Space, reference: unknown): Sp
   const windows = space.screens.flatMap((screen) => screen.windows)
   const mine = given(reference)?.toLowerCase() === 'me' ? ownScreens(context, space).flatMap((screen) => screen.windows).find((window) => window.ref === context.sessionID) : null
   return mine ?? pick('window', reference, windows, (window) => [titleOfWindow(context, window), window.kind, window.kind === 'review' ? window.ref : null])
+}
+
+/** A markdown file by its path: absolute in any checkout of the project, else in the caller's own, else in the project's. */
+function documentNamed(context: ControlContext, space: Space, reference: unknown): string {
+  const path = given(reference)
+  if (!path || !isMarkdown(path)) throw new Error('item is the path of a markdown file (.md).')
+  const { workspace } = scope(context)
+  const checkouts = workspace.worktrees.filter((worktree) => worktree.projectID === space.projectID)
+  const own = workspace.sessions.find((session) => session.id === context.sessionID)?.worktreeID
+  const home = path.startsWith('/')
+    ? checkouts.sort((a, b) => b.path.length - a.path.length).find((worktree) => path.startsWith(`${worktree.path}/`))   // the innermost
+    : checkouts.find((worktree) => worktree.id === own) ?? checkouts.find((worktree) => worktree.isMain)
+  const inside = home && pathWithin('', path.startsWith('/') ? path.slice(home.path.length + 1) : path)
+  if (!inside) throw new Error(`${path} is in no checkout of this project.`)
+  return documentRef(home.id, inside)
 }
 
 /** What a review is asked to show: a checkout, which has its uncommitted changes too, or a branch or pull request straight from git. */
@@ -895,6 +912,12 @@ CONTROL_OPERATIONS.push(
         }
         case 'review': return { ...said, ...await compared(context, space, window.ref!, false) }
         case 'terminal': return { ...said, ...await context.call('GET', `/api/worktree/${window.ref}/terminal-text`) as object }
+        case 'document': {
+          const { worktreeID, path } = documentOf(window.ref)!
+          const file = `${scope(context).worktree(worktreeID).path}/${path}`
+          const { text: written } = await context.call('GET', `/api/file?path=${encodeURIComponent(file)}`) as { text: string }
+          return { ...said, path: file, shows: written.slice(0, 20_000), ...(written.length > 20_000 ? { note: `The first 20000 of ${written.length} characters: read the file for the rest.` } : {}) }
+        }
         case 'files': return { ...said, path: scope(context).worktree(window.ref).path }
         case 'browser': return { ...said, url: window.url ?? null }
         default: return { ...said, shows: contract.reads }
@@ -905,7 +928,7 @@ CONTROL_OPERATIONS.push(
     name: 'place_window',
     mapOnly: true,
     description: `Puts a window on a workspace screen, where it covers least of what is there; the person moves it from there. kind, and what read_window gives you of it: ${WINDOW_KINDS.map((kind) => `${kind} (${WINDOWS[kind].reads})`).join(', ')}. `
-      + 'item is the session (session), artifact (artifact) or worktree (terminal, files, review) it shows, for a review also a branch or pull request (open_review says more about it), or the http(s) address of a page (browser); the others need none: board, prs, usage, tasks, and the lists to pick from (sessions, worktrees, artifacts). new_screen makes a screen with that title first.',
+      + 'item is the session (session), artifact (artifact) or worktree (terminal, files, review) it shows, for a review also a branch or pull request (open_review says more about it), or the http(s) address of a page (browser), or the path of a markdown file (document: a page that follows the file as it is written; a path from your own worktree, or an absolute one); the others need none: board, prs, usage, tasks, and the lists to pick from (sessions, worktrees, artifacts). new_screen makes a screen with that title first.',
     inputSchema: { type: 'object', required: ['kind'], properties: {
       workspace: SPACE, kind: { type: 'string', enum: WINDOW_KINDS }, item: text('What it shows.'), screen: SCREEN, new_screen: text('Title of a new screen to put it on.'),
     } },
@@ -917,6 +940,7 @@ CONTROL_OPERATIONS.push(
         : kind === 'artifact' ? artifactOf(context, args.item).id
           : kind === 'review' ? reviewed(context, space, args.item)
             : kind === 'terminal' || kind === 'files' ? within.worktree(args.item).id
+            : kind === 'document' ? documentNamed(context, space, args.item)
             : kind === 'board' ? space.id : null
       let screen: Screen
       [space, screen] = await landOn(context, space, args)

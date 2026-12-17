@@ -50,7 +50,7 @@ test copy instead. Never start, restart, rebuild or reinstall the app yourself.
 | `arrange_screen` | Move, size, raise, close or send a workspace's windows to another screen; add, rename or remove its screens |
 | `open_review` | A review window on a pull request, a branch, base...branch or a worktree. No worktree is needed or made; give it an open review window to show another one in it |
 | `read_window` | What any window shows: the end of a chat, the board, an artifact, the files a review has; a terminal's output asks the person first |
-| `create_workspace`, `place_window` | A new workspace, with its manager session; put a session, artifact, board, review, terminal or tab on a screen (or a new screen) |
+| `create_workspace`, `place_window` | A new workspace, with its manager session; put a session, artifact, board, review, terminal, markdown document or tab on a screen (or a new screen). A document follows its file, so write the file and it updates |
 | `add_artifact`, `update_artifact`, `remove_artifact` | Live artifacts: a shell command the app re-runs while it is on screen, or content an agent keeps written |
 | `start_subsession` | A worker session in the workspace, on a card, in a checkout or a new worktree |
 | `get_settings`, `update_settings` | Read the settings; switch Classic, Map or Spaces, turn visual answers on or off |

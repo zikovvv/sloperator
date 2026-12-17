@@ -1,3 +1,4 @@
+import { headingSlug } from '../../shared/documents.ts'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { colouredBefore, highlight } from '../lib/highlight.ts'
 
@@ -261,7 +262,7 @@ export const Markdown = memo(function Markdown({ text, onOpenFile, resolveImage 
           case 'heading': {
             const size = block.level <= 1 ? 'text-[16px]' : block.level === 2 ? 'text-[14px]' : 'text-[13px]'
             return (
-              <div key={index} className={`${size} font-semibold text-white ${block.level <= 2 ? 'mt-3' : 'mt-2'}`}>
+              <div key={index} data-slug={headingSlug(block.text)} className={`${size} font-semibold text-white ${block.level <= 2 ? 'mt-3' : 'mt-2'}`}>
                 <Inline text={block.text} onOpenFile={onOpenFile} resolveImage={resolveImage} />
               </div>)
           }

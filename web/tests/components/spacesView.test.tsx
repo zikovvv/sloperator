@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { FALLBACK_CATALOG } from '../../shared/models.ts'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Artifact, SpaceWindow, Workspace } from '../../shared/spaces.ts'
@@ -63,7 +64,7 @@ async function mount(over: Record<string, any> = {}, impl: Record<string, any> =
     <div data-testid="chat">{props.session.title}<span data-testid="pictures">{props.resolveImage('shot.png')} {props.resolveImage('/abs.png')}</span><button onClick={() => props.onOpenFile('a.py')}>open-file</button><button onClick={props.onContinue}>continue</button>
       <button onClick={() => { props.onRemoveComment('x'); props.onClearComments() }}>comments</button></div>) }))
   vi.doMock('../../src/components/ReviewPanel.tsx', () => ({ ReviewPanel: (props: any) => (
-    <div data-testid="review" data-generation={props.generation} data-at={props.at} data-path={props.worktreePath}><button onClick={() => props.onQuote('> quoted')}>quote</button><button onClick={() => props.onCompose('> composed')}>compose</button>
+    <div data-testid="review" data-generation={props.generation} data-at={props.at} data-path={props.worktreePath}><button onClick={() => props.onQuote('> quoted')}>quote</button><button onClick={() => props.onCompose('> composed')}>compose</button><button onClick={() => props.onDocument('docs/review.md')}>document</button>
       <button onClick={() => props.onAddComment({ id: 'c', file: 'a.py', line: 3, snippet: 'x = 1', body: 'why?' })}>comment</button></div>) }))
   vi.doMock('../../src/components/TerminalDrawer.tsx', () => ({ TerminalDrawer: (props: any) => <div data-testid="terminal"><button onClick={props.onClose}>close-terminal</button></div> }))
   vi.doMock('../../src/components/PullRequests.tsx', () => ({ PullRequestsTab: (props: any) => <div data-testid="prs"><button onClick={() => props.onOpenSession('s3')}>pr-session</button><button onClick={() => props.onReview(12)}>pr-changes</button></div> }))
@@ -73,10 +74,10 @@ async function mount(over: Record<string, any> = {}, impl: Record<string, any> =
   const { changeStreamed } = await import('../../src/lib/transcript.ts')
   changeStreamed('m', () => [{ id: 't1', role: 'assistant', text: 'the pods are up', timestamp: 1 }])
   const { SpacesView } = await import('../../src/components/spaces/SpacesView.tsx')
-  const handlers = { onSwitchProject: vi.fn(), onAddProject: vi.fn(), onOpenSession: vi.fn(), onOpenFile: vi.fn(), onSettings: vi.fn(), onChanged: vi.fn() }
+  const handlers = { onSwitchProject: vi.fn(), onAddProject: vi.fn(), onOpenSession: vi.fn(), onOpenFile: vi.fn(), onOpenPath: vi.fn(), onSettings: vi.fn(), onChanged: vi.fn() }
   const props = {
     project, projects: [project, { ...project, id: 'p2', name: 'beta' }], worktrees, sessions, running: new Set(['m', 's2']), asking: new Set(['m']),
-    unread: new Map(), goingTo: null, onArrived: vi.fn(), bell: <button>bell</button>, connected: true, skills: [], density: 'compact' as const,
+    unread: new Map(), goingTo: null, onArrived: vi.fn(), bell: <button>bell</button>, connected: true, skills: [], catalog: FALLBACK_CATALOG, density: 'compact' as const,
     storeWorkspaces: undefined, storeArtifacts: {}, generation: 4, covered: false, fullSessionID: null, globalManager: <button>Global manager</button>, ...handlers, ...over,
   }
   const view = render(<SpacesView {...props} />)
@@ -500,6 +501,43 @@ describe('Spaces', () => {
     view.rerender(<SpacesView {...props} storeWorkspaces={[workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [] }] }), second]} />)
     tap('Browser')   // none yet: the first
     expect(ops(calls).at(-1)).toEqual({ op: 'place', kind: 'browser', ref: null, screenID: 'sc1' })
+  })
+
+  it('a session window changes what its session runs on, and says its branch', async () => {
+    const { calls } = await mount()
+    const bar = within(screen.getAllByTestId('window').find((element) => element.dataset.id === 'ses')!).getByTestId('session-bar')
+    expect(within(bar).getByTitle('Branch main, in /acme').textContent).toBe('⎇ main')
+    fireEvent.change(within(bar).getByLabelText('Reasoning effort'), { target: { value: 'low' } })
+    expect(calls.find(([name]) => name === 'patchSession')![1]).toEqual(['m', { effort: 'low' }])
+  })
+
+  it('a markdown file is a window of its own, opened from Files, a review or a link in another', async () => {
+    const screens = [{ id: 'sc1', title: 'Screen 1', windows: [win('gone', 'document', 'nope:a.md'), win('rev', 'review', 'w2'), win('f', 'files', 'w2'), win('doc', 'document', 'w2:docs/guide.md')] }]
+    const texts: Record<string, string> = { '/wt/runs/docs/guide.md': '# Guide\n\n[next](next.md) and [code](../src/app.py)', '/wt/runs/README.md': '# Read me' }
+    const { calls, handlers } = await mount({ storeWorkspaces: [workspaceOf({ screens }), second] }, {
+      tree: async () => ({ files: [{ path: 'README.md' }] }), fileNow: async (path: string) => ({ version: '1', text: texts[path] }) })
+    const named = (id: string) => screen.getAllByTestId('window').find((element) => element.dataset.id === id)!
+    expect(named('doc').querySelector('.spaces-titlebar .font-semibold')!.textContent).toBe('docs/guide.md')
+    expect(named('gone').textContent).toContain('This worktree is gone.')
+    await waitFor(() => expect(within(named('doc')).getByTestId('document').textContent).toContain('Guide'))
+    expect(named('doc').textContent).toContain('Runs')   // whose copy of the file it is
+    fireEvent.click(within(named('doc')).getByRole('link', { name: 'next' }))
+    fireEvent.click(within(named('doc')).getByRole('link', { name: 'code' }))
+    fireEvent.click(within(named('doc')).getByRole('button', { name: 'Source' }))
+    expect(handlers.onOpenPath.mock.calls).toEqual([['w2', 'src/app.py'], ['w2', 'docs/guide.md']])
+    fireEvent.click(within(named('rev')).getByText('document'))
+    fireEvent.click(await within(named('f')).findByRole('button', { name: 'README.md' }))
+    fireEvent.click(await within(named('f')).findByRole('button', { name: 'As a window' }))
+    expect(ops(calls)).toEqual(['docs/next.md', 'docs/review.md', 'README.md'].map((path) => ({ op: 'place', kind: 'document', ref: `w2:${path}`, screenID: 'sc1' })))
+    // With it in front, the dock's apps open on its checkout.
+    fireEvent.click(screen.getByRole('button', { name: 'Terminal' }))
+    expect(ops(calls).at(-1)).toMatchObject({ kind: 'terminal', ref: 'w2' })
+  })
+
+  it('a document that cannot be read says why', async () => {
+    const screens = [{ id: 'sc1', title: 'Screen 1', windows: [win('doc', 'document', 'w:a.md')] }]
+    await mount({ storeWorkspaces: [workspaceOf({ screens }), second] }, { fileNow: async () => { throw new Error('no such file') } })
+    expect(await screen.findByText('no such file')).toBeTruthy()
   })
 
   it('the lists to pick from put things on the screen, and go with Esc', async () => {

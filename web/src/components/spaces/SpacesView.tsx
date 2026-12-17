@@ -1,9 +1,12 @@
+import { documentOf, documentRef, isMarkdown } from '../../../shared/documents.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { LAUNCHERS, reviewName, reviewOf, reviewRef, WINDOW_KINDS, WINDOWS, windowStatus, type Artifact, type Card, type Screen, type SpaceWindow, type WindowKind, type Workspace } from '../../../shared/spaces.ts'
 import { calls, worst } from '../../../shared/notices.ts'
 import type { Project, Session, Worktree } from '../../../shared/types.ts'
 import { api } from '../../lib/api.ts'
 import type { LogDensity } from '../../lib/density.ts'
+import type { ModelCatalog } from '../../../shared/models.ts'
+import { SessionControls } from '../SessionControls.tsx'
 import { useDock } from '../../lib/dock.ts'
 import { setInView } from '../../lib/notice.ts'
 import { quiet } from '../../lib/quiet.ts'
@@ -18,7 +21,7 @@ import { ReviewPanel } from '../ReviewPanel.tsx'
 import { UsageTab } from '../Tabs.tsx'
 import { TasksTab } from '../TasksTab.tsx'
 import { TerminalDrawer } from '../TerminalDrawer.tsx'
-import { ArtifactsApp, BrowserApp, FilesApp, WorktreesApp } from './Apps.tsx'
+import { ArtifactsApp, BrowserApp, DocumentApp, FilesApp, WorktreesApp } from './Apps.tsx'
 import { ArtifactDialog } from './ArtifactDialog.tsx'
 import { ArtifactWindow } from './ArtifactView.tsx'
 import { BoardWindow } from './BoardWindow.tsx'
@@ -39,7 +42,7 @@ interface Remembered { workspaceID: string | null; screen: Record<string, string
 // What fills a window is drawn again for its own news only, not for everything that moves around it.
 const Reviews = steady(ReviewPanel), Terminals = steady(TerminalDrawer), PullRequests = steady(PullRequestsTab), Tasks = steady(TasksTab)
 const BoardView = steady(BoardWindow), ArtifactPane = steady(ArtifactWindow), UsageView = steady(UsageTab)
-const Files = steady(FilesApp), Browser = steady(BrowserApp)
+const Files = steady(FilesApp), Browser = steady(BrowserApp), Document = steady(DocumentApp)
 
 /** What the dock opens, left to right. `git` is the pull requests window. */
 const APPS: Array<[string, string, string]> = [
@@ -52,7 +55,6 @@ const CREATES: Array<[string, string]> = [['session', 'New session'], ['terminal
 /** Clicks on one kind this close together walk back through its windows; later, they start again at the last one used. */
 const CYCLE_MS = 4000
 
-const ACCESS: Array<[Session['accessMode'], string]> = [['safe', 'Read only'], ['edits', 'Auto edits'], ['full', 'Full access']]
 const editable = (target: EventTarget | null) => {
   const element = target as HTMLElement | null
   return !!element?.closest?.('input, textarea, select, [contenteditable="true"], .monaco-editor, .xterm')
@@ -65,8 +67,8 @@ export interface GoTo { workspaceID: string | null; windowID: string | null; ses
  * Spaces: a project's work as workspaces, each with screens of windows put where you left them.
  * Nothing is placed or ordered by the app; the manager session of a workspace may place things when asked.
  */
-export function SpacesView({ project, projects, worktrees, sessions, running, asking, connected, skills, density, storeWorkspaces, storeArtifacts,
-  generation, covered, fullSessionID, unread, goingTo, onArrived, bell, globalManager, onSwitchProject, onAddProject, onOpenSession, onOpenFile, onSettings, onChanged }: {
+export function SpacesView({ project, projects, worktrees, sessions, running, asking, connected, skills, density, catalog, storeWorkspaces, storeArtifacts,
+  generation, covered, fullSessionID, unread, goingTo, onArrived, bell, globalManager, onSwitchProject, onAddProject, onOpenSession, onOpenFile, onOpenPath, onSettings, onChanged }: {
   project: Project
   projects: Project[]
   worktrees: Worktree[]
@@ -81,6 +83,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   connected: boolean
   skills: Array<{ name: string; description: string; kind: string }>
   density: LogDensity
+  catalog: ModelCatalog
   storeWorkspaces: Workspace[] | undefined
   storeArtifacts: Record<string, Artifact & { removed?: boolean }>
   generation: number
@@ -95,6 +98,8 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   /** The session in the full window, with its review and terminal. */
   onOpenSession: (id: string) => void
   onOpenFile: (sessionID: string, reference: string) => void
+  /** A file of a checkout, in full, with or without a session there. */
+  onOpenPath: (worktreeID: string, path: string) => void
   onSettings: () => void
   onChanged: () => void
 }) {
@@ -268,6 +273,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       case 'terminal': return `Terminal · ${worktreeOf(window.ref)?.name ?? ''}`
       case 'review': { const target = reviewOf(window.ref); return `Review · ${target ? reviewName(target) : worktreeOf(window.ref)?.name ?? ''}` }
       case 'files': return `Files · ${worktreeOf(window.ref)?.name ?? ''}`
+      case 'document': return documentOf(window.ref)!.path.split('/').slice(-2).join('/')
       case 'browser': return window.url ? `Browser · ${window.url.replace(/^https?:\/\//, '').split('/')[0]}` : 'Browser'
       default: return WINDOWS[window.kind].name
     }
@@ -291,7 +297,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         if (!session) return <Gone what="This session" />
         const manages = workspaces.find((entry) => entry.managerID === session.id)
         if (session.id === fullSessionID) return <p className="p-4 text-ink-500">Open in the full view.</p>
-        return <SessionWindow session={session} home={worktreeOf(session.worktreeID)!.path} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)} away={away}
+        return <SessionWindow session={session} home={worktreeOf(session.worktreeID)!.path} branch={worktreeOf(session.worktreeID)!.branch} catalog={catalog} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)} away={away}
                               empty={manages ? `Manager of ${manages.title}. Nothing asked yet: type below.` : 'No messages yet.'}
                               skills={skills} density={density} onFull={() => onOpenSession(session.id)} onOpenFile={(reference) => onOpenFile(session.id, reference)} />
       }
@@ -316,7 +322,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         return worktree ? (
           <Reviews key={worktree.id} worktreeID={worktree.id} worktreePath={worktree.path} branch={worktree.branch} baseBranch={worktree.baseBranch} isMain={worktree.isMain}
                        generation={generation + (sessions.some((session) => session.worktreeID === worktree.id && running.has(session.id)) ? 0 : 1)}
-                       onQuote={(text) => sendQuote(worktree.id, text)} onCompose={(text) => sendQuote(worktree.id, text)}
+                       onQuote={(text) => sendQuote(worktree.id, text)} onCompose={(text) => sendQuote(worktree.id, text)} onDocument={(path) => place('document', documentRef(worktree.id, path))}
                        onAddComment={(comment) => sendQuote(worktree.id, `> [${comment.file}:${comment.line}]\n> ${comment.snippet}\n\n${comment.body}\n`)} />) : <Gone what="This worktree" />
       }
       case 'prs': return <PullRequests projects={projects} worktrees={worktrees} sessions={sessions} defaultProjectID={project.id} onOpenSession={(id) => place('session', id)} onChanged={onChanged} onReview={(number) => place('review', reviewRef({ pr: number }))} />
@@ -331,7 +337,14 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       case 'artifacts': return <ArtifactsApp artifacts={artifacts.filter((artifact) => artifact.workspaceID === workspace!.id)} onShow={(id) => place('artifact', id)} onNew={() => setDialog({})} />
       case 'files': {
         const worktree = worktreeOf(window.ref)
-        return worktree ? <Files key={worktree.id} worktree={worktree} /> : <Gone what="This worktree" />
+        return worktree ? <Files key={worktree.id} worktree={worktree} onWindow={(path) => place('document', documentRef(worktree.id, path))} /> : <Gone what="This worktree" />
+      }
+      case 'document': {
+        const { worktreeID, path } = documentOf(window.ref)!
+        const worktree = worktreeOf(worktreeID)
+        return worktree ? (
+          <Document key={window.ref} worktree={worktree} path={path} live={!away && !covered} onSource={() => onOpenPath(worktree.id, path)}
+                    onOpen={(to) => { if (isMarkdown(to)) place('document', documentRef(worktree.id, to)); else onOpenPath(worktree.id, to) }} />) : <Gone what="This worktree" />
       }
       case 'browser': return <Browser url={window.url ?? ''} onBrowse={(url) => void op({ op: 'browse', id: window.id, url })} />
       default: return <div className="h-full overflow-auto" data-scroll><Tasks onOpenSession={(id) => place('session', id)} onStopSession={(id) => void api.stop(id).catch(reportError)} /></div>
@@ -384,7 +397,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   /** The checkout of the window in front, or the project's own: a project always has that one. */
   const homeWorktree = () => {
     const front = screen.windows.at(-1)
-    const id = front?.kind === 'session' ? sessionOf(front.ref)?.worktreeID : front && ['terminal', 'review', 'files'].includes(front.kind) ? front.ref : null
+    const id = front?.kind === 'session' ? sessionOf(front.ref)?.worktreeID : front?.kind === 'document' ? documentOf(front.ref)!.worktreeID : front && ['terminal', 'review', 'files'].includes(front.kind) ? front.ref : null
     return live.find((worktree) => worktree.id === id) ?? live.find((worktree) => worktree.isMain)!
   }
   const launch = (app: string) => {
@@ -561,8 +574,8 @@ function Gone({ what }: { what: string }) {
 }
 
 /** A session in a window: its conversation and composer, and a way to the full view with review and terminal. */
-const SessionWindow = steady(function SessionWindow({ session, home, connected, running, asking, away, empty, skills, density, onFull, onOpenFile }: {
-  session: Session; home: string; connected: boolean; running: boolean; asking: boolean; away: boolean; empty: string
+const SessionWindow = steady(function SessionWindow({ session, home, branch, catalog, connected, running, asking, away, empty, skills, density, onFull, onOpenFile }: {
+  session: Session; home: string; branch: string | null; catalog: ModelCatalog; connected: boolean; running: boolean; asking: boolean; away: boolean; empty: string
   skills: Array<{ name: string; description: string; kind: string }>; density: LogDensity; onFull: () => void; onOpenFile: (reference: string) => void
 }) {
   // Pictures it shows from its checkout, as in the full view.
@@ -570,12 +583,9 @@ const SessionWindow = steady(function SessionWindow({ session, home, connected, 
   const { items, loaded } = useSessionItems(session, connected)
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="spaces-artifact-bar">
-        <span>{session.engine}</span>
-        <select className="chip-button" aria-label="Access mode" value={session.accessMode} title="What it may do without asking you"
-                onChange={(event) => void api.patchSession(session.id, { accessMode: event.target.value as Session['accessMode'] }).catch(reportError)}>
-          {ACCESS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
+      <div className="spaces-artifact-bar spaces-session-bar" data-testid="session-bar">
+        <SessionControls session={session} catalog={catalog} />
+        {branch && <span className="spaces-branch" title={`Branch ${branch}, in ${home}`}>⎇ {branch}</span>}
         {running && <span className="flex items-center gap-1 text-ok"><span className="dot-running h-1.5 w-1.5 rounded-full bg-ok" />working</span>}
         {asking && <span className="text-accent">needs you</span>}
         {session.totalCostUSD > 0 && <span className="font-mono">${session.totalCostUSD.toFixed(2)}</span>}

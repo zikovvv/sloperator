@@ -1,6 +1,9 @@
+import { isMarkdown } from '../../shared/documents.ts'
+import { DocumentView } from './DocumentView.tsx'
+import { parseFileRef } from '../lib/fileRef.ts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import '../lib/monaco.ts'
-import Editor, { DiffEditor, type Monaco } from '@monaco-editor/react'
+import Editor, { DiffEditor, type DiffEditorProps, type Monaco, type MonacoDiffEditor } from '@monaco-editor/react'
 import { ContextMenu } from './ContextMenu.tsx'
 import { compose, formatQuote, hunkLines } from '../lib/quote.ts'
 import { copyText } from '../lib/clipboard.ts'
@@ -46,12 +49,14 @@ interface ReviewState {
   treeHeight: number
   /** Long lines wrap to the panel's width instead of scrolling sideways. */
   wrap: boolean
+  /** Markdown as a page: a file that was opened unless Source was chosen, a change only when asked. */
+  preview: { diff: boolean; file: boolean }
 }
 
 const initialState = (isMain: boolean): ReviewState => ({
   // A branch is reviewed against what it forked from; the main checkout has only its edits.
   scope: isMain ? 'uncommitted' : 'branch', commitSHA: null, selected: null,
-  mode: 'diff', treeMode: 'changed', panelOpen: false, viewing: null, history: [], future: [], folds: ['§tests'],
+  mode: 'diff', treeMode: 'changed', panelOpen: false, viewing: null, history: [], future: [], folds: ['§tests'], preview: { diff: false, file: true },
   conversationsOpen: false, treeHeight: 260, wrap: false,
 })
 
@@ -74,6 +79,8 @@ interface Props {
   onCollapse?: () => void
   /** A file the chat asked to see; a fresh nonce opens the same path again. */
   open?: { path: string; line?: number; nonce: number } | null
+  /** Opens a markdown file in a window of its own, where there are windows. */
+  onDocument?: (path: string) => void
 }
 
 const EDITOR_FONT = 'ui-monospace, SFMono-Regular, Menlo, monospace'
@@ -84,8 +91,15 @@ export function describeScope(scope: string, base: string | null): string {
   return SCOPES.find((candidate) => candidate.id === scope)!.label
 }
 
+/** Monaco's diff, whose two texts go after it: the library lets go of them first, which the editor calls an error. */
+function Diff({ onMount, ...props }: DiffEditorProps) {
+  const texts = useRef<ReturnType<MonacoDiffEditor['getModel']>>(null)
+  useEffect(() => () => { const { original, modified } = texts.current ?? {}; setTimeout(() => { original?.dispose(); modified?.dispose() }) }, [])
+  return <DiffEditor {...props} keepCurrentOriginalModel keepCurrentModifiedModel onMount={(editor, monaco) => { texts.current = editor.getModel(); onMount?.(editor, monaco) }} />
+}
+
 export function ReviewPanel({
-  worktreeID, worktreePath, branch: ownBranch, baseBranch, isMain, at, generation, onAddComment, onQuote, onCompose = compose, onCollapse, open,
+  worktreeID, worktreePath, branch: ownBranch, baseBranch, isMain, at, generation, onAddComment, onQuote, onCompose = compose, onCollapse, open, onDocument,
 }: Props) {
   const [state, setState] = useStoredValue<ReviewState>(`orchestrator.review.${worktreeID}`, initialState(isMain))
   const patch = useCallback((changes: Partial<ReviewState>) => setState((current) => ({ ...current, ...changes })), [setState])
@@ -116,6 +130,7 @@ export function ReviewPanel({
   const conversationsOpen = state.conversationsOpen ?? false
   const treeHeight = state.treeHeight ?? 260
   const wrap = state.wrap ?? false
+  const preview = state.preview ?? { diff: false, file: true }
 
   /** Which refresh is the newest: an older one's answer is for a worktree or scope no longer shown. */
   const requestRef = useRef(0)
@@ -190,8 +205,11 @@ export function ReviewPanel({
 
   useEffect(() => {
     if (mode !== 'file' || !viewing) return
-    void git.file(absolute(viewing.path)).then((file) => setFileText(file.text)).catch((error) => { setFileText(''); setNotice((error as Error).message) })
-  }, [git, mode, viewing, absolute])
+    let left = false   // an answer for the file before is not this one's
+    void git.file(absolute(viewing.path)).then((file) => { if (!left) setFileText(file.text) })
+      .catch((error) => { if (!left) { setFileText(''); setNotice((error as Error).message) } })
+    return () => { left = true }
+  }, [git, mode, viewing, absolute, generation])
 
   // The chat asked for a file: a changed one opens in the diff being reviewed, at its line; anything else as a file.
   const lastOpen = useRef<number | null>(null)
@@ -227,6 +245,9 @@ export function ReviewPanel({
   }, [git, file, worktreePath, scope, baseBranch, isMain, commitSHA, generation])
   const totals = useMemo(() => splitTotals(files), [files])
   const shownPath = mode === 'file' && viewing ? viewing.path : file?.path ?? null
+  const isDocument = !!shownPath && isMarkdown(shownPath)
+  // A line asked for is shown in the source: a page has no lines.
+  const asPage = isDocument && preview[mode] && !(mode === 'file' && viewing?.line)
   const commentLine = draftComment?.path === shownPath ? draftComment : null
 
   /**
@@ -431,6 +452,10 @@ export function ReviewPanel({
           {shownPath ?? scopeLabel}{mode === 'file' && viewing?.line ? `:${viewing.line}` : ''}
         </span>
         {mode === 'diff' && shownPath && <span className="chip text-[10px]">{scopeLabel}</span>}
+        {isDocument && (
+          <button className="chip-button shrink-0" aria-pressed={asPage} title={asPage ? 'Showing it as a page: click for its source' : 'Showing its source: click for the page'}
+                  onClick={() => setState((current) => ({ ...current, preview: { ...preview, [mode]: !asPage }, viewing: current.viewing && { path: current.viewing.path } }))}>{asPage ? 'Source' : 'Preview'}</button>)}
+        {isDocument && onDocument && <button className="chip-button shrink-0" title="A window of its own, which follows the file" onClick={() => onDocument(shownPath!)}>As a window</button>}
         {at && of && <span className="chip truncate text-[10px] text-ink-400" title={`${of.title ? `${of.title}. ` : ''}Read from git as it is committed on ${of.branch}; nothing is checked out`} data-testid="review-of">{of.title || of.branch}</span>}
         {loading && <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />}
         <span className="ml-auto font-mono text-[11px] text-ok" title="Lines added, every file counted, as GitHub counts them">+{totals.source.added + totals.tests.added}</span>
@@ -461,7 +486,10 @@ export function ReviewPanel({
       <div className="flex min-h-0 flex-1">
         <div className="review-code relative min-w-0 flex-1">
           {failure && <div className="px-3 py-2 text-[12px] text-red-200">{failure}</div>}
-          {mode === 'file' && viewing ? (
+          {asPage && (mode === 'file' || sides?.path === shownPath) ? (
+            <DocumentView key={shownPath} text={mode === 'file' ? fileText : sides!.after} path={shownPath!} root={at ? null : worktreePath} placeKey={`orchestrator.pageAt.${worktreeID}.${shownPath}`}
+                          onOpen={(reference) => { const { path, line } = parseFileRef(reference); showFile(path, line) }} />
+          ) : mode === 'file' && viewing ? (
             <Editor
               key={viewing.path}
               value={fileText}
@@ -477,7 +505,7 @@ export function ReviewPanel({
               options={editorOptions}
             />
           ) : file && sides?.path === file.path ? (
-            <DiffEditor
+            <Diff
               key={`${file.path}-${scope}-${commitSHA ?? ''}`}
               original={sides.before}
               modified={sides.after}
@@ -497,7 +525,7 @@ export function ReviewPanel({
             <div className="grid h-full place-items-center px-4 text-center text-[12px] text-ink-500">
               {failure ? '' : nothingHere}
             </div>)}
-          <div className="pointer-events-none absolute bottom-1 right-3 text-[10px] text-ink-600">{NAVIGATION_HINT}</div>
+          {!asPage && <div className="pointer-events-none absolute bottom-1 right-3 text-[10px] text-ink-600">{NAVIGATION_HINT}</div>}
 
           {commentLine && shownPath && (
             <div className="absolute inset-x-3 bottom-6 rounded-lg border border-accent/40 bg-ink-850 p-2 shadow-xl">

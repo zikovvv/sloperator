@@ -24,6 +24,8 @@ describe('the two pull-request calls the review panel makes', () => {
     await api.board('p'); await api.changeBoard('p', { op: 'add_region' }); await api.live('p')
     expect(calls.slice(4).map(([url, init]) => `${init?.method ?? 'GET'} ${url}`)).toEqual(['GET /api/project/p/board', 'POST /api/project/p/board', 'GET /api/project/p/live'])
     expect(JSON.parse(calls[5][1].body)).toEqual({ op: 'add_region' })
+    await api.fileNow('/w/a b.md'); await api.fileNow('/w/a.md', '12-3')
+    expect(calls.slice(-2).map(([url]) => url)).toEqual(['/api/file?path=%2Fw%2Fa%20b.md', '/api/file?path=%2Fw%2Fa.md&since=12-3'])
     // Spaces.
     const before = calls.length
     await api.spaces('p'); await api.createWorkspace('p', 'Infra'); await api.patchWorkspace('ws', { color: '#fff' }); await api.deleteWorkspace('ws')

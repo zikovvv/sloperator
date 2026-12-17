@@ -13,6 +13,7 @@ import type { AppState } from './state.ts'
 import { findClaudeSession } from './claudeSessions.ts'
 import { currentBranch } from './git.ts'
 import { titleFromMessage } from './titles.ts'
+import { documentOf, isMarkdown, pathWithin } from '../shared/documents.ts'
 import { checkoutsOf, realPath } from './worktrees.ts'
 
 export interface SpacesDeps {
@@ -264,6 +265,12 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
           const screen = workspace.screens.find((entry) => entry.id === body.screenID) ?? workspace.screens[0]
           // Every browser window is one of its own; anything else is found again by what it shows.
           const ref = body.ref == null ? (kind === 'browser' ? crypto.randomUUID() : null) : String(body.ref)
+          if (kind === 'document') {
+            const shown = documentOf(ref)
+            if (!shown || !isMarkdown(shown.path) || pathWithin('', shown.path) !== shown.path || !state.worktrees.some((entry) => entry.id === shown.worktreeID && entry.projectID === workspace.projectID)) {
+              return fail(response, 400, 'ref is a checkout of this project and the path of a markdown file in it.')
+            }
+          }
           next = placeWindow(workspace, screen.id, { id: crypto.randomUUID(), kind, ref, ...(kind === 'browser' && pageAddress(body.url) ? { url: pageAddress(body.url)! } : {}) }, body.w ? rect() : undefined)
           break
         }

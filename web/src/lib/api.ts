@@ -274,6 +274,9 @@ export const api = {
   lookingAt: (workspaceID: string, screenID: string) => post(`/api/workspace/${workspaceID}/looking`, { screenID }),
   /** The ones named were seen; with none named, all of them. */
   readNotices: (ids?: string[]) => post('/api/notices/read', { ids }),
+  /** A file as it is now; without its text when it is still the `version` known here. */
+  fileNow: (path: string, version?: string) =>
+    json<{ version: string; text?: string }>(`/api/file?path=${encodeURIComponent(path)}${version ? `&since=${version}` : ''}`),
   attention: (sessionID: string | null, focused: boolean) =>
     post('/api/attention', { page: PAGE, sessionID, focused }),
   draft: (sessionID: string) => json<{ text: string }>(`/api/session/${sessionID}/draft`),

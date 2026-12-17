@@ -161,12 +161,12 @@ describe('pruning', () => {
   const alive = { sessions: new Set(['s1']), artifacts: new Set(['r1']), worktrees: new Set(['t1']) }
   it('drops windows, the manager and card owners that are gone, and is a no-op otherwise', () => {
     let workspace = fresh()
-    for (const [id, kind, ref] of [['a', 'session', 's1'], ['b', 'session', 's2'], ['c', 'artifact', 'r1'], ['d', 'artifact', null], ['e', 'terminal', 't1'], ['f', 'review', 't2'], ['h', 'files', 't2'], ['g', 'prs', null]] as const) {
+    for (const [id, kind, ref] of [['a', 'session', 's1'], ['b', 'session', 's2'], ['c', 'artifact', 'r1'], ['d', 'artifact', null], ['e', 'terminal', 't1'], ['f', 'review', 't2'], ['h', 'files', 't2'], ['i', 'document', 't1:docs/a.md'], ['j', 'document', 't2:docs/a.md'], ['k', 'document', null], ['g', 'prs', null]] as const) {
       workspace = placeWindow(workspace, screen1, { id, kind, ref })
     }
     workspace = { ...setCard(setCard(workspace, { title: 'x', sessionID: 's2' }, 'p', 1, 'c1').workspace, { title: 'y', sessionID: 's1' }, 'p', 1, 'c2').workspace, managerID: 's2' }
     const pruned = pruneWorkspace(workspace, alive)
-    expect(ids(pruned)).toEqual(['w1:board', 'a', 'c', 'e', 'g'])
+    expect(ids(pruned)).toEqual(['w1:board', 'a', 'c', 'e', 'i', 'g'])
     expect(pruned.managerID).toBeNull()
     expect(pruned.cards.map((card) => card.sessionID)).toEqual([null, 's1'])
     expect(pruneWorkspace(pruned, alive)).toBe(pruned)

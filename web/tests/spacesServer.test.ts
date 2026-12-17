@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -576,6 +576,30 @@ describe('agents and the screens', () => {
     await expect(run('place_window', { workspace: id, kind: 'review' })).rejects.toThrow('Say which worktree')
     expect((await op(id, { op: 'show_in_review', id: opened.window, ref: 'neither' })).status).toBe(400)
     expect((await op(id, { op: 'show_in_review', id: opened.window })).status).toBe(400)
+  })
+
+  it('a markdown file as a window: named by its path from any checkout, read as it is now, and nothing else', async () => {
+    const { id } = await main()
+    const { repo, path, worker } = await (async () => {
+      const here = (await appState()).worktrees.find((entry) => entry.id === mainID)!
+      const { session } = await json(await h.post(`/api/workspace/${id}/session`, { title: 'Writes things', screenID: onScreen(await main(), 'Work').id, newWorktree: true }))
+      return { repo: here.path, path: (await appState()).worktrees.find((entry) => entry.id === session.worktreeID)!.path, worker: session }
+    })()
+    writeFileSync(join(repo, 'NOTES.md'), '# Notes\n')
+    writeFileSync(join(path, 'PLAN.md'), '# Plan\n')
+    const place = (item?: string) => run('place_window', { workspace: id, kind: 'document', item, screen: 'Work' })
+    expect(await place('NOTES.md')).toMatchObject({ screen: 'Work' })
+    expect(onScreen(await main(), 'Work').windows.at(-1)).toMatchObject({ kind: 'document', ref: `${mainID}:NOTES.md` })
+    await place(join(path, 'PLAN.md'))
+    expect(onScreen(await main(), 'Work').windows.at(-1)).toMatchObject({ ref: `${worker.worktreeID}:PLAN.md` })
+    expect(await as(worker.id, 'place_window', { kind: 'document', item: './docs/../PLAN.md' })).toContain('DID: ')   // from its own checkout
+    expect(onScreen(await main(), 'Work').windows.at(-1)).toMatchObject({ ref: `${worker.worktreeID}:PLAN.md` })
+    expect(await run('read_window', { workspace: id, window: 'NOTES.md' })).toMatchObject({ kind: 'document', title: 'NOTES.md', path: join(repo, 'NOTES.md'), shows: '# Notes\n' })
+    writeFileSync(join(repo, 'NOTES.md'), 'x'.repeat(20_010))
+    expect(await run('read_window', { workspace: id, window: 'NOTES.md' })).toMatchObject({ note: 'The first 20000 of 20010 characters: read the file for the rest.' })
+    for (const item of [undefined, 'src.py']) await expect(place(item)).rejects.toThrow('item is the path of a markdown file')
+    for (const item of ['../out.md', '/etc/out.md', `${repo}/../out.md`]) await expect(place(item)).rejects.toThrow('is in no checkout of this project')
+    for (const ref of [null, 'nope:a.md', `${mainID}:src.py`, `${mainID}:../a.md`, mainID]) expect((await op(id, { op: 'place', kind: 'document', ref, screenID: onScreen(await main(), 'Work').id })).status, String(ref)).toBe(400)
   })
 
   it('reads what any window shows; a terminal\'s output asks the person first', async () => {

@@ -49,6 +49,7 @@ test('Project files: the whole tree with changed folders counted, any file opens
   await page.getByRole('button', { name: 'All files' }).click()
   await expect(page.getByTestId('tree-dir').filter({ hasText: 'src' })).toContainText(/\+\d+/)   // the folder carries the change
   await page.getByTestId('tree-file').filter({ hasText: 'README.md' }).first().click()   // an unchanged file: only the project tree has it
+  await page.getByRole('button', { name: 'Source', exact: true }).click()   // markdown is a page first
   await expect(page.getByText(/F12 definition/)).toBeVisible()
   await expect(page.locator('.monaco-editor .view-line').first()).toBeAttached({ timeout: 30_000 })
   // Ask the definition provider directly through the page: the fake server answers for line 96 with another file.

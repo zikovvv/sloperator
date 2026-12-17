@@ -229,6 +229,13 @@ describe('git views', () => {
   })
   it('serves files inside a project and refuses everything else', async () => {
     expect((await json(await h.get(`/api/file?path=${encodeURIComponent(join(h.repo, 'README.md'))}`))).body.text).toContain('probe')
+    // Asked again with the version known, only a file that changed comes with its text.
+    const readme = `/api/file?path=${encodeURIComponent(join(h.repo, 'README.md'))}`
+    const { version } = (await json(await h.get(readme))).body
+    expect((await json(await h.get(`${readme}&since=${version}`))).body).toEqual({ path: expect.any(String), version })
+    writeFileSync(join(h.repo, 'README.md'), '# probe, longer\n')
+    expect((await json(await h.get(`${readme}&since=${version}`))).body.text).toBe('# probe, longer\n')
+    writeFileSync(join(h.repo, 'README.md'), '# probe\n')
     expect((await h.get('/api/file?path=/etc/passwd')).status).toBe(403)
     expect((await h.get(`/api/file?path=${encodeURIComponent(join(h.repo, 'missing.txt'))}`)).status).toBe(404)
   })

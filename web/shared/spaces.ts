@@ -1,9 +1,11 @@
+import { documentOf } from './documents.ts'
+
 /**
  * Spaces: a project's themed workspaces, each a row of screens holding windows the person placed.
  * Windows are placed in percent of the screen; a screen's window order is its stacking order.
  * Every function returns a new workspace and leaves its argument alone; nothing moves by itself.
  */
-export type WindowKind = 'session' | 'board' | 'artifact' | 'terminal' | 'review' | 'prs' | 'usage' | 'tasks' | 'sessions' | 'worktrees' | 'artifacts' | 'files' | 'browser'
+export type WindowKind = 'session' | 'board' | 'artifact' | 'terminal' | 'review' | 'prs' | 'usage' | 'tasks' | 'sessions' | 'worktrees' | 'artifacts' | 'files' | 'browser' | 'document'
 
 /**
  * What the app and its agents know of each kind of window. A new kind starts with a row here and a
@@ -14,7 +16,7 @@ export interface WindowContract {
   /** Several of them, in the dock. */
   group: string
   /** What its `ref` names. A checkout's windows go when it goes; a review can also name a branch or pull request. */
-  shows: 'session' | 'artifact' | 'checkout' | 'workspace' | 'page' | null
+  shows: 'session' | 'artifact' | 'checkout' | 'workspace' | 'page' | 'document' | null
   /** What a new one starts as, in percent of the screen. */
   size: { w: number; h: number }
   /** A list to pick from: opened, used and closed again, with Esc too. */
@@ -36,6 +38,7 @@ export const WINDOWS: Record<WindowKind, WindowContract> = {
   worktrees: { name: 'Worktrees', group: 'Worktrees', shows: null, launcher: true, size: { w: 34, h: 44 }, reads: 'where to look: list_workspace', does: 'place it' },
   artifacts: { name: 'Artifacts', group: 'Artifacts', shows: null, launcher: true, size: { w: 30, h: 50 }, reads: 'where to look: list_workspaces', does: 'place it' },
   files: { name: 'Files', group: 'Files', shows: 'checkout', size: { w: 60, h: 80 }, reads: 'which checkout it lists', does: 'place it' },
+  document: { name: 'Document', group: 'Documents', shows: 'document', size: { w: 42, h: 86 }, reads: 'the text of its markdown file as it is now', does: 'edit the file: the window follows it' },
   browser: { name: 'Browser', group: 'Browsers', shows: 'page', size: { w: 56, h: 76 }, reads: 'the address it was sent to', does: 'place it' },
 }
 export const WINDOW_KINDS = Object.keys(WINDOWS) as WindowKind[]
@@ -385,6 +388,7 @@ export function pruneWorkspace(workspace: Workspace, alive: Alive): Workspace {
     switch (WINDOWS[window.kind].shows) {
       case 'session': return alive.sessions.has(ref)
       case 'artifact': return alive.artifacts.has(ref)
+      case 'document': return alive.worktrees.has(documentOf(window.ref)?.worktreeID ?? '')
       case 'checkout': return alive.worktrees.has(ref) || (window.kind === 'review' && !!reviewOf(window.ref))
       default: return true
     }

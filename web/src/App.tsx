@@ -13,7 +13,7 @@ import { GlobalManagerButton } from './components/GlobalManagerButton.tsx'
 import { FolderPicker } from './components/FolderPicker.tsx'
 import { readStored, startDrag, useStoredFlag, useStoredNumber, useStoredValue, writeStored } from './lib/resizable.ts'
 import { FALLBACK_CATALOG, type ModelCatalog } from '../shared/models.ts'
-import { ModelSelect } from './components/ModelSelect.tsx'
+import { ACCESS, DEFAULT_EFFORT, EFFORTS, SessionControls } from './components/SessionControls.tsx'
 import { inWorktree, parseFileRef } from './lib/fileRef.ts'
 import { compose } from './lib/quote.ts'
 import { TasksTab } from './components/TasksTab.tsx'
@@ -34,16 +34,6 @@ import { unreadBySession, type Notice } from '../shared/notices.ts'
 import type { LiveMap } from './lib/api.ts'
 
 type Tab = 'sessions' | 'infra' | 'usage' | 'prs' | 'github' | 'tasks'
-
-const EFFORTS: Record<Session['engine'], Array<string | null>> = {
-  claude: [null, 'low', 'medium', 'high', 'xhigh', 'max'],
-  codex: [null, 'minimal', 'low', 'medium', 'high', 'xhigh'],
-}
-/** What each engine runs at when no effort is asked for; the chooser says so instead of "Effort". */
-const DEFAULT_EFFORT: Record<Session['engine'], string> = { claude: 'high', codex: 'medium' }
-const ACCESS: Array<[Session['accessMode'], string]> = [
-  ['safe', 'Read only'], ['edits', 'Auto edits'], ['full', 'Full access'],
-]
 
 /** The open conversation: what it says as it comes is drawn here, not by the whole app. */
 function OpenChat({ history = NOTHING, ...rest }: { history: TranscriptItem[] | undefined } & Omit<ComponentProps<typeof Chat>, 'items'>) {
@@ -490,26 +480,7 @@ export default function App() {
                   {session.totalCostUSD > 0 && (
                     <span className="chip font-mono">${session.totalCostUSD.toFixed(3)}</span>)}
 
-                  <select className="chip-button" aria-label="Engine" value={session.engine}
-                          onChange={(event) => void api.patchSession(session.id, {
-                            engine: event.target.value as Session['engine'] })}>
-                    <option value="claude">Claude</option>
-                    <option value="codex">Codex</option>
-                  </select>
-                  <ModelSelect engine={catalog[session.engine]} value={session.model ?? catalog[session.engine].strongest}
-                               onChange={(model) => void api.patchSession(session.id, { model })} />
-                  <select className="chip-button" aria-label="Reasoning effort" value={session.effort ?? ''}
-                          onChange={(event) => void api.patchSession(session.id, {
-                            effort: event.target.value || null } as Partial<Session>)}>
-                    {EFFORTS[session.engine].map((value) => (
-                      <option key={value ?? 'default'} value={value ?? ''}>{value ?? `${DEFAULT_EFFORT[session.engine]} (default)`}</option>))}
-                  </select>
-                  <select className="chip-button" aria-label="Access mode" value={session.accessMode}
-                          title="Read only: nothing is changed. Auto edits: files are edited without asking; commands, the web and questions come to you in the chat. Full access: nothing asks."
-                          onChange={(event) => void api.patchSession(session.id, {
-                            accessMode: event.target.value as Session['accessMode'] })}>
-                    {ACCESS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                  </select>
+                  <SessionControls session={session} catalog={catalog} />
                   <select className="chip-button" aria-label="Log detail" title="How much of the agent's work to show"
                           value={density} onChange={(event) => chooseDensity(event.target.value as LogDensity)}>
                     <option value="ubercompact">Ubercompact</option>
@@ -616,7 +587,7 @@ export default function App() {
       <div className="relative h-full w-full overflow-hidden" data-testid="spaces-shell">
         {mapProject ? (
           <SpacesView key={mapProject.id} project={mapProject} projects={byRecency} worktrees={store.worktrees} sessions={store.sessions}
-                      running={store.running} asking={store.asking} connected={store.connected} skills={skills} density={density}
+                      running={store.running} asking={store.asking} connected={store.connected} skills={skills} density={density} catalog={catalog}
                       storeWorkspaces={store.workspaces[mapProject.id]} storeArtifacts={store.artifacts}
                       unread={attention} goingTo={goingTo} onArrived={() => setGoingTo(null)} bell={bell('spaces-pill')}
                       globalManager={managerButton('spaces-pill')}
@@ -627,6 +598,7 @@ export default function App() {
                         const home = store.worktrees.find((entry) => entry.id === store.sessions.find((candidate) => candidate.id === id)!.worktreeID)!
                         openSession(id); setShowReview(true); setOpenRequest(fileRequest(reference, home))
                       }}
+                      onOpenPath={(id, path) => { openWorktree(id); setShowReview(true); setOpenRequest(fileRequest(path, store.worktrees.find((entry) => entry.id === id)!)) }}
                       onSettings={() => setSettingsOpen(true)} onChanged={refresh} />
         ) : (
           <div className="grid h-full place-items-center text-ink-500">

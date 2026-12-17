@@ -1197,7 +1197,9 @@ export async function startServer(options: ServerOptions) {
       return shown === null ? response.status(404).json({ error: `${place.file} is not on ${of.branch}.` }) : response.json({ path, name: basename(path), text: shown })
     }
     if (!existsSync(path)) return response.status(404).json({ error: 'not found' })
-    response.json({ path, name: basename(path), text: readFileSync(path, 'utf8') })
+    const { mtimeMs, size } = statSync(path)
+    const version = `${mtimeMs}-${size}`
+    response.json(request.query.since === version ? { path, version } : { path, name: basename(path), version, text: readFileSync(path, 'utf8') })
   })
 
   const server = createServer(app)
