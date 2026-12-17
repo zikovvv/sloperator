@@ -21,10 +21,10 @@ describe('appearance settings', () => {
     const { THEMES } = await import('../../src/lib/theme.ts')
     await open()
     await waitFor(() => expect(cssVar('--ink-950')).toBe(THEMES.warm.ink['950']))   // warm by default
-    fireEvent.click(screen.getByRole('button', { name: 'Cold dark' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Midnight blue' }))
     await waitFor(() => expect(cssVar('--ink-950')).toBe(THEMES.cold.ink['950']))
     expect(cssVar('--accent')).toBe(THEMES.cold.accent)
-    fireEvent.click(screen.getByRole('button', { name: 'Neutral grey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Graphite' }))
     await waitFor(() => expect(cssVar('--accent')).toBe(THEMES.neutral.accent))
     expect(JSON.parse(localStorage.getItem('orchestrator.appearance')!).theme).toBe('neutral')
   })
@@ -43,6 +43,11 @@ describe('appearance settings', () => {
     expect(resets).toHaveLength(3)
     fireEvent.click(resets[0])
     await waitFor(() => expect(cssVar('--accent')).toBe(THEMES.warm.accent))
+    // Another theme is taken as it is drawn, without the colours of your own.
+    fireEvent.click(screen.getByRole('button', { name: 'Light paper' }))
+    await waitFor(() => expect(cssVar('--ink-950')).toBe(THEMES.paper.ink['950']))
+    expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Light paper' }).getAttribute('aria-pressed')).toBe('true')
   })
 
   it('changes the font and the text size', async () => {

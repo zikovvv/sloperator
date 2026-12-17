@@ -123,11 +123,11 @@ describe('compact and ubercompact views', () => {
     expect(screen.getByTestId('turn-fold').textContent).toBe('▸Worked in 1 step · 1 tool call')
     fireEvent.click(screen.getByTestId('turn-fold'))
     expect(screen.getByTestId('step-fold').textContent).toBe('▸1 tool call · tool')
-    expect(screen.getByText('Claude').className).toContain('text-orange-400')
+    expect(screen.getByText('Claude').className).toContain('text-claude')
     cleanup()
     await mount([item('tool', 'x', { toolName: undefined, toolOutput: 'out' }), item('assistant', 'done', { engine: 'claude' })], 'verbose')
     expect(screen.getByText('tool')).toBeTruthy()
-    expect(screen.getByText('Claude').className).toContain('text-orange-400')
+    expect(screen.getByText('Claude').className).toContain('text-claude')
   })
 
   it('a turn still running shows its live step breathing with what it is on, and keeps the folds after', async () => {

@@ -103,7 +103,7 @@ export function InfraTab() {
             <button className="btn-primary" onClick={() => void save()}>Save</button>
           </>}
         </div>
-        {error && <div className="border-b border-bad/40 bg-bad/10 px-3 py-1.5 text-[12px] text-red-200">{error}</div>}
+        {error && <div className="border-b border-bad/40 bg-bad/10 px-3 py-1.5 text-[12px] text-bad-ink">{error}</div>}
         <div className="min-h-0 flex-1 overflow-auto">
           {isMarkdown && preview && !dirty ? (
             <div className="mx-auto max-w-3xl p-4">
@@ -189,7 +189,7 @@ export function UsageTab() {
       <div className="mb-10 inline-flex gap-1 rounded-lg border border-ink-800 p-1" role="tablist" aria-label="Engine">
         {(Object.keys(USAGE_WORDING) as EngineKind[]).map((kind) => (
           <button key={kind} role="tab" aria-selected={engine === kind} onClick={() => choose(kind)}
-            className={`rounded-md px-4 py-1.5 text-[13px] ${engine === kind ? 'bg-ink-700 text-white' : 'text-ink-400 hover:text-ink-100'}`}>
+            className={`rounded-md px-4 py-1.5 text-[13px] ${engine === kind ? 'bg-ink-700 text-lift' : 'text-ink-400 hover:text-ink-100'}`}>
             {USAGE_WORDING[kind].name}
           </button>))}
       </div>
@@ -200,7 +200,7 @@ export function UsageTab() {
         : (
           <>
             <div className="mb-10 flex items-baseline gap-3">
-              <h1 className="text-[22px] font-semibold text-white">Plan usage limits</h1>
+              <h1 className="text-[22px] font-semibold text-lift">Plan usage limits</h1>
               <span className="text-[18px] text-ink-400">{usage.plan}</span>
               {engine === 'codex' && (
                 <span className="text-[13px] text-ink-500">
@@ -210,15 +210,15 @@ export function UsageTab() {
             </div>
             {sessionLimits.map((limit) => (
               <LimitRow key={limit.kind + limit.label} label={limit.label} sub={resetsIn(limit.resetsAt, now)} percent={limit.percent} />))}
-            <h2 className="mb-8 mt-14 text-[22px] font-semibold text-white">Weekly limits</h2>
+            <h2 className="mb-8 mt-14 text-[22px] font-semibold text-lift">Weekly limits</h2>
             {wording.limitsHelp && (
-              <a className="mb-10 inline-block text-[15px] text-[#7aa2ff] underline underline-offset-4"
+              <a className="mb-10 inline-block text-[15px] text-link underline underline-offset-4"
                  href={wording.limitsHelp} target="_blank" rel="noreferrer">Learn more about usage limits</a>)}
             {weekly.map((limit) => (
               <LimitRow key={limit.kind + limit.label} label={limit.label} sub={resetsOn(limit.resetsAt)} percent={limit.percent} />))}
             {usage.extra && (
               <>
-                <h2 className="mb-8 mt-14 text-[22px] font-semibold text-white">Extra usage</h2>
+                <h2 className="mb-8 mt-14 text-[22px] font-semibold text-lift">Extra usage</h2>
                 <LimitRow
                   label={usage.extra.enabled ? 'Pay-as-you-go credits' : 'Extra usage is off'}
                   sub={usage.extra.enabled
@@ -234,7 +234,7 @@ export function UsageTab() {
       {/* ---- everything the transcripts on this machine can tell ---- */}
       {report && (
         <>
-          <h2 className="mb-2 mt-20 text-[22px] font-semibold text-white">What this machine has spent</h2>
+          <h2 className="mb-2 mt-20 text-[22px] font-semibold text-lift">What this machine has spent</h2>
           <p className="mb-8 text-[13px] text-ink-400">
             API-equivalent cost of every {wording.unit} in the last 30 days, from
             {' '}{report.scannedFiles} transcript files. On a plan you do not pay this; it is what the same
@@ -247,7 +247,7 @@ export function UsageTab() {
             <TotalCard counted={wording.counted} title="Last 30 days" bucket={report.last30} />
           </div>
 
-          <h3 className="mb-3 text-[17px] font-semibold text-white">
+          <h3 className="mb-3 text-[17px] font-semibold text-lift">
             Current 5-hour window
             {active && <span className="ml-3 text-[13px] font-normal text-ink-400">
               started {new Date(active.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
@@ -262,11 +262,11 @@ export function UsageTab() {
               ]} />
             : <div className="panel mb-10 p-4 text-ink-400">No {wording.counted} in the current window.</div>}
 
-          <h3 className="mb-3 mt-10 text-[17px] font-semibold text-white">By model, last 30 days</h3>
+          <h3 className="mb-3 mt-10 text-[17px] font-semibold text-lift">By model, last 30 days</h3>
           <BucketTable counted={wording.counted} rows={Object.entries(report.byModel).sort(([, a], [, b]) => b.costUSD - a.costUSD)
             .map(([name, bucket]) => ({ name, bucket }))} />
 
-          <h3 className="mb-3 mt-10 text-[17px] font-semibold text-white">By day</h3>
+          <h3 className="mb-3 mt-10 text-[17px] font-semibold text-lift">By day</h3>
           <BucketTable counted={wording.counted} rows={report.daily.slice(0, 30).map((day) => ({
             name: new Date(`${day.date}T12:00:00`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }),
             bucket: day,
@@ -274,10 +274,10 @@ export function UsageTab() {
               .map(([model, bucket]) => `${model} $${bucket.costUSD.toFixed(0)}`).join(' · '),
           }))} />
 
-          <h3 className="mb-3 mt-10 text-[17px] font-semibold text-white">By project, last 30 days</h3>
+          <h3 className="mb-3 mt-10 text-[17px] font-semibold text-lift">By project, last 30 days</h3>
           <BucketTable counted={wording.counted} rows={report.byProject.slice(0, 25).map((entry) => ({ name: entry.project, bucket: entry }))} />
 
-          <h3 className="mb-3 mt-10 text-[17px] font-semibold text-white">Orchestrator sessions</h3>
+          <h3 className="mb-3 mt-10 text-[17px] font-semibold text-lift">Orchestrator sessions</h3>
           <div className="panel mb-10 overflow-x-auto">
             <table className="w-full text-[13px]">
               <thead className="text-left text-[11px] uppercase tracking-wide text-ink-500">
@@ -305,7 +305,7 @@ export function UsageTab() {
             </table>
           </div>
 
-          <h3 className="mb-3 mt-10 text-[17px] font-semibold text-white">
+          <h3 className="mb-3 mt-10 text-[17px] font-semibold text-lift">
             Rates used
             <span className="ml-3 text-[13px] font-normal text-ink-400">USD per million tokens · change them in Settings</span>
           </h3>
@@ -344,7 +344,7 @@ function TotalCard({ title, bucket, counted }: { title: string; bucket: UsageBuc
   return (
     <div className="panel p-4">
       <div className="text-[12px] uppercase tracking-wide text-ink-500">{title}</div>
-      <div className="mt-1 text-[26px] font-semibold text-white">${bucket.costUSD.toFixed(2)}</div>
+      <div className="mt-1 text-[26px] font-semibold text-lift">${bucket.costUSD.toFixed(2)}</div>
       <div className="mt-2 text-[12px] text-ink-400">
         {fmt(bucket.messages)} {counted} · {fmt(bucket.output)} out · {fmt(bucket.cacheRead + bucket.cacheWrite)} cache
       </div>
@@ -387,12 +387,12 @@ function LimitRow({ label, sub, percent }: { label: string; sub: string; percent
   return (
     <div className="mb-10 grid grid-cols-[minmax(180px,1fr)_2fr_auto] items-center gap-8">
       <div>
-        <div className="text-[18px] text-white">{label}</div>
+        <div className="text-[18px] text-lift">{label}</div>
         <div className="mt-2 text-[16px] text-ink-400">{sub}</div>
       </div>
-      <div className="h-[14px] overflow-hidden rounded-full bg-[#1a2a4d]" role="progressbar"
+      <div className="h-[14px] overflow-hidden rounded-full bg-link/20" role="progressbar"
            aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
-        <div className="h-full rounded-full bg-[#3b6ee0]" style={{ width: `${Math.min(100, percent)}%` }} />
+        <div className="h-full rounded-full bg-link" style={{ width: `${Math.min(100, percent)}%` }} />
       </div>
       <div className="w-24 text-right text-[18px] text-ink-300">{percent}% used</div>
     </div>
@@ -452,7 +452,7 @@ export function GitHubTab({ projects, defaultProjectID, onOpenSession, onChanged
         <button className="btn-quiet ml-auto" onClick={load}>Refresh</button>
       </div>
 
-      {error && <div className="rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-red-200">{error}</div>}
+      {error && <div className="rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-bad-ink">{error}</div>}
 
       {result.ok === false
         ? <div className="panel p-4 text-ink-300">{result.message}</div>

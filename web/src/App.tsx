@@ -472,7 +472,7 @@ export default function App() {
                   <div className="flex rounded-md bg-ink-850 p-0.5" role="group" aria-label="Steering">
                     {(['queue', 'steer'] as const).map((choice) => (
                       <button key={choice} aria-pressed={session.steeringMode === choice}
-                              className={`rounded px-2 py-0.5 text-[11px] ${session.steeringMode === choice ? 'bg-ink-700 text-white' : 'text-ink-400'}`}
+                              className={`rounded px-2 py-0.5 text-[11px] ${session.steeringMode === choice ? 'bg-ink-700 text-lift' : 'text-ink-400'}`}
                               title={choice === 'queue'
                                 ? 'A message sent while the agent runs waits for the turn to end'
                                 : 'A message sent while the agent runs interrupts it'}
@@ -496,7 +496,7 @@ export default function App() {
                     <option value="normal">Normal</option>
                     <option value="verbose">Verbose</option>
                   </select>
-                  <button className={`chip-button ${showTerminal ? 'bg-white/10 text-ink-100' : ''}`}
+                  <button className={`chip-button ${showTerminal ? 'bg-lift/10 text-ink-100' : ''}`}
                           aria-label="Toggle terminal" aria-pressed={showTerminal}
                           title="Terminal in this worktree (⌘J)"
                           onClick={() => setShowTerminal((value) => !value)}>⌨ Terminal</button>
@@ -679,16 +679,16 @@ export default function App() {
             <div className="label px-2 pt-1">Projects</div>
             {byRecency.map((candidate) => (
               <button key={candidate.id} role="menuitemradio" aria-checked={candidate.id === mapProject?.id}
-                      className={`block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10 ${candidate.id === mapProject?.id ? 'text-accent' : ''}`}
+                      className={`block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-lift/10 ${candidate.id === mapProject?.id ? 'text-accent' : ''}`}
                       onClick={() => { setMapProjectID(candidate.id); closeWindow(); setMapMenu(false) }}>{candidate.name}</button>))}
-            <button role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left text-ink-400 hover:bg-white/10"
+            <button role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left text-ink-400 hover:bg-lift/10"
                     onClick={() => { setAddingProject(true); setMapMenu(false) }}>+ Add project…</button>
             <div className="label px-2 pt-2">Views</div>
             {TABS.map(([id, label]) => (
-              <button key={id} role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10"
+              <button key={id} role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-lift/10"
                       onClick={() => { if (id === 'prs') setPRQuery(null); setTab(id); setMapMenu(false) }}>{label}</button>))}
-            <button role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10" onClick={() => { setPaletteOpen(true); setMapMenu(false) }}>Jump anywhere ⌘K</button>
-            <button role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10" onClick={() => { setNoticesOpen(true); setMapMenu(false) }}>Notifications ⌘⇧L</button>
+            <button role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-lift/10" onClick={() => { setPaletteOpen(true); setMapMenu(false) }}>Jump anywhere ⌘K</button>
+            <button role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-lift/10" onClick={() => { setNoticesOpen(true); setMapMenu(false) }}>Notifications ⌘⇧L</button>
           </div>)}
         {mapMenu && <div className="fixed inset-0 z-20" data-testid="map-menu-backdrop" onClick={() => setMapMenu(false)} />}
         {addingProject && (
@@ -730,7 +730,7 @@ export default function App() {
               role="tab"
               aria-selected={tab === id}
               className={`rounded-md px-2.5 py-1 text-[12px] transition-colors ${
-                tab === id ? 'bg-ink-700 text-white' : 'text-ink-400 hover:bg-white/5'}`}
+                tab === id ? 'bg-ink-700 text-lift' : 'text-ink-400 hover:bg-lift/5'}`}
               onClick={() => { if (id === 'prs') setPRQuery(null); setTab(id as Tab) }}
             >{label}</button>))}
         </div>

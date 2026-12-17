@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { api, type TerminalInfo } from '../lib/api.ts'
 import { useKeptValue } from '../lib/resizable.ts'
+import { currentLook, onLook, terminalTheme } from '../lib/theme.ts'
 
 /** Shells belong to the worktree, not the session; several can be open at once. */
 export function TerminalDrawer({ worktreeID, worktreeName, onClose, signIn }: {
@@ -52,12 +53,12 @@ export function TerminalDrawer({ worktreeID, worktreeName, onClose, signIn }: {
   const close = (id: string) => void api.closeTerminal(id).then(() => refresh())
 
   return (
-    <div className="flex h-full min-h-0 flex-col border-t border-ink-800 bg-[#0b0d12]">
+    <div className="flex h-full min-h-0 flex-col border-t border-ink-800 bg-ink-950">
       <div className="flex items-center gap-1 border-b border-ink-800 px-2 py-1" role="tablist" aria-label="Terminals">
         <span className="mr-2 text-[11px] text-ink-500">{worktreeName}</span>
         {terminals.map((terminal) => (
           <button key={terminal.id} role="tab" aria-selected={terminal.id === activeID}
-                  className={`chip-button ${terminal.id === activeID ? 'bg-ink-700 text-white' : ''}`}
+                  className={`chip-button ${terminal.id === activeID ? 'bg-ink-700 text-lift' : ''}`}
                   onClick={() => setActiveID(terminal.id)}>
             {terminal.title}
             <span className="ml-2 text-ink-500 hover:text-bad" aria-label="Close terminal"
@@ -67,7 +68,7 @@ export function TerminalDrawer({ worktreeID, worktreeName, onClose, signIn }: {
         <span className="ml-auto text-[10px] text-ink-500">⌘J hides</span>
         <button className="icon-button" aria-label="Hide terminal" onClick={onClose}>▾</button>
       </div>
-      {error && <div className="px-3 py-1 text-[11px] text-red-200">{error}</div>}
+      {error && <div className="px-3 py-1 text-[11px] text-bad-ink">{error}</div>}
       <div className="relative min-h-0 flex-1">
         {terminals.map((terminal) => (
           <div key={terminal.id} className="absolute inset-0" hidden={terminal.id !== activeID}>
@@ -86,7 +87,7 @@ function XTerm({ id, visible }: { id: string; visible: boolean }) {
     const host = hostRef.current!
     const terminal = new Terminal({
       fontSize: 12, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-      theme: { background: '#0b0d12', foreground: '#e6e9f0', cursor: '#5b8cff' },
+      theme: terminalTheme(currentLook()),
       cursorBlink: true, scrollback: 5000, allowProposedApi: true,
     })
     const fit = new FitAddon()
@@ -121,7 +122,9 @@ function XTerm({ id, visible }: { id: string; visible: boolean }) {
     const observer = new ResizeObserver(() => fit.fit())
     observer.observe(host)
 
-    return () => { disposed = true; clearTimeout(retry); observer.disconnect(); input.dispose(); resize.dispose(); socket.close(); terminal.dispose() }
+    const unpaint = onLook(() => { terminal.options.theme = terminalTheme(currentLook()) })
+
+    return () => { disposed = true; unpaint(); clearTimeout(retry); observer.disconnect(); input.dispose(); resize.dispose(); socket.close(); terminal.dispose() }
   }, [id])
 
   useEffect(() => { if (visible) setTimeout(() => fitRef.current?.fit(), 0) }, [visible])

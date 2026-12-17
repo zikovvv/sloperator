@@ -104,6 +104,9 @@ Project  (git repo; git init happens automatically when you add a non-git folder
   hang off them as live cards. Hover anything to see all of it. Links leave from named points on
   a node's side; ⌘-drag moves a node with everything it links to. Two fingers pan, a pinch zooms.
   The logo chip switches views, the project name at the top switches, adds and removes projects.
+- **Colour themes** (Settings → Colour scheme): eight, six dark and two light, each shown in its own
+  colours and taken the moment you click it, by the editor, code, diagrams and terminals too. Your own
+  accent, borders and background go on top; words turn dark or light to stay readable on them.
 - **Spaces** (Settings → Interface → Spaces): each project as themed workspaces, like macOS
   Spaces. A workspace has a kanban board that is its memory, a manager session you ask in the bar
   at the top ("put the GPU use on screen 2"), and screens of windows you place and size yourself:

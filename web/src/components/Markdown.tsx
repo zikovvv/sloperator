@@ -1,6 +1,7 @@
 import { headingSlug } from '../../shared/documents.ts'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { colouredBefore, highlight } from '../lib/highlight.ts'
+import { useLook } from '../lib/theme.ts'
 
 /**
  * Block-level Markdown. Agent output is mostly headings, lists and fenced code, and rendering
@@ -139,7 +140,7 @@ function Inline({ text, onOpenFile, resolveImage }: {
             {token.slice(1, -1)}
           </code>)
       } else if (token.startsWith('**')) {
-        result.push(<strong key={key++} className="font-semibold text-white">{token.slice(2, -2)}</strong>)
+        result.push(<strong key={key++} className="font-semibold text-lift">{token.slice(2, -2)}</strong>)
       } else if (token.startsWith('~~')) {
         result.push(<del key={key++} className="text-ink-400">{token.slice(2, -2)}</del>)
       } else if (/^https?:/.test(token)) {
@@ -205,17 +206,18 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 
 /** A mermaid diagram, drawn once the renderer has loaded; the source stands in for it if it cannot be drawn. */
 export function Mermaid({ text }: { text: string }) {
+  const { light } = useLook()
   const [svg, setSvg] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   useEffect(() => {
     let live = true
     void import('mermaid').then(async ({ default: mermaid }) => {
-      mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'strict' })
+      mermaid.initialize({ startOnLoad: false, theme: light ? 'default' : 'dark', securityLevel: 'strict' })
       const { svg: drawn } = await mermaid.render(`mermaid-${Math.random().toString(36).slice(2)}`, text)
       if (live) setSvg(drawn)
     }).catch((error: Error) => { if (live) setFailure(error.message) })
     return () => { live = false }
-  }, [text])
+  }, [text, light])
   if (failure) return <div><CodeBlock text={text} language="mermaid" /><div className="mt-1 text-[11px] text-warn">Could not draw this diagram: {failure}</div></div>
   if (!svg) return <pre className="rounded-md border border-ink-800 bg-ink-950/60 p-2.5 font-mono text-[12px] text-ink-400">{text}</pre>
   return <div className="mermaid-box overflow-x-auto rounded-md border border-ink-800 bg-ink-950/60 p-3" data-testid="mermaid" dangerouslySetInnerHTML={{ __html: svg }} />
@@ -223,6 +225,7 @@ export function Mermaid({ text }: { text: string }) {
 
 export function CodeBlock({ text, language, wrap = false }: { text: string; language: string | null; wrap?: boolean }) {
   // Monaco colours it once it is loaded; until then (and for languages it lacks) the text stands as is.
+  const { light } = useLook()
   const [html, setHtml] = useState(() => colouredBefore(text, language))
   useEffect(() => {
     const before = colouredBefore(text, language)
@@ -230,7 +233,7 @@ export function CodeBlock({ text, language, wrap = false }: { text: string; lang
     let live = true
     void highlight(text, language).then((result) => { if (live) setHtml(result) })
     return () => { live = false }
-  }, [text, language])
+  }, [text, language, light])
   return (
     <div className="group relative">
       <pre className={`rounded-md border border-ink-800 bg-ink-950/60 p-2.5 ${wrap ? 'max-h-80 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]' : 'overflow-x-auto'}`}>
@@ -262,7 +265,7 @@ export const Markdown = memo(function Markdown({ text, onOpenFile, resolveImage 
           case 'heading': {
             const size = block.level <= 1 ? 'text-[16px]' : block.level === 2 ? 'text-[14px]' : 'text-[13px]'
             return (
-              <div key={index} data-slug={headingSlug(block.text)} className={`${size} font-semibold text-white ${block.level <= 2 ? 'mt-3' : 'mt-2'}`}>
+              <div key={index} data-slug={headingSlug(block.text)} className={`${size} font-semibold text-lift ${block.level <= 2 ? 'mt-3' : 'mt-2'}`}>
                 <Inline text={block.text} onOpenFile={onOpenFile} resolveImage={resolveImage} />
               </div>)
           }

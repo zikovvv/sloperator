@@ -41,7 +41,7 @@ export function FolderPicker({ title, onCancel, onPick }: { title: string; onCan
                  onChange={(event) => setTyped(event.target.value)}
                  onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); go(typed.trim()) } }} />
         </div>
-        {error && <div className="mb-2 text-[11px] text-red-200">{error}</div>}
+        {error && <div className="mb-2 text-[11px] text-bad-ink">{error}</div>}
         <div className="min-h-[200px] flex-1 overflow-y-auto rounded-md border border-ink-800" role="listbox" aria-label="Folders">
           {listing?.folders.map((folder) => (
             <button key={folder.path} role="option" aria-selected={false} className="row row-idle w-full text-left" onClick={() => go(folder.path)}>

@@ -1,3 +1,5 @@
+import { currentLook } from './theme.ts'
+
 const ALIASES: Record<string, string> = {
   sh: 'shell', bash: 'shell', zsh: 'shell', console: 'shell', shellscript: 'shell',
   ts: 'typescript', tsx: 'typescript', js: 'javascript', jsx: 'javascript', mjs: 'javascript',
@@ -28,7 +30,9 @@ function colorizer(): Promise<Colorizer | null> {
 /** The latest blocks as they were coloured: a chat coming back on screen shows them at once, and draws them once. */
 const coloured = new Map<string, string>()
 const COLOURED_KEPT = 400, COLOURED_LONGEST = 20_000
-export const colouredBefore = (text: string, tag: string | null | undefined) => coloured.get(`${tag}\n${text}`) ?? null
+/** Its classes mean other colours on a light page than on a dark one. */
+const keyOf = (text: string, tag: string | null | undefined) => `${currentLook().light}\n${tag}\n${text}`
+export const colouredBefore = (text: string, tag: string | null | undefined) => coloured.get(keyOf(text, tag)) ?? null
 
 /** Tokenised HTML for a code block, or null when nothing can colour it: the text then stands as is. */
 export async function highlight(text: string, tag: string | null | undefined): Promise<string | null> {
@@ -37,8 +41,9 @@ export async function highlight(text: string, tag: string | null | undefined): P
   const engine = await colorizer()
   if (!engine || !engine.knows(language)) return null
   try {
+    const key = keyOf(text, tag)
     const html = await engine.colorize(text, language)
-    if (text.length <= COLOURED_LONGEST) coloured.set(`${tag}\n${text}`, html)
+    if (text.length <= COLOURED_LONGEST) coloured.set(key, html)
     if (coloured.size > COLOURED_KEPT) coloured.delete(coloured.keys().next().value!)
     return html
   } catch { return null }

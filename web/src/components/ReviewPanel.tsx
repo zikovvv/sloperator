@@ -440,7 +440,7 @@ export function ReviewPanel({
         {onCollapse && (
           <PanelToggle collapsed={false} onClick={onCollapse}
                        label="Hide review panel" title="Hide the review panel (⌘⇧R)" />)}
-        <button className={`icon-button ${panelOpen ? 'bg-white/10 text-ink-100' : ''}`} aria-label="Files and settings"
+        <button className={`icon-button ${panelOpen ? 'bg-lift/10 text-ink-100' : ''}`} aria-label="Files and settings"
                 aria-pressed={panelOpen} title="Files, scope and settings"
                 onClick={() => patch({ panelOpen: !panelOpen })}>☰</button>
         {mode === 'file' && (
@@ -478,19 +478,19 @@ export function ReviewPanel({
         {selection && (
           <button className="btn-primary py-0.5 text-[11px]" title="Quote the selected lines in the next message (⌘⏎)"
                   onClick={quoteLines}>Quote → chat</button>)}
-        <button className={`chip-button ${wrap ? 'bg-white/10 text-ink-100' : ''}`} aria-label="Wrap long lines" aria-pressed={wrap}
+        <button className={`chip-button ${wrap ? 'bg-lift/10 text-ink-100' : ''}`} aria-label="Wrap long lines" aria-pressed={wrap}
                 title="Wrap long lines to the panel's width (⌥Z)" onClick={() => patch({ wrap: !wrap })}>Wrap</button>
         <button className="icon-button" aria-label="Refresh diff" title="Fetch origin and read the diff again" onClick={() => void refresh(true)}>⟳</button>
       </div>
       {notice && (
-        <div className="flex items-center gap-2 border-b border-warn/40 bg-warn/10 px-2 py-1 text-[11px] text-yellow-200">
+        <div className="flex items-center gap-2 border-b border-warn/40 bg-warn/10 px-2 py-1 text-[11px] text-warn-ink">
           <span className="flex-1">{notice}</span>
           <button className="underline" onClick={() => setNotice(null)}>dismiss</button>
         </div>)}
 
       <div className="flex min-h-0 flex-1">
         <div className="review-code relative min-w-0 flex-1">
-          {failure && <div className="px-3 py-2 text-[12px] text-red-200">{failure}</div>}
+          {failure && <div className="px-3 py-2 text-[12px] text-bad-ink">{failure}</div>}
           {asPage && (mode === 'file' || sides?.path === shownPath) ? (
             <DocumentView key={shownPath} text={mode === 'file' ? fileText : sides!.after} path={shownPath!} root={at ? null : worktreePath} placeKey={`orchestrator.pageAt.${worktreeID}.${shownPath}`}
                           onOpen={(reference) => { const { path, line } = parseFileRef(reference); showFile(path, line) }} />
@@ -499,7 +499,7 @@ export function ReviewPanel({
               key={viewing.path}
               value={fileText}
               language={languageFor(viewing.path)}
-              theme="vs-dark"
+              theme="app"
               beforeMount={beforeMount}
               onMount={(editor) => {
                 wireEditor(editor, (line) => line)
@@ -515,7 +515,7 @@ export function ReviewPanel({
               original={sides.before}
               modified={sides.after}
               language={languageFor(file.path)}
-              theme="vs-dark"
+              theme="app"
               beforeMount={beforeMount}
               options={{ ...editorOptions, renderSideBySide: false, renderMarginRevertIcon: false, diffWordWrap: wrap ? 'on' : 'off' }}
               onMount={(editor) => {
@@ -582,7 +582,7 @@ export function ReviewPanel({
                 <div className="flex rounded-md bg-ink-850 p-0.5" role="group" aria-label="Which files">
                   {(['changed', 'all'] as const).map((choice) => (
                     <button key={choice} aria-pressed={treeMode === choice}
-                            className={`rounded px-2 py-0.5 text-[11px] ${treeMode === choice ? 'bg-ink-700 text-white' : 'text-ink-400'}`}
+                            className={`rounded px-2 py-0.5 text-[11px] ${treeMode === choice ? 'bg-ink-700 text-lift' : 'text-ink-400'}`}
                             onClick={() => patch({ treeMode: choice })}>
                       {choice === 'changed' ? 'Changed' : 'All files'}
                     </button>))}

@@ -380,6 +380,11 @@ describe('TerminalDrawer with a shell already open', () => {
     sockets[0].readyState = 3
     act(() => { instances[0].data('x'); instances[0].resize({ cols: 1, rows: 1 }) })
     expect(sockets[0].sent).toHaveLength(sent)
+    // A new theme paints the shell that is open.
+    const { applyAppearance, DEFAULT_APPEARANCE } = await import('../../src/lib/theme.ts')
+    instances[0].options = {}
+    act(() => applyAppearance({ ...DEFAULT_APPEARANCE, theme: 'daylight' }, document.documentElement))
+    expect(instances[0].options.theme.background).toBe('#f0f3f7')
   })
 })
 

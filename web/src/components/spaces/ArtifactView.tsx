@@ -68,7 +68,7 @@ export function Rendering({ rendered, history }: { rendered: Rendered; history: 
         </div>)
     case 'markdown': return <div className="p-3 text-[13px]" data-kind="markdown"><Markdown text={rendered.text} /></div>
     // Its own document with no access to the app: scripts run, but only inside the frame.
-    case 'html': return <iframe className="h-full w-full bg-white" title="Artifact page" sandbox="allow-scripts" srcDoc={rendered.html} data-kind="html" />
+    case 'html': return <iframe className="h-full w-full bg-[#fff]" title="Artifact page" sandbox="allow-scripts" srcDoc={rendered.html} data-kind="html" />
     default: return <pre className="spaces-text" data-kind="text">{rendered.text}</pre>
   }
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 beforeEach(() => { vi.resetModules() })
@@ -15,6 +15,10 @@ describe('a mermaid block in the chat', () => {
     await waitFor(() => expect(screen.getByTestId('mermaid').innerHTML).toContain('data-drawn="15"'))
     expect(initialize).toHaveBeenCalledWith(expect.objectContaining({ startOnLoad: false, theme: 'dark' }))
     expect(screen.getByText('let x = 1')).toBeTruthy()   // other code is still code
+    // A light theme: drawn anew in light colours.
+    const { applyAppearance, DEFAULT_APPEARANCE } = await import('../../src/lib/theme.ts')
+    act(() => applyAppearance({ ...DEFAULT_APPEARANCE, theme: 'daylight' }, document.documentElement))
+    await waitFor(() => expect(initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: 'default' })))
   })
 
   it('keeps the source and says why when the diagram cannot be drawn', async () => {

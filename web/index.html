@@ -3,6 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      {
+        const root = document.documentElement
+        root.style.background = 'rgb(20 17 14)'
+        try { root.style.cssText = JSON.parse(localStorage.getItem('orchestrator.page')) || root.style.cssText } catch {}
+        root.dataset.light = String(root.style.colorScheme === 'light')
+      }
+    </script>
     <title>Sloperator</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>

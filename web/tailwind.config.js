@@ -13,7 +13,11 @@ export default {
           soft: 'rgb(var(--accent) / 0.13)',
           strong: 'rgb(var(--accent) / 0.85)',
         },
-        ok: '#3fb950', warn: '#d29922', bad: '#f85149',
+        'on-accent': 'rgb(var(--on-accent) / <alpha-value>)',
+        // What stands out from the page: white over a dark one, black over a light one.
+        lift: 'rgb(var(--lift) / <alpha-value>)',
+        ...Object.fromEntries(['ok', 'warn', 'bad', 'ok-ink', 'warn-ink', 'bad-ink', 'error-page', 'claude', 'codex', 'merged', 'link', 'rose', 'gold', 'leaf', 'plum', 'sky']
+          .map((name) => [name, `rgb(var(--${name}) / <alpha-value>)`])),
       },
       fontFamily: {
         mono: ['ui-monospace', 'SFMono-Regular', 'SF Mono', 'Menlo', 'monospace'],

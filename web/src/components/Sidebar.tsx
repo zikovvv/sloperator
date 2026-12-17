@@ -61,8 +61,8 @@ function RowMenu({ items }: { items: Array<{ label: string; danger?: boolean; ru
               <button
                 key={item.label}
                 role="menuitem"
-                className={`block w-full px-3 py-1.5 text-left text-[12px] hover:bg-white/10 ${
-                  item.danger ? 'text-red-300' : ''}`}
+                className={`block w-full px-3 py-1.5 text-left text-[12px] hover:bg-lift/10 ${
+                  item.danger ? 'text-bad-ink' : ''}`}
                 onClick={(event) => { event.stopPropagation(); setOpen(false); item.run() }}
               >{item.label}</button>))}
           </div>
@@ -254,7 +254,7 @@ export function Sidebar({
                 onClick={() => onSelectSession(session.id)}
                 onKeyDown={(event) => event.key === 'Enter' && onSelectSession(session.id)}
               >
-                <span className={`text-[9px] ${session.engine === 'claude' ? 'text-orange-400' : 'text-teal-400'}`}>●</span>
+                <span className={`text-[9px] ${session.engine === 'claude' ? 'text-claude' : 'text-codex'}`}>●</span>
                 <span className="flex-1 truncate text-[11px]">{session.title}</span>
                 {session.isPinned && <span className="text-[10px] text-warn">▲</span>}
                 {toneOf(session) !== 'idle' && <Dot tone={toneOf(session)} />}

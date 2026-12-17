@@ -1,5 +1,6 @@
 import * as monaco from 'monaco-editor'
 import { loader } from '@monaco-editor/react'
+import { currentLook, editorTheme, onLook } from './theme.ts'
 import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
 import tsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker'
 import jsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker'
@@ -20,5 +21,11 @@ import htmlWorker from 'monaco-editor/esm/vs/language/html/html.worker?worker'
   },
 }
 loader.config({ monaco })
+
+/** The one theme every editor is drawn in, redefined as the app's colours change. */
+export const EDITOR_THEME = 'app'
+const paint = () => { monaco.editor.defineTheme(EDITOR_THEME, editorTheme(currentLook())); monaco.editor.setTheme(EDITOR_THEME) }
+paint()
+onLook(paint)
 
 export { monaco }

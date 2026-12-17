@@ -27,12 +27,12 @@ export function Toasts({ kindOf, onGo }: { kindOf: (notice: Notice) => string; o
       {toasts.map((entry) => (
         <div key={entry.id} data-status={'notice' in entry ? NOTICE_KINDS[entry.notice.kind].status : undefined}
              className={`toast pointer-events-auto rounded-lg border px-3 py-2 text-[12px] shadow-xl ${
-               'tone' in entry && entry.tone === 'error' ? 'border-bad/40 bg-[#2a1416] text-red-100' : 'border-ink-700 bg-ink-850 text-ink-100'}`}>
+               'tone' in entry && entry.tone === 'error' ? 'border-bad/40 bg-error-page text-bad-ink' : 'border-ink-700 bg-ink-850 text-ink-100'}`}>
           <div className="flex items-start gap-2">
             {'notice' in entry ? (
               <button className="flex min-w-0 flex-1 items-start gap-2 text-left" onClick={() => { drop(entry.id); onGo(entry.notice) }}><NoticeLine notice={entry.notice} kindOf={kindOf} /></button>
             ) : <span className="flex-1 whitespace-pre-wrap break-words">{entry.text}</span>}
-            <button className="text-ink-400 hover:text-white" aria-label="Dismiss" onClick={() => drop(entry.id)}>×</button>
+            <button className="text-ink-400 hover:text-lift" aria-label="Dismiss" onClick={() => drop(entry.id)}>×</button>
           </div>
         </div>))}
     </div>

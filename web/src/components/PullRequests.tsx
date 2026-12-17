@@ -57,7 +57,7 @@ const STATE_RANK: Record<string, number> = { open: 0, draft: 1, merged: 2, close
 const PR_STATE: Record<string, { label: string; className: string }> = {
   open: { label: 'Open', className: 'text-ok' },
   draft: { label: 'Draft', className: 'text-ink-500' },
-  merged: { label: 'Merged', className: 'text-purple-400' },
+  merged: { label: 'Merged', className: 'text-merged' },
   closed: { label: 'Closed', className: 'text-bad' },
 }
 
@@ -342,14 +342,14 @@ export function PullRequestsTab({
         <div className="flex gap-1" role="group" aria-label="States">
           {PR_STATES.map((state) => (
             <button key={state} aria-pressed={states.has(state)}
-                    className={`btn text-[11px] ${states.has(state) ? 'bg-ink-700 text-white' : 'bg-ink-850 text-ink-400'}`}
+                    className={`btn text-[11px] ${states.has(state) ? 'bg-ink-700 text-lift' : 'bg-ink-850 text-ink-400'}`}
                     onClick={() => toggleState(state)}>
               <span className={PR_STATE[state].className}>●</span> {PR_STATE[state].label}{settled ? ` ${countOf(state)}` : ''}
             </button>))}
         </div>
       </div>
 
-      {error && <div className="rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-red-200">{error}</div>}
+      {error && <div className="rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-bad-ink">{error}</div>}
 
       {result.ok === false
         ? <div className="panel p-4 text-ink-300">{result.message}</div>
@@ -374,7 +374,7 @@ export function PullRequestsTab({
                     <span className="font-mono text-ink-400">#{pr.number}</span>
                     <span className="truncate font-medium">{pr.title}</span>
                     {pr.unread > 0 && (
-                      <span className="rounded-md bg-warn px-2 py-0.5 text-[12px] font-bold text-ink-900"
+                      <span className="rounded-md bg-warn px-2 py-0.5 text-[12px] font-bold text-ink-950"
                             title="Unread GitHub notifications for you on this PR">
                         {pr.unread} unread
                       </span>)}
@@ -383,7 +383,7 @@ export function PullRequestsTab({
                             title="Your review was requested">review requested</span>)}
                     {pr.state === 'draft' && <span className="chip" title="Draft: not ready for review">draft</span>}
                     {pr.state === 'open' && <span className="chip text-ok" title="Ready for review">ready</span>}
-                    {pr.state === 'merged' && <span className="chip text-purple-400" title={when(pr.mergedAt, 'Merged')}>merged {agoText(pr.mergedAt)}</span>}
+                    {pr.state === 'merged' && <span className="chip text-merged" title={when(pr.mergedAt, 'Merged')}>merged {agoText(pr.mergedAt)}</span>}
                     {pr.state === 'closed' && <span className="chip text-bad" title={when(pr.closedAt, 'Closed')}>closed {agoText(pr.closedAt)}</span>}
                     {pr.isMine && <span className="chip">yours</span>}
                     <Checks pr={pr} />
@@ -470,6 +470,6 @@ export function PullRequestsTab({
 export const PR_STATE_TONE: Record<string, { dot: string; label: string }> = {
   open: { dot: 'bg-ok', label: 'Open' },
   draft: { dot: 'bg-ink-400', label: 'Draft' },
-  merged: { dot: 'bg-purple-400', label: 'Merged' },
+  merged: { dot: 'bg-merged', label: 'Merged' },
   closed: { dot: 'bg-bad', label: 'Closed' },
 }

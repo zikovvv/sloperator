@@ -373,7 +373,7 @@ export function MapView({ project, projects, board, sessions, worktrees, running
                  onClick={(event) => { event.stopPropagation(); if (linking) pick(region.id) }}
                  onDoubleClick={(event) => { event.stopPropagation(); if (region.collapsed) openRegion(region.id) }}
                  onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setMenu({ x: event.clientX, y: event.clientY, id: region.id, kind: 'region' }) }}>
-              <div className="map-region-title flex items-center gap-2 px-3" style={{ color: color(region), cursor: isFocus ? 'default' : 'grab' }}
+              <div className="map-region-title flex items-center gap-2 px-3" style={{ ['--region' as string]: color(region), cursor: isFocus ? 'default' : 'grab' }}
                    onPointerEnter={hoverOn(region.id)} onPointerLeave={hoverOff}
                    onPointerDown={(event) => { hoverOff(); if (!isFocus && !editing) startDrag(event, region.id, 'region', place) }}
                    onDoubleClick={(event) => { event.stopPropagation(); setEditing({ id: region.id, text: region.title }) }}>
@@ -436,7 +436,7 @@ export function MapView({ project, projects, board, sessions, worktrees, running
                                onSend={(text) => void api.send(node.ref!, text, []).then(() => { setDrafts((all) => ({ ...all, [node.id]: '' })); setSent(node.id) }).catch(reportError)} />
                 : (<>
                   <div className="flex items-center gap-2 pr-12">
-                    {node.kind === 'pr' && <span className={`h-2 w-2 shrink-0 rounded-full ${node.data.state === 'merged' ? 'bg-purple-400' : node.data.state === 'closed' ? 'bg-bad' : 'bg-ok'}`} />}
+                    {node.kind === 'pr' && <span className={`h-2 w-2 shrink-0 rounded-full ${node.data.state === 'merged' ? 'bg-merged' : node.data.state === 'closed' ? 'bg-bad' : 'bg-ok'}`} />}
                     <span className="truncate text-[12px] font-medium">{node.kind === 'pr' ? `#${node.ref} ${node.title === `#${node.ref}` ? '' : node.title}` : node.title}</span>
                   </div>
                   <div className="mt-1 truncate pr-12 text-[10px] text-ink-400">
@@ -466,7 +466,7 @@ export function MapView({ project, projects, board, sessions, worktrees, running
       </div>
 
       {/* Above the window's drag strip, and clickable all over: anywhere on it opens the projects; a folder's crumb opens that folder. */}
-      <div className="map-glass map-no-drag absolute left-1/2 top-3 z-30 flex -translate-x-1/2 cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[12px] hover:bg-white/5" data-testid="crumbs"
+      <div className="map-glass map-no-drag absolute left-1/2 top-3 z-30 flex -translate-x-1/2 cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[12px] hover:bg-lift/5" data-testid="crumbs"
            onClick={() => { setFocus(null); setProjectMenu((open) => !open) }}>
         <button className="map-crumb" aria-haspopup="menu" aria-expanded={projectMenu}>{project.name} <span className="text-ink-500">▾</span></button>
         {crumbs.map((region) => (
@@ -481,13 +481,13 @@ export function MapView({ project, projects, board, sessions, worktrees, running
         <div className="fixed inset-0 z-30" data-testid="project-menu-backdrop" onClick={() => setProjectMenu(false)} />
         <div className="map-glass absolute left-1/2 top-12 z-40 min-w-[260px] -translate-x-1/2 rounded-xl p-1 text-[12px]" role="menu" aria-label="Projects" data-testid="project-menu">
           {projects.map((candidate) => (
-            <div key={candidate.id} className="flex items-center rounded-lg hover:bg-white/10">
+            <div key={candidate.id} className="flex items-center rounded-lg hover:bg-lift/10">
               <button role="menuitemradio" aria-checked={candidate.id === project.id} className={`min-w-0 flex-1 truncate px-2.5 py-1.5 text-left ${candidate.id === project.id ? 'text-accent' : ''}`}
                       title={candidate.path} onClick={() => { setProjectMenu(false); onSwitchProject(candidate.id) }}>{candidate.name}</button>
               <button className="icon-button mr-1 text-ink-500 hover:text-bad" aria-label={`Remove ${candidate.name}`} title="Remove from Sloperator"
                       onClick={() => { setProjectMenu(false); setRemoving(candidate) }}>✕</button>
             </div>))}
-          <button role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left text-ink-400 hover:bg-white/10"
+          <button role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left text-ink-400 hover:bg-lift/10"
                   onClick={() => { setProjectMenu(false); onAddProject() }}>+ Add project…</button>
         </div>
       </>)}
@@ -539,7 +539,7 @@ export function MapView({ project, projects, board, sessions, worktrees, running
                 <MenuItem onClick={() => { setAsking({ id: region.id, title: region.title, text: '' }); setMenu(null) }}>Ask the agent…</MenuItem>
                 <div className="flex gap-1 px-2 py-1.5" role="group" aria-label="Colour">
                   {COLORS.map((value) => (
-                    <button key={value} className="h-4 w-4 rounded-full ring-offset-1 hover:ring-2 ring-white/60" style={{ background: value }} aria-label={`Colour ${value}`}
+                    <button key={value} className="h-4 w-4 rounded-full ring-offset-1 hover:ring-2 ring-lift/60" style={{ background: value }} aria-label={`Colour ${value}`}
                             onClick={() => { void change({ op: 'update_region', id: region.id, color: value }); setMenu(null) }} />))}
                 </div>
                 {region.kind === 'folder' && <MenuItem onClick={() => { void change({ op: 'remove_region', id: region.id }); setMenu(null) }}>Remove folder, keep contents</MenuItem>}
@@ -604,7 +604,7 @@ export function MapView({ project, projects, board, sessions, worktrees, running
 
 function MenuItem({ children, onClick, danger }: { children: React.ReactNode; onClick: () => void; danger?: boolean }) {
   return (
-    <button role="menuitem" className={`block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10 ${danger ? 'text-red-300' : ''}`} onClick={onClick}>{children}</button>
+    <button role="menuitem" className={`block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-lift/10 ${danger ? 'text-bad-ink' : ''}`} onClick={onClick}>{children}</button>
   )
 }
 

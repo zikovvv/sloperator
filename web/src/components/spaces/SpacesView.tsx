@@ -491,7 +491,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
               <button role="menuitem" onClick={() => { setMenu(null); setRenaming(true) }}>Rename</button>
               <div className="flex gap-1 px-2 py-1" aria-label="Colour">
                 {['#e08a45', '#6aa2dc', '#6fbf73', '#b98be0', '#e5c07b', '#56b6c2', '#e06c75'].map((color) => (
-                  <button key={color} aria-label={`Colour ${color}`} className="h-4 w-4 rounded-full" style={{ background: color, outline: color === workspace.color ? '2px solid white' : 'none' }}
+                  <button key={color} aria-label={`Colour ${color}`} className="h-4 w-4 rounded-full" style={{ background: color, outline: color === workspace.color ? '2px solid rgb(var(--lift))' : 'none' }}
                           onClick={() => { setMenu(null); void api.patchWorkspace(workspace.id, { color }).catch(reportError) }} />))}
               </div>
               <button role="menuitem" onClick={() => { setMenu(null); void api.workspaceManager(workspace.id, true, screen.id).catch(reportError) }}

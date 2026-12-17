@@ -290,7 +290,7 @@ function ErrorItem({ item, running, onContinue, onSignIn }: {
 }) {
   const signedOut = !!onSignIn && isAuthFailure(item.text)
   return (
-    <div className="rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-[12px] text-red-200">
+    <div className="rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-[12px] text-bad-ink">
       <div className="whitespace-pre-wrap">{item.text}</div>
       {item.canRetry && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -300,7 +300,7 @@ function ErrorItem({ item, running, onContinue, onSignIn }: {
           <button className={`${signedOut ? 'chip-button' : 'btn-primary'} py-0.5 text-[11px]`} disabled={running}
                   title="Send your last message again; the engine resumes this conversation"
                   onClick={onContinue}>Continue</button>
-          <span className="text-[11px] text-red-200/70">
+          <span className="text-[11px] text-bad-ink/70">
             {signedOut
               ? 'The login was revoked or has expired. Sign in again, then Continue.'
               : isConnectionFailure(item.text)
@@ -327,7 +327,7 @@ function Answered({ item, onOpenFile, resolveImage }: { item: TranscriptItem } &
   return (
     <div className="space-y-1" data-quote-item={item.id} data-quote-label={quoteLabel(item, null)}>
       <div className="flex items-center gap-2 text-[10px] text-ink-500">
-        <span className={item.engine === 'claude' ? 'text-orange-400' : 'text-teal-400'}>{item.engine === 'codex' ? 'Codex' : 'Claude'}</span>
+        <span className={item.engine === 'claude' ? 'text-claude' : 'text-codex'}>{item.engine === 'codex' ? 'Codex' : 'Claude'}</span>
         <Ago at={item.timestamp} />
       </div>
       <Markdown text={item.text} onOpenFile={onOpenFile} resolveImage={resolveImage} />
@@ -614,7 +614,7 @@ export const Chat = steady(function Chat({
           {!items.length && empty !== null && (
             <div className="space-y-3 pt-2">
               <div>
-                <div className="text-[14px] font-semibold text-white">{empty}</div>
+                <div className="text-[14px] font-semibold text-lift">{empty}</div>
                 <p className="text-ink-400">
                   CLAUDE.md is picked up natively by both engines. ⏎ sends · ⇧⏎ newline ·
                   <span className="font-mono"> / </span>skills · ⌘K for everything else.
@@ -735,7 +735,7 @@ export const Chat = steady(function Chat({
             className="field max-h-52 min-h-[38px] flex-1 resize-none"
           />
           <button
-            className={`icon-button h-9 w-9 ${voice.state === 'recording' ? 'bg-bad/25 text-red-300' : ''}`}
+            className={`icon-button h-9 w-9 ${voice.state === 'recording' ? 'bg-bad/25 text-bad-ink' : ''}`}
             title={voice.state === 'unavailable' ? (voice.hint ?? 'Voice unavailable') : 'Dictate (⌘⇧V)'}
             aria-label="Dictate"
             disabled={voice.state === 'unavailable'}

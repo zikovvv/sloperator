@@ -1,7 +1,7 @@
 import { dockOf, type DockSettings } from '../../shared/spaces.ts'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useStoredValue } from '../lib/resizable.ts'
-import { applyAppearance, DEFAULT_APPEARANCE, FONTS, THEMES, type Appearance } from '../lib/theme.ts'
+import { applyAppearance, DEFAULT_APPEARANCE, FONTS, lookOf, THEMES, type Appearance, type ThemeName } from '../lib/theme.ts'
 import { useEscape } from '../lib/useEscape.ts'
 import type { Project } from '../../shared/types.ts'
 import { api } from '../lib/api.ts'
@@ -133,7 +133,7 @@ export function NewWorktreeDialog({ project, inUse, onClose, onCreated }: {
         <div className="mb-3 flex gap-1">
           {(['new', 'existing'] as const).map((option) => (
             <button key={option}
-                    className={`btn flex-1 ${mode === option ? 'bg-accent text-white' : 'bg-ink-800 text-ink-300'}`}
+                    className={`btn flex-1 ${mode === option ? 'bg-accent text-on-accent' : 'bg-ink-800 text-ink-300'}`}
                     onClick={() => setMode(option)}>
               {option === 'new' ? 'New branch' : 'Existing branch'}
             </button>))}
@@ -176,7 +176,7 @@ export function NewWorktreeDialog({ project, inUse, onClose, onCreated }: {
           </span>
         </label>
 
-        {error && <div className="mb-2 rounded-md border border-bad/40 bg-bad/10 px-2 py-1.5 text-red-200">{error}</div>}
+        {error && <div className="mb-2 rounded-md border border-bad/40 bg-bad/10 px-2 py-1.5 text-bad-ink">{error}</div>}
 
         <div className="flex justify-end gap-2">
           <button className="btn-quiet" onClick={onClose}>Cancel</button>
@@ -188,6 +188,20 @@ export function NewWorktreeDialog({ project, inUse, onClose, onCreated }: {
       </div>
     </div>
   )
+}
+
+/** A window, some words and a button in a theme's own colours. */
+function ThemePreview({ name }: { name: ThemeName }) {
+  return (
+    <span className="theme-mini" aria-hidden style={lookOf({ ...DEFAULT_APPEARANCE, theme: name }).vars as CSSProperties}>
+      <span className="flex w-[30%] flex-col gap-1 border-r border-ink-800 bg-ink-900 p-1">
+        <span className="h-1 rounded bg-accent/60" /><span className="h-1 rounded bg-ink-700" /><span className="h-1 rounded bg-ink-700" />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5 p-1">
+        <span className="font-semibold">Ready</span><span className="text-ink-400">3 files <span className="text-ok">+12</span> <span className="text-bad">-4</span></span>
+        <span className="mt-auto rounded bg-accent px-1 text-on-accent">Send</span>
+      </span>
+    </span>)
 }
 
 /** Colours and type, applied live. Kept in the browser: it is how this screen looks, not project state. */
@@ -206,11 +220,10 @@ function AppearanceSettings() {
   return (
     <div className="mb-3">
       <label className="label">Colour scheme</label>
-      <div className="mt-1 flex gap-1.5" role="group" aria-label="Colour scheme">
+      <div className="mt-1 grid grid-cols-4 gap-1.5" role="group" aria-label="Colour scheme">
         {(Object.keys(THEMES) as Array<keyof typeof THEMES>).map((name) => (
           <button key={name} aria-pressed={appearance.theme === name}
-                  className={`chip-button ${appearance.theme === name ? 'bg-ink-700 text-ink-100' : ''}`}
-                  onClick={() => set({ theme: name })}>{THEMES[name].label}</button>))}
+                  className="theme-card" onClick={() => set({ theme: name, border: '', background: '', accent: '' })}><ThemePreview name={name} />{THEMES[name].label}</button>))}
       </div>
 
       <div className="mt-2 grid grid-cols-3 gap-2">
@@ -326,7 +339,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <div className="mb-4 grid grid-cols-2 gap-3">
           {([['visualAnswers', 'Visual answers', 'Claude answers in tables, diagrams and one-line elements instead of prose.']] as const).map(([key, title, hint]) => (
             <label key={key} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${settings[key] ? 'border-accent/60 bg-accent/10' : 'border-ink-700 hover:border-ink-500'}`}>
-              <input type="checkbox" className="mt-0.5 h-5 w-9 cursor-pointer appearance-none rounded-full bg-ink-700 transition-colors checked:bg-accent before:block before:h-4 before:w-4 before:translate-x-0.5 before:translate-y-0.5 before:rounded-full before:bg-white before:transition-transform checked:before:translate-x-[18px]"
+              <input type="checkbox" className="mt-0.5 h-5 w-9 cursor-pointer appearance-none rounded-full bg-ink-700 transition-colors checked:bg-accent before:block before:h-4 before:w-4 before:translate-x-0.5 before:translate-y-0.5 before:rounded-full before:bg-[#fff] before:transition-transform checked:before:translate-x-[18px]"
                      role="switch" aria-checked={!!settings[key]} aria-label={title} checked={!!settings[key]}
                      onChange={(event) => save({ [key]: event.target.checked })} />
               <span><span className="block text-[13px] font-semibold">{title}</span><span className="block text-[11px] text-ink-400">{hint}</span></span>

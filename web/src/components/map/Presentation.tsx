@@ -61,7 +61,7 @@ export function Presentation({ decks, start = 0, onClose, onOpenFile }: {
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 backdrop-blur-sm" onClick={onClose}
          role="dialog" aria-modal="true" aria-label={deck.title} data-testid="presentation">
       <div className="map-deck-window flex h-[88vh] w-[min(1180px,94vw)] flex-col rounded-2xl" onClick={(event) => event.stopPropagation()}>
-        <div className="flex flex-wrap items-center gap-2 border-b border-white/5 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-lift/5 px-4 py-3">
           {decks.length > 1
             ? <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Presentations">
                 {decks.map((entry, index) => (
@@ -82,7 +82,7 @@ export function Presentation({ decks, start = 0, onClose, onOpenFile }: {
               </>
             : <div key={`${at.deck}-${at.frame}`} className="map-slide text-[17px]"><Markdown text={deck.slides![at.frame]} onOpenFile={onOpenFile} /></div>}
         </div>
-        <div className="flex flex-wrap items-center gap-2 border-t border-white/5 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2 border-t border-lift/5 px-4 py-3">
           <button className="chip-button" aria-label="Previous frame" disabled={first} onClick={() => step(-1)}>← Back</button>
           <button className="btn-primary min-w-[92px]" aria-pressed={playing} onClick={play}>{playing ? '❚❚ Pause' : '▶ Play'}</button>
           <button className="chip-button" aria-label="Next frame" disabled={last} onClick={() => step(1)}>Next →</button>

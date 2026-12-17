@@ -381,7 +381,7 @@ describe('the corners of the map', () => {
     expect(node('session:s3').textContent).toContain('Gone'); expect(node('session:s3').textContent).toContain('not started'); expect(node('session:s3').textContent).toContain('Nothing said yet.')
     expect(node('session:s1').textContent).toContain('waiting for you'); expect(node('session:s1').textContent).toContain('4 messages')
     expect(screen.getAllByTestId('session-preview')[0].textContent).toBe('agent: all done here')
-    expect(node('pr:8').querySelector('.bg-purple-400')).toBeTruthy(); expect(node('pr:8').textContent).toContain('pull request')
+    expect(node('pr:8').querySelector('.bg-merged')).toBeTruthy(); expect(node('pr:8').textContent).toContain('pull request')
     expect(node('pr:9').querySelector('.bg-bad')).toBeTruthy(); expect(node('pr:9').textContent).toContain('https://example.com/pr/9')
     expect(node('note:blank').textContent).toBe('Blanklinks')   // its title and its one connector
     expect(screen.getByTestId('live-card').textContent).toMatch(/^subagent.*review$/)   // background agent work counts as a subagent

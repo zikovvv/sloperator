@@ -70,7 +70,7 @@ export function ArtifactDialog({ workspace, worktrees, artifact, screenID, onClo
           <div className="mb-3 flex rounded-lg bg-ink-850 p-0.5" role="tablist">
             {([['describe', 'Describe it'], ['command', 'A command'], ['agent', 'Written by an agent']] as const).map(([id, label]) => (
               <button key={id} role="tab" aria-selected={mode === id} onClick={() => { setMode(id); setEvery(id === 'agent' ? 0 : 60) }}
-                      className={`flex-1 rounded-md px-2 py-1.5 text-[12px] ${mode === id ? 'bg-ink-700 text-white' : 'text-ink-400'}`}>{label}</button>))}
+                      className={`flex-1 rounded-md px-2 py-1.5 text-[12px] ${mode === id ? 'bg-ink-700 text-lift' : 'text-ink-400'}`}>{label}</button>))}
           </div>)}
 
         {mode === 'describe' && (

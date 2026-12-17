@@ -31,7 +31,7 @@ export function TasksTab({ onOpenSession, onStopSession }: {
           {data ? `${data.tasks.length} agent${data.tasks.length === 1 ? '' : 's'} · ${data.terminals.length} terminal${data.terminals.length === 1 ? '' : 's'}` : 'loading…'}
         </span>
       </div>
-      {error && <div className="rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-red-200">{error}</div>}
+      {error && <div className="rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-bad-ink">{error}</div>}
 
       {data && !data.tasks.length && (
         <div className="panel p-4 text-ink-400">No agent is running. Anything you start shows up here within a second.</div>)}

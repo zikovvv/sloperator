@@ -137,13 +137,13 @@ export function BrowserApp({ url, onBrowse }: { url: string; onBrowse: (url: str
     <div className="flex h-full min-h-0 flex-col">
       <form className="spaces-artifact-bar" onSubmit={(event) => { event.preventDefault(); const next = addressOf(typed); if (next) { onBrowse(next); setRound(round + 1) } else if (typed.trim()) reportError(new Error('Only http and https pages open here.')) }}>
         <button type="button" className="chip-button" aria-label="Reload" title="Reload" disabled={!url} onClick={() => setRound(round + 1)}>↻</button>
-        <input className="min-w-0 flex-1 rounded-md bg-ink-950/60 px-2 py-1 font-mono text-[12px] outline-none ring-1 ring-white/5 focus:ring-accent/60" aria-label="Address" placeholder="localhost:3000, or any address"
+        <input className="min-w-0 flex-1 rounded-md bg-ink-950/60 px-2 py-1 font-mono text-[12px] outline-none ring-1 ring-lift/5 focus:ring-accent/60" aria-label="Address" placeholder="localhost:3000, or any address"
                value={typed} onChange={(event) => setTyped(event.target.value)} />
         {url && <a className="chip-button" href={url} target="_blank" rel="noreferrer" title="Open in your own browser">↗</a>}
       </form>
       {!url ? <p className="p-4 text-ink-500">Type an address above. Pages that refuse to be shown inside another page stay blank here: open those with ↗.</p>
         : desktop ? <webview key={round} className="min-h-0 flex-1" src={url} />
-          : <iframe key={round} className="min-h-0 flex-1 border-0 bg-white" title="Page" src={url} referrerPolicy="no-referrer"
+          : <iframe key={round} className="min-h-0 flex-1 border-0 bg-[#fff]" title="Page" src={url} referrerPolicy="no-referrer"
                     sandbox={`allow-scripts allow-forms allow-popups allow-downloads${own ? '' : ' allow-same-origin'}`} />}
     </div>)
 }

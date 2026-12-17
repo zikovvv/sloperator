@@ -26,7 +26,7 @@ export function ImportDialog({ projectID, workspaceID, onClose, onChanged }: { p
           {!found && <p className="text-ink-500">Looking…</p>}
           {found && !found.length && <p className="text-ink-500">No conversations in this project's checkouts.</p>}
           {found?.map((conversation) => (
-            <label key={conversation.id} className="flex items-start gap-2 rounded-lg px-2 py-1.5 text-[13px] hover:bg-white/5">
+            <label key={conversation.id} className="flex items-start gap-2 rounded-lg px-2 py-1.5 text-[13px] hover:bg-lift/5">
               <input type="checkbox" className="mt-1" checked={chosen.includes(conversation.id)}
                      onChange={(event) => setChosen((current) => (event.target.checked ? [...current, conversation.id] : current.filter((id) => id !== conversation.id)))} />
               <span className="min-w-0 flex-1">

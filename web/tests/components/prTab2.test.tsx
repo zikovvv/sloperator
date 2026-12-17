@@ -179,7 +179,7 @@ describe('state, CI and teammates', () => {
     fireEvent.click(within(states).getByRole('button', { name: /Merged 1/ }))
     fireEvent.click(within(states).getByRole('button', { name: /Closed 1/ }))
     expect(rows()).toEqual([1, 2, 3, 4])
-    expect(circle(3).className).toContain('text-purple-400')
+    expect(circle(3).className).toContain('text-merged')
     expect(circle(4).className).toContain('text-bad')
     expect(within(screen.getByTestId('pr-3')).getByText(/merged .* ago/)).toBeTruthy()
     expect(within(screen.getByTestId('pr-4')).getByText(/closed .* ago/)).toBeTruthy()
