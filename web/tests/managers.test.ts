@@ -173,7 +173,7 @@ describe('a manager arranging its workspace', () => {
     expect((await windows()).find((window) => window.id === board.id)).toMatchObject({ x: 40, y: board.y, w: 55, h: board.h })
     expect(await arrange({ action: 'add_screen', title: 'Runs' })).toMatchObject({ workspace: workspace.id, screens: [{ windows: 2 }, { title: 'Runs', windows: 0 }] })
     await arrange({ action: 'rename_screen', screen: 'Runs', title: 'Training' })
-    await arrange({ action: 'send_window', window: 'Manager · Main', screen: 'Training' })
+    await arrange({ action: 'send_window', window: 'Main', screen: 'Training' })
     expect(await windows(1)).toMatchObject([{ kind: 'session', ref: workspace.managerID }])
     await run('place_window', { workspace: workspace.id, kind: 'usage', screen: 'Training' })
     await run('place_window', { workspace: workspace.id, kind: 'browser', item: 'http://localhost:4000', screen: 'Training' })

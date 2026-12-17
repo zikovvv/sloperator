@@ -8,7 +8,7 @@ export const SAYS: Record<WindowStatus, string> = { working: 'working', asks: 'n
 const KINDS: Record<WindowKind | 'worker' | 'manager' | 'watcher' | 'git' | 'settings', { color: string; name: string; draw: ReactNode }> = {
   session: { color: '#e08a45', name: 'Session', draw: <path d="M4 5h16v11H11l-5 4v-4H4z" /> },
   worker: { color: '#e08a45', name: 'Session', draw: <path d="M4 5h16v11H11l-5 4v-4H4z" /> },
-  manager: { color: '#f2c14e', name: 'Manager', draw: <path d="M3 8l5 4 4-7 4 7 5-4-2 11H5z" /> },
+  manager: { color: '#f2c14e', name: 'Main session', draw: <path d="M3 8l5 4 4-7 4 7 5-4-2 11H5z" /> },
   watcher: { color: '#d98fb4', name: 'Watcher', draw: <><path d="M2 12s4-6.5 10-6.5S22 12 22 12s-4 6.5-10 6.5S2 12 2 12z" /><circle cx="12" cy="12" r="2.6" fill="currentColor" /></> },
   board: { color: '#6aa2dc', name: 'Board', draw: <><rect x="3" y="4" width="5" height="16" rx="1" /><rect x="10" y="4" width="5" height="10" rx="1" /><rect x="17" y="4" width="4" height="13" rx="1" /></> },
   artifact: { color: '#b98be0', name: 'Artifact', draw: <path d="M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6" /> },

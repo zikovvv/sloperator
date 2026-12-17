@@ -62,7 +62,7 @@ export function SessionPicker({ projectID, sessions, workspace, workspaces, work
         <span className="flex items-center gap-1.5">
           {asking.has(session.id) ? <i className="dot-running bg-accent" title="Needs you" /> : running.has(session.id) && <i className="dot-running bg-ok" title="Working" />}
           <b>{session.title}</b>
-          {managers.has(session.id) && <em>manager</em>}
+          {managers.has(session.id) && <em>main</em>}
           <time>{when(session)}</time>
         </span>
         <small>{labelsOf(session)}</small>

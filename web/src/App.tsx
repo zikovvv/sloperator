@@ -605,7 +605,6 @@ export default function App() {
                       running={store.running} asking={store.asking} connected={store.connected} skills={skills} density={density} catalog={catalog}
                       storeWorkspaces={store.workspaces[mapProject.id]} storeArtifacts={store.artifacts}
                       unread={attention} goingTo={goingTo} onArrived={() => setGoingTo(null)} bell={bell('spaces-pill')}
-                      globalManager={managerButton('spaces-pill')}
                       generation={generation} covered={!!mapWindow} fullSessionID={tab === 'sessions' ? session?.id ?? null : null}
                       onSwitchProject={(id) => { setMapProjectID(id); closeWindow() }} onAddProject={() => setAddingProject(true)}
                       onOpenSession={openSession}

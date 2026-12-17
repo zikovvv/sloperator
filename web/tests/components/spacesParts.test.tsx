@@ -233,23 +233,23 @@ describe('the artifact dialog', () => {
     { id: 'w2', projectID: 'p', name: 'Runs', path: '/wt/runs', branch: 'runs', baseBranch: 'main', isMain: false, isExpanded: true },
     { id: 'w3', projectID: 'p', name: 'Old', path: '/wt/old', branch: 'old', baseBranch: 'main', isMain: false, isExpanded: true, isArchived: true },
   ]
-  it('describes it to the manager', async () => {
+  it('describes it to the main session', async () => {
     let fail = true
     const calls = mockAPI({ askWorkspace: async () => { if (fail) { fail = false; throw new Error('manager busy') } return {} } })
     const heard = toasts()
     const { ArtifactDialog } = await import('../../src/components/spaces/ArtifactDialog.tsx')
     const onClose = vi.fn()
     render(<ArtifactDialog workspace={workspaceOf()} worktrees={worktrees} screenID="sc2" onClose={onClose} />)
-    expect(screen.getByRole('button', { name: 'Ask the manager' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Ask the main session' }).hasAttribute('disabled')).toBe(true)
     fireEvent.change(screen.getByLabelText('What to watch'), { target: { value: 'RunPod pods with cost' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Ask the manager' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ask the main session' }))
     await waitFor(() => expect(heard).toContain('manager busy'))
     expect(onClose).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Ask the manager' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ask the main session' }))
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(calls.at(-1)![1][1]).toContain('Make a live artifact for this workspace and put it on screen: RunPod pods with cost.')
     expect(calls.at(-1)![1][2]).toBe('sc2')
-    expect(heard.at(-1)).toContain('Asked the manager')
+    expect(heard.at(-1)).toContain('Asked the main session')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     fireEvent.click(screen.getByRole('dialog'))
     expect(onClose).toHaveBeenCalledTimes(3)

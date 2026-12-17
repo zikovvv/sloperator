@@ -13,7 +13,7 @@ test('what happens on another screen: a toast top right, its colour on the pills
   await open(page)
   await call(page, 'PUT', '/api/settings', { spacesMode: true })
   await page.reload()
-  const manager = page.getByTestId('window').filter({ has: page.locator('.spaces-titlebar', { hasText: 'Manager · Main' }) })
+  const manager = page.getByTestId('window').filter({ has: page.locator('.spaces-titlebar', { hasText: 'Main' }) })
   await expect(manager).toBeVisible()
   const { id } = (await state(page)).sessions.find((session: any) => session.role === 'manager')
   const pills = page.getByRole('navigation', { name: 'Screens' }).getByRole('button')
@@ -23,7 +23,7 @@ test('what happens on another screen: a toast top right, its colour on the pills
   await away()
 
   await say(page, id, 'hello')
-  await expect(toast).toContainText('Manager · Main finished')
+  await expect(toast).toContainText('Main finished')
   await expect(toast).toContainText('Main · Screen 1')
   const box = (await toast.boundingBox())!
   expect(box.x + box.width).toBeGreaterThan(page.viewportSize()!.width - 40)
@@ -32,7 +32,7 @@ test('what happens on another screen: a toast top right, its colour on the pills
   await expect(page.locator('.spaces-ws-current').getByTitle('Here: answer ready')).toBeVisible()
   await expect(bell).toHaveText(/1/)
   const read = page.waitForRequest((request) => request.url().endsWith('/api/notices/read'))
-  await toast.getByText('Manager · Main finished').click()
+  await toast.getByText('Main finished').click()
   expect((await read).postDataJSON().ids).toHaveLength(1)
   await expect(manager).toBeVisible()
   await expect(toast).toHaveCount(0)

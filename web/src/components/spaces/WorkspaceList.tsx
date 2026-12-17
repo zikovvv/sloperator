@@ -38,7 +38,7 @@ export function WorkspaceList({ projectID, workspaces, sessions, current, stateO
             {status !== 'idle' && <em data-status={status}>{status === 'asks' ? 'needs you' : 'working'}</em>}
             {subs > 0 && <small>{subs} {subs === 1 ? 'sub-session' : 'sub-sessions'}</small>}
           </span>
-          <small>{(master && activity[master.id]?.last) || (master ? 'Nothing said yet.' : 'No master.')}</small>
+          <small>{(master && activity[master.id]?.last) || (master ? 'Nothing said yet.' : 'No main session.')}</small>
         </button>
       </div>)
   }

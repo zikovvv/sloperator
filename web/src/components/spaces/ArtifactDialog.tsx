@@ -48,7 +48,7 @@ export function ArtifactDialog({ workspace, worktrees, artifact, screenID, onClo
   const ask = () => act(async () => {
     await api.askWorkspace(workspace.id, `Make a live artifact for this workspace and put it on screen: ${wish.trim()}. `
       + 'Use add_artifact with a shell command that prints JSON or a table and a sensible refresh interval; run the command once yourself first to check it works.', screenID)
-    toast('Asked the manager: its window shows the artifact when it is made.', 'info')
+    toast('Asked the main session: its window shows the artifact when it is made.', 'info')
   })
   const save = () => act(async () => {
     const fields = { title, description, every, view, ...(mode === 'command' ? { command, worktreeID: worktreeID || null } : {}) }
@@ -77,10 +77,10 @@ export function ArtifactDialog({ workspace, worktrees, artifact, screenID, onClo
           <>
             <textarea className="field h-28 text-[13px]" autoFocus aria-label="What to watch" value={wish} onChange={(event) => setWish(event.target.value)}
                       placeholder="RunPod pods running, with GPU type and cost per hour; red when one has been idle for an hour" />
-            <p className="mt-1 text-[11px] text-ink-400">The manager writes the command, checks it runs, and puts the artifact on this screen.</p>
+            <p className="mt-1 text-[11px] text-ink-400">The main session writes the command, checks it runs, and puts the artifact on this screen.</p>
             <div className="mt-3 flex justify-end gap-2">
               <button className="btn" onClick={onClose}>Cancel</button>
-              <button className="btn-primary" disabled={!wish.trim() || busy} onClick={ask}>Ask the manager</button>
+              <button className="btn-primary" disabled={!wish.trim() || busy} onClick={ask}>Ask the main session</button>
             </div>
           </>)}
 

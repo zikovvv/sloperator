@@ -158,7 +158,7 @@ test('an artifact is quoted to the manager or the global one from its window', a
   await expect(artifact).toContainText('three pods are idle')
   await artifact.getByRole('button', { name: 'Quote' }).click()
   await page.getByRole('menuitem', { name: /^To the manager of/ }).click()
-  const manager = windowOf('Manager · Main')
+  const manager = windowOf('Main')
   await expect(manager.getByTestId('quote-chip')).toContainText('artifact "GPU use"')
   await manager.getByPlaceholder(/Message the agent/).fill('why idle?')
   const sent = page.waitForRequest((request) => request.url().endsWith('/send'))

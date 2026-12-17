@@ -335,7 +335,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <div className="mb-3 mt-1 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Interface">
           {([['classic', 'Classic', 'Worktrees on the left, the chat and the review beside them.'],
              ['map', 'Map', 'Every project as a map: folders, sessions, pull requests and notes on a canvas.'],
-             ['spaces', 'Spaces', 'Workspaces with a board, a manager and screens of windows: sessions, live artifacts, reviews.']] as const).map(([id, title, hint]) => {
+             ['spaces', 'Spaces', 'Workspaces, each one piece of work: its main session, a board and screens of windows: sessions, live artifacts, reviews.']] as const).map(([id, title, hint]) => {
             const current = settings.spacesMode ? 'spaces' : settings.mapMode ? 'map' : 'classic'
             return (
               <button key={id} role="radio" aria-checked={current === id} onClick={() => save({ mapMode: id === 'map', spacesMode: id === 'spaces' })}

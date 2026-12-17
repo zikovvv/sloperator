@@ -46,7 +46,9 @@ export const GLOBAL_MANAGER_PROMPT = 'You are Sloperator\'s global manager, the 
   + 'Do not do a project\'s own work: give it to that project\'s manager. Keep replies to a few lines.'
 
 /** What the manager of a workspace is called; the name follows the workspace's. */
-const managerTitle = (title: string) => `Manager · ${title}`
+/** A workspace's main session is called what the workspace is; the old "Manager · " name still counts as given by the app. */
+const managerTitle = (title: string) => title
+const autoTitled = (session: Session, title: string) => session.title === title || session.title === `Manager · ${title}`
 
 /** How a session finds its way on the screens; which one is whose is asked when it matters, as it changes while a turn runs. */
 const SCREENS_PROMPT = 'Your conversation is in a window on one of this workspace\'s screens. What you make because the person asked goes on that screen: leave screen out, and it does. '
@@ -228,7 +230,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
       return fail(response, 400, 'A project keeps at least one workspace open.')
     }
     const manager = state.sessions.find((entry) => entry.id === workspace.managerID)
-    if (title && manager && (workspace.unnamed || manager.title === managerTitle(workspace.title))) { retitle(manager, managerTitle(title)); manager.titleIsManual = true }
+    if (title && manager && (workspace.unnamed || autoTitled(manager, workspace.title))) { retitle(manager, managerTitle(title)); manager.titleIsManual = true }
     const { unnamed: _, archived: __, ...rest } = workspace
     response.json({ workspace: commit({ ...rest, title: title || workspace.title, color, ...(workspace.unnamed && !title ? { unnamed: true } : {}), ...(archived ? { archived } : {}) }) })
   })
@@ -361,7 +363,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
       // What it may do without asking is the person's to widen, not inherited from whatever session came before.
       session.accessMode = 'edits'
       deps.broadcast({ type: 'session', session })
-      if (current) { current.role = 'worker'; retitle(current, current.title === managerTitle(workspace.title) ? `Past manager · ${workspace.title}` : current.title) }
+      if (current) { current.role = 'worker'; retitle(current, autoTitled(current, workspace.title) ? `Earlier main session · ${workspace.title}` : current.title) }
       const { unnamed, ...latest } = workspaceOf(workspace.id)!
       return { session, workspace: commit(placeOn({ ...latest, ...(first && unnamed ? { unnamed } : {}), managerID: session.id }, screenID, 'session', session.id)) }
     }).finally(() => making.delete(workspace.id))
@@ -588,9 +590,8 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   /** A master named by its first messages names its unnamed workspace, and is called after it. */
   function titled(session: Session) {
     const workspace = state.workspaces.find((entry) => entry.managerID === session.id)
-    if (!workspace?.unnamed || session.title === DEFAULT_SESSION_TITLE || session.title === managerTitle(workspace.title)) return
-    retitle(session, managerTitle(session.title))
-    commit({ ...workspace, title: session.title.replace(/^Manager · /, '') })
+    if (!workspace?.unnamed || session.title === DEFAULT_SESSION_TITLE || session.title === workspace.title) return
+    commit({ ...workspace, title: session.title })
   }
 
   return { settle, vacated, titled, lookingAt: (workspaceID: string) => looking.get(workspaceID) ?? null, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }

@@ -46,7 +46,7 @@ test('a branch is reviewed with no worktree of it; an agent turns that window to
 
   // The manager is asked for the other branch in that window, from a screen of its own.
   const tell = async (words: string) => {
-    const chat = windowOf(page, 'Manager · Main')
+    const chat = windowOf(page, 'Main')
     await chat.getByLabel('Message').fill(words)
     await chat.getByRole('button', { name: 'Send' }).click()
   }

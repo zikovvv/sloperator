@@ -98,7 +98,7 @@ test('Spaces: screens by keys and by the overview; a window moved to another scr
   await page.keyboard.press('Escape')
   await expect(overview).toBeHidden()
   await expect(windowOf(page, 'Board')).toHaveCount(0)
-  await windowOf(page, 'Manager · Main').getByRole('button', { name: 'Close Manager · Main' }).click()
+  await windowOf(page, 'Main').getByRole('button', { name: 'Close Main' }).click()
   await expect(page.getByText('Nothing on Screen 1 yet.')).toBeVisible()
   await page.keyboard.press('Alt+ArrowRight')
   await expect(page.getByRole('main')).toHaveAttribute('aria-label', 'Runs')
@@ -191,16 +191,16 @@ test('Spaces: screens slide left to a higher one and right to a lower one, by ke
   expect(await slid(() => page.keyboard.press('Alt+ArrowRight'), 'Screen 2')).toEqual([])
 })
 
-test('Spaces: the manager answers and is a session of the workspace; sessions put on screen; stop everything', async ({ page }) => {
+test('Spaces: the main session answers and is a session of the workspace; sessions put on screen; stop everything', async ({ page }) => {
   await intoSpaces(page)
-  const asked = page.waitForResponse((response) => /\/api\/workspace\/[^/]+\/ask$/.test(response.url()))
-  await page.getByLabel('Ask the manager').fill('What is running?')
-  await page.getByLabel('Ask the manager').press('Enter')
-  const { sessionID } = await (await asked).json()
-  const manager = windowOf(page, 'Manager · Main')
-  await expect(manager).toBeVisible()
-  await expect(manager.locator('.spaces-titlebar .spaces-icon')).toHaveAttribute('data-kind', 'manager')
-  await expect.poll(async () => (await state(page)).sessions.find((session: any) => session.id === sessionID)?.role).toBe('manager')
+  await expect(page.getByLabel('Ask the manager')).toHaveCount(0)   // no ask box in the top bar: the main session is on the main screen
+  const manager = page.getByTestId('window').filter({ has: page.locator('.spaces-titlebar .spaces-icon[data-kind="manager"]') })
+  await expect(manager).toHaveCount(1)
+  await expect(manager.locator('.spaces-titlebar')).toContainText('Main')
+  await manager.getByPlaceholder(/Message the agent/).fill('What is running?')
+  await manager.getByPlaceholder(/Message the agent/).press('Enter')
+  await expect(manager.locator('p').filter({ hasText: /^FAKE-REPLY/ }).first()).toBeVisible()
+  expect((await state(page)).sessions.filter((session: any) => session.role === 'manager').map((session: any) => session.title)).toEqual(['Main'])
   await expect(manager.locator('textarea')).toBeVisible()
   // Another session of the project, made from the dock.
   await fromDock(page, 'New session')
@@ -255,7 +255,7 @@ test('Workspaces: "+" lands in its master\'s composer and the first message name
   await composer.fill('NAMEME fix the upload test')
   await composer.press('Enter')
   await expect(pill).toContainText('Named: fix the upload test')
-  await expect(windowOf(page, 'Manager · Named: fix the upload test')).toBeVisible()
+  await expect(windowOf(page, 'Named: fix the upload test')).toBeVisible()
   // Listed like sessions: newest first, with what its master said last.
   await page.getByRole('button', { name: 'All workspaces' }).click()
   const rows = page.getByTestId('workspace-list').getByTestId('workspace-row')

@@ -12,14 +12,14 @@ async function intoSpaces(page: Page) {
   await open(page)
   await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ spacesMode: true }) }) })
   await page.reload()
-  await expect(windowOf(page, 'Manager · Main')).toBeVisible()
+  await expect(windowOf(page, 'Main')).toBeVisible()
 }
 const artifacts = (page: Page) => page.evaluate(async () => {
   const { projects } = await (await fetch('/api/state')).json()
   return (await (await fetch(`/api/project/${projects[0].id}/spaces`)).json()).artifacts.map((artifact: any) => artifact.title)
 })
 const say = async (page: Page, words: string) => {
-  const box = windowOf(page, 'Manager · Main').getByPlaceholder(/Message the agent/)
+  const box = windowOf(page, 'Main').getByPlaceholder(/Message the agent/)
   await box.fill(words)
   await box.press('Enter')
 }
@@ -27,7 +27,7 @@ const COMMAND = `echo '{"a":1}'; echo ${'a-long-word-that-goes-on-'.repeat(12)}`
 
 test('an approval is answered from inside a Spaces window: it stands out, reads whole, and its window, screen and workspace say it waits', async ({ page }) => {
   await intoSpaces(page)
-  const manager = windowOf(page, 'Manager · Main')
+  const manager = windowOf(page, 'Main')
   await say(page, `SIDEBAR add_artifact ${JSON.stringify({ title: 'Pods', command: COMMAND })}`)
   const card = manager.getByTestId('permission-card')
   await expect(card).toContainText('add artifact')
@@ -70,7 +70,7 @@ test('an approval is answered from inside a Spaces window: it stands out, reads 
 
 test('a request that ended unanswered can be run again from its card', async ({ page }) => {
   await intoSpaces(page)
-  const manager = windowOf(page, 'Manager · Main')
+  const manager = windowOf(page, 'Main')
   await say(page, 'APPROVE the probe')
   await expect(manager.getByRole('button', { name: 'Allow', exact: true }).first()).toBeVisible()
   await manager.getByRole('button', { name: 'Stop', exact: true }).first().click()
@@ -88,7 +88,7 @@ test('a request that ended unanswered can be run again from its card', async ({ 
 test('the Sessions list only shows: clicking another workspace\'s manager moves nothing, renames no role and makes no session', async ({ page }) => {
   await intoSpaces(page)
   await newWorkspace(page, 'Infra')
-  await expect(windowOf(page, 'Manager · Infra')).toBeVisible()
+  await expect(windowOf(page, 'Infra')).toBeVisible()
   const belongs = async () => (await state(page)).sessions.map((session: any) => [session.id, session.title, session.workspaceID, session.role])
   const before = await belongs()
   const picker = page.getByTestId('picker')
@@ -101,10 +101,10 @@ test('the Sessions list only shows: clicking another workspace\'s manager moves 
     await row.getByRole('menuitem').click()
     await expect(picker).toHaveCount(1)   // a window like any other: it stays, behind what was opened
   }
-  const shown = windowOf(page, 'Manager · Main')
+  const shown = windowOf(page, 'Main')
   await expect(shown).toHaveCount(1)
-  await expect(shown).toContainText('Manager of Main. Nothing asked yet: type below.')
-  await expect(windowOf(page, 'Manager · Infra')).toContainText('Manager of Infra. Nothing asked yet: type below.')
+  await expect(shown).toContainText('Main session of Main. Nothing asked yet: type below.')
+  await expect(windowOf(page, 'Infra')).toContainText('Main session of Infra. Nothing asked yet: type below.')
   await page.reload()
   await expect(shown).toBeVisible()
   expect(await belongs()).toEqual(before)
@@ -118,6 +118,6 @@ test('the Sessions list only shows: clicking another workspace\'s manager moves 
   await expect(picker.getByRole('group', { name: 'Infra' }).getByTestId('session-row')).toHaveCount(1)   // folded under its master
   await picker.getByRole('group', { name: 'Infra' }).getByRole('button', { name: /1 sub-session/ }).click()
   await expect(picker.getByRole('group', { name: 'Infra' }).getByTestId('session-row')).toHaveCount(2)
-  const infra = before.find((entry: any[]) => entry[1] === 'Manager · Infra')![2]
+  const infra = before.find((entry: any[]) => entry[1] === 'Infra')![2]
   expect((await belongs()).find((entry: any[]) => entry[0] === loose)!.slice(2)).toEqual([infra, 'worker'])
 })

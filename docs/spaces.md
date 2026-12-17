@@ -10,7 +10,7 @@ is remembered.
 ```
 Project
  └─ Workspace (one piece of work, like a Claude Code session: "Fix the flaky upload test")
-     ├─ manager session   (Claude, made with the workspace; keeps its board and layout, splits orders
+     ├─ main session      (role `manager`; Claude, made with the workspace and named as it; keeps its board and layout, splits orders
      │                     into cards, starts sub-sessions, makes artifacts)
      ├─ cards             (kanban: to do / doing / review / done; each may belong to a session)
      ├─ artifacts         (live panels: a shell command the server re-runs, or content an agent writes)
@@ -25,7 +25,8 @@ short appended system prompt naming its workspace and pointing it at the board t
 
 One **global manager** belongs to the whole app: a session in a folder of the app's own (a project
 marked `isHome`, left out of every project list) that makes projects and sets up their workspaces.
-"Global manager" opens it from every interface; the first click makes it.
+"Global manager" opens it: ⌘K in Spaces (the top bar holds no manager controls), a button in
+Classic and Map; the first use makes it.
 
 ## Rules
 
@@ -34,7 +35,7 @@ marked `isHome`, left out of every project list) that makes projects and sets up
   renames it. No workspace is made ahead of time as a topic. Its sub-sessions fold under the master
   in every list (a count and how each is doing); the workspace, not the session, is what you move between.
 - "≡" lists a project's workspaces newest first, with how each is doing and its master's last line.
-  A right-click on a pill gives Rename, Fresh manager, Archive and Delete. Archive keeps everything
+  A right-click on a pill gives Rename, Fresh main session, Archive and Delete. Archive keeps everything
   and the list brings it back; the last open workspace cannot be archived.
 
 - A workspace never lacks a manager: one is made with it, and again if that session is archived or
@@ -59,7 +60,7 @@ marked `isHome`, left out of every project list) that makes projects and sets up
 - An artifact with a command is code: an agent setting one asks the person unless the session has
   full access. So does an agent setting a title or description, or another session as watcher,
   since those become what a watcher is told. Board, screen and content changes are free.
-- The board is the memory. "Fresh manager" starts a new manager session that reads the board,
+- The board is the memory. "Fresh main session" starts a new one that reads the board,
   leaving the old one in the sessions list.
 
 ## What a reload keeps

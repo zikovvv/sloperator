@@ -78,7 +78,7 @@ export interface GoTo { workspaceID: string | null; windowID: string | null; ses
  * Nothing is placed or ordered by the app; the manager session of a workspace may place things when asked.
  */
 export function SpacesView({ project, projects, worktrees, sessions, running, asking, connected, skills, density, catalog, storeWorkspaces, storeArtifacts,
-  generation, covered, fullSessionID, unread, goingTo, onArrived, bell, globalManager, onSwitchProject, onAddProject, onOpenSession, onOpenFile, onOpenPath, onSettings, onChanged }: {
+  generation, covered, fullSessionID, unread, goingTo, onArrived, bell, onSwitchProject, onAddProject, onOpenSession, onOpenFile, onOpenPath, onSettings, onChanged }: {
   project: Project
   projects: Project[]
   worktrees: Worktree[]
@@ -102,7 +102,6 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   /** A session or a tab is open in full over it. */
   covered: boolean
   /** The way to the app-wide manager. */
-  globalManager: ReactNode
   onSwitchProject: (id: string) => void
   onAddProject: () => void
   /** The session in the full window, with its review and terminal. */
@@ -129,7 +128,6 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const [dialog, setDialog] = useState<{ artifact?: Artifact } | null>(null)
   const [starting, setStarting] = useState<{ card?: Card } | null>(null)
   const [importing, setImporting] = useState(false)
-  const [ask, setAsk] = useStoredValue(`orchestrator.spacesAsk.${project.id}`, '')
   const [renaming, setRenaming] = useState(false)
   const [removing, setRemoving] = useState(false)
 
@@ -339,7 +337,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         const manages = workspaces.find((entry) => entry.managerID === session.id)
         if (session.id === fullSessionID) return <p className="p-4 text-ink-500">Open in the full view.</p>
         return <SessionWindow session={session} home={worktreeOf(session.worktreeID)!.path} branch={worktreeOf(session.worktreeID)!.branch} catalog={catalog} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)} away={away}
-                              empty={manages ? `Manager of ${manages.title}. Nothing asked yet: type below.` : 'No messages yet.'}
+                              empty={manages ? `Main session of ${manages.title}. Nothing asked yet: type below.` : 'No messages yet.'}
                               skills={skills} density={density} onFull={() => onOpenSession(session.id)} onOpenFile={(reference) => onOpenFile(session.id, reference)} />
       }
       case 'artifact': {
@@ -399,7 +397,6 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
 
   const mine = sessions.filter((session) => session.workspaceID === workspace.id && !session.isArchived)
   const busy = mine.filter((session) => running.has(session.id))
-  const manager = sessionOf(workspace.managerID)
   // Anything in the project waiting for an approval shows, in a workspace or not.
   const waiting = projectSessions.filter((session) => asking.has(session.id))
   const facts = { running: (id: string) => running.has(id), asking: (id: string) => asking.has(id), unread: (id: string) => unread.get(id) ?? 'idle' as const, artifact: artifactOf }
@@ -465,12 +462,6 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     return { kind, label: WINDOWS[kind].group, status: worst(windows.map((entry) => entry.status)), windows }
   }).filter((group) => group.windows.length)
   const opened = new Set<string>(everyWindow.map((entry) => (entry.window.kind === 'prs' ? 'git' : entry.window.kind)))
-  const askManager = () => {
-    const words = ask.trim()
-    if (!words) return
-    setAsk('')
-    void api.askWorkspace(workspace.id, words, screen.id, !manager).catch((error) => { setAsk(words); reportError(error) })   // a failed ask keeps its words   // a manager made now shows here; one that exists stays where it is
-  }
 
   return (
     <div ref={setRoot} className="spaces" data-testid="spaces" style={{ ['--space-color' as string]: workspace.color }}>
@@ -515,7 +506,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
           {pillMenu && (
             <ContextMenu x={pillMenu.x} y={pillMenu.y} onClose={() => setPillMenu(null)} items={[
               { label: 'Rename', run: () => { choose(pillMenu.id); setRenaming(true) } },
-              { label: 'Fresh manager', run: () => void api.workspaceManager(pillMenu.id, true, all.find((entry) => entry.id === pillMenu.id)!.screens[0].id).catch(reportError) },
+              { label: 'Fresh main session', run: () => void api.workspaceManager(pillMenu.id, true, all.find((entry) => entry.id === pillMenu.id)!.screens[0].id).catch(reportError) },
               ...(workspaces.length > 1 ? [
                 { label: 'Archive', run: () => void archive(pillMenu.id, true) },
                 { label: 'Delete…', run: () => { choose(pillMenu.id); setRemoving(true) } }] : []),
@@ -529,7 +520,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                           onClick={() => { setMenu(null); void api.patchWorkspace(workspace.id, { color }).catch(reportError) }} />))}
               </div>
               <button role="menuitem" onClick={() => { setMenu(null); void api.workspaceManager(workspace.id, true, screen.id).catch(reportError) }}
-                      title="A new manager session that starts from the board">Fresh manager</button>
+                      title="A new main session that starts from the board">Fresh main session</button>
               <button role="menuitem" onClick={() => setMenu('list')}>All workspaces…</button>
               {workspaces.length > 1 && <button role="menuitem" onClick={() => { setMenu(null); void archive(workspace.id, true) }} title="Put it away with everything in it; the list (≡) brings it back">Archive</button>}
               {workspaces.length > 1 && <button role="menuitem" className="text-bad" onClick={() => { setMenu(null); setRemoving(true) }}>Delete workspace…</button>}
@@ -540,15 +531,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
             <button key={entry.id} aria-label={`${entry.title} (⌥${at + 1})`} aria-current={at === index} title={`${entry.title} · ⌥${at + 1}`} onClick={() => go(at)}
                     className={at === index ? 'spaces-dot-current' : ''} data-alert={alertOn(entry) !== 'idle' || undefined} data-status={alertOn(entry)}>{at + 1}{at === index && <span>{entry.title}</span>}<AlertDot status={alertOn(entry)} where={entry.title} /></button>))}
         </nav>
-        <form className="spaces-ask" onSubmit={(event) => { event.preventDefault(); askManager() }}>
-          <button type="button" className={`spaces-manager ${manager && running.has(manager.id) ? 'text-accent' : ''}`} title={manager ? 'Show the manager on this screen' : 'Start this workspace\'s manager'}
-                  onClick={() => (manager ? place('session', manager.id) : void api.workspaceManager(workspace.id, false, screen.id).catch(reportError))}>
-            {manager && running.has(manager.id) && <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />}{manager ? 'Manager' : 'Start manager'}
-          </button>
-          <input aria-label="Ask the manager" value={ask} onChange={(event) => setAsk(event.target.value)}
-                 placeholder={`Ask the manager of ${workspace.title}: "put the GPU use on screen 2", "what is left?"`} />
-        </form>
-        <button className="spaces-pill" aria-pressed={overview === 'expose'} title="This screen's windows (⌥↓)" aria-label="Windows" onClick={() => setOverview(overview === 'expose' ? null : 'expose')}><span className="pill-short">▦</span><span className="pill-long">Windows</span></button>
+        <button className="spaces-pill ml-auto" aria-pressed={overview === 'expose'} title="This screen's windows (⌥↓)" aria-label="Windows" onClick={() => setOverview(overview === 'expose' ? null : 'expose')}><span className="pill-short">▦</span><span className="pill-long">Windows</span></button>
         <button className="spaces-pill" aria-pressed={overview === 'all'} title="All screens (⌥↑)" aria-label="Screens" onClick={() => setOverview(overview === 'all' ? null : 'all')}><span className="pill-short">▤</span><span className="pill-long">Screens</span></button>
         {waiting.length > 0 && (
           <button className="spaces-pill text-accent" title={`Waiting for you: ${waiting.map((session) => session.title).join(', ')}`} onClick={() => place('session', waiting[0].id)}>
@@ -558,7 +541,6 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                 onClick={() => void api.stopWorkspace(workspace.id).then((reply) => toast(`Stopped ${reply.stopped.length} ${reply.stopped.length === 1 ? 'session' : 'sessions'}.`, 'info')).catch(reportError)}>
           ■<span className="pill-wide">Stop all</span>{busy.length ? ` (${busy.length})` : ''}
         </button>
-        {globalManager}
         {bell}
         <button className="spaces-pill" aria-label="Settings" title="Settings, and the switch back to Classic or Map" onClick={onSettings}>⚙</button>
       </header>

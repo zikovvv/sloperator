@@ -29,13 +29,13 @@ afterEach(cleanup)
 describe('the list of sessions', () => {
   it('groups them by where they belong, the master first with its sub-sessions folded under it; says when each was last active', async () => {
     const { handlers } = await mount()
-    await waitFor(() => expect(rows('Main')).toEqual(['Manager · Mainmanagerno messages yetacme']))
+    await waitFor(() => expect(rows('Main')).toEqual(['Manager · Mainmainno messages yetacme']))
     fireEvent.click(within(screen.getByRole('group', { name: 'Main' })).getByRole('button', { name: /2 sub-sessions/ }))
-    expect(rows('Main')).toEqual(['Manager · Mainmanagerno messages yetacme', 'Newer1h agowatcher · acme', 'Older5h agoacme'])
+    expect(rows('Main')).toEqual(['Manager · Mainmainno messages yetacme', 'Newer1h agowatcher · acme', 'Older5h agoacme'])
     const infra = within(screen.getByRole('group', { name: 'Infra' })).getByRole('button', { name: /1 sub-session$/ })
     expect(infra.querySelector('[data-status="working"]')!.getAttribute('title')).toBe('Fixer')   // folded, it still shows how each is doing
     fireEvent.click(infra)
-    expect(rows('Infra')).toEqual(['Manager · Inframanagerjust nowacme', 'FixeracmeMove here'])
+    expect(rows('Infra')).toEqual(['Manager · Inframainjust nowacme', 'FixeracmeMove here'])
     fireEvent.click(infra); fireEvent.click(infra)
     expect(screen.getByTitle('Working')).toBeTruthy()
     expect(screen.queryByRole('group', { name: 'Empty' })).toBeNull()
@@ -67,7 +67,7 @@ describe('the list of sessions', () => {
     window.addEventListener('orchestrator:toast', heard)
     await mount(async () => { throw new Error('offline') })
     await waitFor(() => expect(heard).toHaveBeenCalled())
-    expect(rows('Main')).toEqual(['Manager · Mainmanageracme'])
+    expect(rows('Main')).toEqual(['Manager · Mainmainacme'])
     cleanup()
     let answer = (_: unknown) => {}
     const { view } = await mount(() => new Promise((resolve) => { answer = resolve }))

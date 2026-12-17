@@ -40,10 +40,10 @@ for (const width of [900, 1280, 1920]) {
     await expect(page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: /Release checklist/ })).toHaveText(/^Release checklist/)
     // Short of room the long words go, the names stay.
     const shown = (name: string) => page.getByRole('button', { name, exact: true }).evaluate((element) => (element as HTMLElement).innerText.replace(/\s+/g, ' '))
-    expect(await shown('Global manager')).toBe(width < 1200 ? 'Global' : 'Global manager')
+    await expect(top.getByRole('button', { name: 'Global manager' })).toHaveCount(0)   // ⌘K reaches it
     expect(await shown('Stop all')).toBe(width < 1200 ? '■' : '■ Stop all')
-    // Narrower still the ask box folds into its Manager button, which still opens the manager.
-    await expect(page.getByLabel('Ask the manager')).toBeVisible({ visible: width > 1000 })
+    await expect(page.getByLabel('Ask the manager')).toHaveCount(0)
+    await expect(top.getByRole('button', { name: 'All workspaces' })).toBeVisible({ visible: width > 1000 })   // narrower, the workspace menu has it
     expect(await shown('Windows')).toBe(width > 1000 ? 'Windows' : '▦')
   })
 }

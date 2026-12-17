@@ -81,7 +81,7 @@ test('a markdown file in a review has Preview and Source, and each is kept', asy
 
 test('a session window changes model, effort, engine and access, and shows its branch', async ({ page }) => {
   await intoSpaces(page)
-  const bar = windowOf(page, 'Manager · Main').getByTestId('session-bar')
+  const bar = windowOf(page, 'Main').getByTestId('session-bar')
   const manager = async () => (await state(page)).sessions.find((session: any) => session.role === 'manager')
   const asked: any[] = []
   page.on('request', (request) => { if (request.method() === 'PATCH' && request.url().includes('/api/session/')) asked.push(request.postDataJSON()) })

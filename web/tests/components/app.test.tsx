@@ -944,7 +944,7 @@ describe('Spaces', () => {
   const homeTree: Worktree = { ...main, id: 'hw', projectID: 'h', name: 'manager', path: '/state/manager', branch: null }
   const quiet = { skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) }
 
-  it('the global manager is one click away in every interface, and its folder is never listed as a project', async () => {
+  it('the global manager is ⌘K away in Spaces and one click away in the others, and its folder is never listed as a project', async () => {
     const boss = sessionOf('g', 'Global manager', { worktreeID: 'hw' })
     const withHome = { ...spacesStore(), projects: [home, project], worktrees: [homeTree, main], sessions: [boss, ...baseStore().sessions], running: new Set(['g']), asking: new Set<string>() }
     const globalManager = vi.fn(async () => boss)
@@ -954,9 +954,10 @@ describe('Spaces', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
     expect(screen.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual(['acme'])
     fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
-    const button = screen.getByRole('button', { name: 'Global manager' })
-    expect(button.querySelector('.dot-running')).toBeTruthy()
-    fireEvent.click(button)
+    expect(screen.queryByRole('button', { name: 'Global manager' })).toBeNull()   // not in the top bar: ⌘K reaches it
+    fireEvent.keyDown(window, { key: 'k', metaKey: true })
+    fireEvent.change(screen.getByPlaceholderText(/Jump to a session/), { target: { value: 'Global manager' } })
+    fireEvent.keyDown(screen.getByPlaceholderText(/Jump to a session/), { key: 'Enter' })
     await waitFor(() => expect(screen.getByTestId('map-window').textContent).toContain('Global manager › makes projects and sets up their workspaces'))
     expect(globalManager).toHaveBeenCalledTimes(1)
     expect(within(screen.getByTestId('map-window')).queryByTestId('review')).toBeNull()

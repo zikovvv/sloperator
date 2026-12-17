@@ -48,7 +48,7 @@ test('a window let go stays where it was let go: its old place is never drawn in
 
 test('every workspace comes with its manager on screen, labelled, at Auto edits, before anything is asked', async ({ page }) => {
   await intoSpaces(page)
-  const manager = windowOf(page, 'Manager · Main')
+  const manager = windowOf(page, 'Main')
   await expect(manager).toBeVisible()
   await expect(manager.locator('.spaces-titlebar .spaces-icon')).toHaveAttribute('data-kind', 'manager')
   await expect(manager.getByLabel('Access mode')).toHaveValue('edits')
@@ -56,14 +56,17 @@ test('every workspace comes with its manager on screen, labelled, at Auto edits,
   await manager.getByLabel('Access mode').selectOption('safe')
   expect((await changed).request().postDataJSON()).toEqual({ accessMode: 'safe' })
   await newWorkspace(page, 'Infra')
-  await expect(windowOf(page, 'Manager · Infra').locator('.spaces-titlebar .spaces-icon')).toHaveAttribute('data-kind', 'manager')
-  expect((await state(page)).sessions.filter((session: any) => session.role === 'manager').map((session: any) => session.title).sort()).toEqual(['Manager · Infra', 'Manager · Main'])
+  await expect(windowOf(page, 'Infra').locator('.spaces-titlebar .spaces-icon')).toHaveAttribute('data-kind', 'manager')
+  expect((await state(page)).sessions.filter((session: any) => session.role === 'manager').map((session: any) => session.title).sort()).toEqual(['Infra', 'Main'])
 })
 
-test('the global manager opens in one click from Spaces and from Classic, the same one, and is no project', async ({ page }) => {
+test('the global manager opens from ⌘K in Spaces and in one click from Classic, the same one, and is no project', async ({ page }) => {
   await intoSpaces(page)
+  await expect(page.getByRole('button', { name: 'Global manager' })).toHaveCount(0)   // not in the top bar
   const found = page.waitForResponse((response) => response.url().endsWith('/api/manager'))
-  await page.getByRole('button', { name: 'Global manager' }).click()
+  await page.keyboard.press('Meta+k')
+  await page.getByPlaceholder(/Jump to a session/).fill('Global manager')
+  await page.getByPlaceholder(/Jump to a session/).press('Enter')
   const first = await (await found).json()
   expect(first).toMatchObject({ title: 'Global manager', accessMode: 'edits' })
   const full = page.getByTestId('map-window')
@@ -117,16 +120,14 @@ test('Spaces after a reload: the screen, the overview, a half-typed question, an
   await page.keyboard.press('Escape')
   await page.keyboard.press('Alt+ArrowRight')
   await expect(page.getByRole('main')).toHaveAttribute('aria-label', 'Screen 2')
-  await page.getByLabel('Ask the manager').fill('what is run')
   await page.reload()
   await expect(page.getByRole('main')).toHaveAttribute('aria-label', 'Screen 2')
   await expect(page.getByTestId('all-screens')).toHaveCount(0)
-  await expect(page.getByLabel('Ask the manager')).toHaveValue('what is run')
   await page.keyboard.press('Alt+ArrowLeft')
-  await windowOf(page, 'Manager · Main').getByRole('button', { name: 'Full view' }).click()
+  await windowOf(page, 'Main').getByRole('button', { name: 'Full view' }).click()
   await page.getByTestId('map-window').getByPlaceholder(/Message the agent/).fill('half a sen')
   await page.reload()   // at once: no pause for the draft to be saved in
-  await expect(page.getByTestId('map-window')).toContainText('Manager · Main')
+  await expect(page.getByTestId('map-window')).toContainText('Main')
   await expect(page.getByTestId('map-window').getByPlaceholder(/Message the agent/)).toHaveValue('half a sen')
 })
 

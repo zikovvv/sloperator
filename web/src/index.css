@@ -261,17 +261,13 @@ html[data-shell='mac']:not([data-fullscreen]) .titlebar-inset { padding-left: 84
 .spaces-dots .spaces-dot-current { color: rgb(var(--lift)); background: color-mix(in srgb, var(--space-color) 45%, transparent); }
 .spaces-dots .spaces-dot-current span { @apply max-w-[240px] truncate font-normal; }
 .spaces-dots button[data-alert] { box-shadow: 0 0 0 2px var(--status); }
-.spaces-ask { @apply mx-1 flex min-w-[96px] flex-1 items-center gap-1 rounded-full bg-ink-900/80 py-0.5 pl-0.5 pr-3 ring-1 ring-lift/5 focus-within:ring-accent/60; }
-.spaces-ask input { @apply min-w-0 flex-1 bg-transparent py-1 text-[13px] text-ink-100 outline-none placeholder:text-ink-500; }
 /* A narrow window keeps every pill whole: the long words go first, then the ask box gives way. */
 @container top (max-width: 1180px) { .spaces-top .pill-wide { display: none; } }
 .spaces-top .pill-short { display: none; }
 @container top (max-width: 1000px) {
-  .spaces-ask { @apply min-w-0 flex-none pr-0.5; } .spaces-ask input { display: none; }
   .spaces-top .pill-long { display: none; } .spaces-top .pill-short { display: inline; }
   .spaces-top .spaces-all { display: none; }
 }
-.spaces-manager { @apply flex items-center gap-1.5 whitespace-nowrap rounded-full bg-ink-800 px-2.5 py-1 text-[12px] font-semibold text-ink-200 hover:bg-ink-700; }
 .spaces-menu { @apply absolute top-full z-40 mt-1 flex min-w-[200px] flex-col rounded-xl border border-lift/10 bg-ink-900/95 p-1 text-[13px] shadow-2xl backdrop-blur; }
 .spaces-menu > button { @apply rounded-lg px-2.5 py-1.5 text-left hover:bg-lift/10; }
 .spaces-menu > button[aria-checked="true"] { @apply text-accent; }
