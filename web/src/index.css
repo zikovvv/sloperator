@@ -434,7 +434,17 @@ em[data-status] { color: var(--status); }
 .spaces-thumbs { @apply grid gap-5; }
 .spaces-thumb { @apply flex flex-col gap-1.5 rounded-xl p-2 transition-colors; }
 .spaces-thumb-current .spaces-mini { box-shadow: 0 0 0 2px var(--space-color); }
-.spaces-thumb-over { @apply bg-lift/10; }
+.spaces-thumb-over { @apply bg-lift/10; outline: 2px solid rgb(var(--accent)); }
+[data-testid="window-chip"][data-carried] { opacity: 0.35; }
+/* An edge a dragged window is held at: it lights up as long as holding on takes. */
+.spaces-carry-edge { @apply pointer-events-none absolute flex items-center; z-index: 1001; background: linear-gradient(var(--to), transparent, rgb(var(--accent) / 0.7)); animation: carry-fill 600ms ease-in both; }
+.spaces-carry-edge[data-edge="left"] { --to: to left; inset: 0 auto 0 0; width: 72px; }
+.spaces-carry-edge[data-edge="right"], .spaces-carry-edge[data-edge="new"] { --to: to right; inset: 0 0 0 auto; width: 72px; justify-content: end; }
+.spaces-carry-edge[data-edge="top"] { --to: to top; inset: 0 0 auto 0; height: 72px; }
+.spaces-carry-edge > span { @apply rounded-l-md bg-accent px-2 py-1 text-[12px] font-semibold text-on-accent; writing-mode: vertical-rl; }
+@keyframes carry-fill { from { opacity: 0.15; } to { opacity: 1; } }
+.spaces-carry-ghost { @apply pointer-events-none fixed left-0 top-0 flex h-[110px] w-[180px] items-start gap-1.5 overflow-hidden rounded-lg border border-accent bg-ink-900/90 p-2 text-[12px] font-semibold text-ink-100; z-index: 60; margin: -12px 0 0 -90px; box-shadow: 0 14px 44px rgb(0 0 0 / 0.4); }
+.spaces-carry-ghost > span:last-child { @apply truncate; }
 .spaces-thumb-add { @apply grid min-h-[180px] place-items-center border border-dashed border-lift/15 text-ink-400 hover:bg-lift/5 hover:text-lift; }
 .spaces-mini { @apply relative block w-full overflow-hidden rounded-lg bg-ink-900; aspect-ratio: var(--screen-shape, 1.6); }
 .spaces-mini > span { @apply absolute flex flex-col overflow-hidden rounded border border-lift/15 bg-ink-800 text-left text-[10px] text-ink-200; cursor: grab; }

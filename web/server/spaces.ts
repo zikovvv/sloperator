@@ -296,7 +296,10 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
         case 'fill_screen': next = fillScreen(workspace, id, !!body.full); break
         case 'raise_window': next = raiseWindow(workspace, id); break
         case 'close_window': next = removeWindow(workspace, id); break
-        case 'window_to_screen': next = moveWindowToScreen(workspace, id, String(body.screenID)); break
+        case 'window_to_screen':
+          if (!workspace.screens.some((entry) => entry.id === body.screenID)) return fail(response, 404, 'That screen is gone.')
+          next = moveWindowToScreen(workspace, id, String(body.screenID), body.w === undefined ? undefined : rect())   // with a place: let go there after a drag
+          break
         case 'order_windows': next = orderWindows(workspace, String(body.screenID), Array.isArray(body.ids) ? body.ids.map(String) : []); break
         case 'set_card': next = setCard(workspace, body.card ?? {}, typeof body.by === 'string' && body.by ? body.by : 'person', Date.now(), crypto.randomUUID()).workspace; break
         case 'move_card': next = moveCard(workspace, id, body.column as CardColumn, Number(body.index) || 0, 'person', Date.now()); break

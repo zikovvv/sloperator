@@ -126,7 +126,11 @@ describe('screens, windows and cards', () => {
     expect((await op(id, { op: 'fill_screen', id: usage.id, full: true })).body.workspace.screens[0].windows.at(-1)).toMatchObject({ id: usage.id, full: true, x: 40, y: 50, w: 60, h: 20 })
     expect((await op(id, { op: 'fill_screen', id: usage.id })).body.workspace.screens[0].windows.at(-1)).not.toHaveProperty('full')
     const moved = (await op(id, { op: 'window_to_screen', id: usage.id, screenID: exact.screens[1].id })).body.workspace as Workspace
-    expect(moved.screens[1].windows.at(-1)!.id).toBe(usage.id)
+    expect(moved.screens[1].windows.at(-1)!).toMatchObject({ id: usage.id, x: 40, y: 50, w: 60, h: 20 })
+    expect((await op(id, { op: 'window_to_screen', id: usage.id, screenID: 'gone', x: 1, y: 1, w: 30, h: 30 })).status).toBe(404)
+    // Let go there after a drag: with the place it was let go at.
+    await op(id, { op: 'window_to_screen', id: usage.id, screenID: exact.screens[0].id })
+    expect((await op(id, { op: 'window_to_screen', id: usage.id, screenID: exact.screens[1].id, x: 5, y: 6, w: 30, h: 40 })).body.workspace.screens[1].windows.at(-1)).toMatchObject({ id: usage.id, x: 5, y: 6, w: 30, h: 40 })
     const ordered = (await op(id, { op: 'order_windows', screenID: moved.screens[1].id, ids: [usage.id] })).body.workspace as Workspace
     expect(ordered.screens[1].windows[0].id).toBe(usage.id)
     expect((await op(id, { op: 'order_windows', screenID: moved.screens[1].id, ids: 'nope' })).status).toBe(200)

@@ -25,7 +25,7 @@ const DROP_HELD_MS = 1500
  * on screen as the pointer does and is saved once, where it is let go; it stays there until the server's
  * word on it arrives, however late, or goes back if it could not be saved.
  */
-export function WindowFrame({ window, title, kind, status = 'idle', quoteTarget, top, z, spread, screens, currentScreen, children, onPlace, onFill, onRaise, onClose, onSend }: {
+export function WindowFrame({ window, title, kind, status = 'idle', quoteTarget, top, z, spread, shift, screens, currentScreen, children, onPlace, onCarry, onGiveUp, onFill, onRaise, onClose, onSend }: {
   window: SpaceWindow
   title: string
   kind: string
@@ -37,11 +37,17 @@ export function WindowFrame({ window, title, kind, status = 'idle', quoteTarget,
   z: number
   /** Where it stands while all windows are shown side by side: itself, smaller. */
   spread?: Spread
+  /** Dragged off its screen: how far that one is from the one in view, in screens. */
+  shift?: number
   screens: Screen[]
   currentScreen: string
   children: ReactNode
   /** Resolves to whether it was saved. */
   onPlace: (rect: Rect) => Promise<boolean>
+  /** Dragged by its title bar, the pointer is here now. */
+  onCarry?: (x: number, y: number) => void
+  /** Not let go but given up. */
+  onGiveUp?: () => void
   /** Fill the screen, or go back to its own place and size. */
   onFill: (full: boolean) => void
   onRaise: () => void
@@ -87,7 +93,21 @@ export function WindowFrame({ window, title, kind, status = 'idle', quoteTarget,
     const dy = ((event.clientY - state.y) / state.height) * 100
     state.moved = true
     setLive(state.mode === 'move' ? clampRect({ ...state.from, x: state.from.x + dx, y: state.from.y + dy }) : resizeRect(state.from, state.mode, dx, dy))
+    if (state.mode === 'move') onCarry?.(event.clientX, event.clientY)
   }
+  const giveUp = () => { drag.current = null; setLive(null); onGiveUp?.() }
+  const held = !!live
+  useEffect(() => {
+    if (!held) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !drag.current) return
+      event.preventDefault()
+      event.stopImmediatePropagation()   // all screens, up for the drop, must not take it for theirs
+      giveUp()
+    }
+    globalThis.addEventListener('keydown', onKey, true)
+    return () => globalThis.removeEventListener('keydown', onKey, true)
+  }, [held])
   const end = () => {
     const state = drag.current
     drag.current = null
@@ -102,10 +122,10 @@ export function WindowFrame({ window, title, kind, status = 'idle', quoteTarget,
   }
   const others = screens.filter((screen) => screen.id !== currentScreen)
   return (
-    <div ref={frame} className={`spaces-window ${top ? 'spaces-window-top' : ''} ${full ? 'spaces-window-full' : ''}`} data-testid="window" data-alert={calls(status) || undefined} data-status={status} data-kind={window.kind} data-id={window.id} data-quote-target={quoteTarget ?? undefined}
-         style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%`, zIndex: z, ...(spread && { transform: `translate(calc(${spread.x}px - ${(rect.x / rect.w) * 100}%), calc(${spread.y}px - ${(rect.y / rect.h) * 100}%)) scale(${spread.scale})` }) }}
+    <div ref={frame} className={`spaces-window ${top ? 'spaces-window-top' : ''} ${full ? 'spaces-window-full' : ''}`} data-testid="window" data-alert={calls(status) || undefined} data-status={status} data-kind={window.kind} data-id={window.id} data-quote-target={quoteTarget ?? undefined} data-carried={shift === undefined ? undefined : true}
+         style={{ left: `${rect.x - (shift ?? 0) * 100}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%`, zIndex: z, ...(spread && { transform: `translate(calc(${spread.x}px - ${(rect.x / rect.w) * 100}%), calc(${spread.y}px - ${(rect.y / rect.h) * 100}%)) scale(${spread.scale})` }) }}
          onPointerDownCapture={() => { if (!top) onRaise() }}>
-      <div className="spaces-titlebar" onPointerDown={start('move')} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
+      <div className="spaces-titlebar" onPointerDown={start('move')} onPointerMove={move} onPointerUp={end} onPointerCancel={giveUp}
            onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button')) onFill(!full) }}>
         <WindowIcon kind={kind} status={status} />
         <span className="truncate font-semibold" title={title}>{title}</span>

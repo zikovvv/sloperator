@@ -99,6 +99,24 @@ describe('screens slide like macOS Spaces', () => {
     expect(runs).toHaveLength(2)
   })
 
+  it('a window in hand keeps its screen mounted wherever we go, and stands still while the rest slides', () => {
+    const held = (current: string, keep?: string) => (
+      <ScreenSlide screens={screens} current={current} covered={false} keep={keep}>{(entry, _away, at) => <p data-testid={entry.id} data-carried={entry.id === keep || undefined}>{at}</p>}</ScreenSlide>)
+    const { rerender, container } = render(held('a', 'a'))
+    Object.defineProperty(container.querySelector('.spaces-row')!, 'clientWidth', { value: 500 })
+    rerender(held('b', 'a'))
+    expect(runs.map((run) => run.from)).toEqual(['translateX(100%)', 'translateX(-500px)'])
+    runs[0].progress = 0.5
+    rerender(held('c', 'a'))
+    expect(runs.map((run) => run.cancel.mock.calls.length)).toEqual([1, 1, 0, 0])
+    expect(runs[3].from).toBe('translateX(-750px)')
+    act(() => runs[2].onfinish!())
+    expect(panes()).toEqual(['a -100%', 'c 0%'])
+    expect(screen.getByTestId('a').textContent).toBe('-1')
+    rerender(held('c'))
+    expect(panes()).toEqual(['c 0%'])
+  })
+
   it('the one sliding out is removed on the way: the current one is simply there', () => {
     const { rerender } = render(slide('a'))
     rerender(slide('b'))

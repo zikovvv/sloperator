@@ -78,6 +78,11 @@ good; `useKeptValue` for what only a reload should bring back. After a server re
 
 The same keys work in the all-screens view. The `+` at the left and right edge of a screen adds one there.
 
+A window can be dragged on (`carry.ts`): held at the left or right edge for 0.6 s it goes to the screen beside this
+one in the person's hand, and on while it is held there, past the last one to a new one. Held above the top, all
+screens come up: let go over one, it goes there as it is. Esc puts it back, and takes a screen made for it away. Its
+own screen stays mounted until it is let go, so what is in it goes on; on the new screen it is loaded anew.
+
 Screens slide, however they are switched: to a higher one the row moves left, to a lower one right, in
 280 ms (`ScreenSlide.tsx`, one transform on one row). The screen left behind stays mounted until the slide
 ends. Nothing slides under an overview, from a removed screen, or with the system's reduced motion on.

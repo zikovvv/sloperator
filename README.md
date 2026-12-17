@@ -115,7 +115,8 @@ Project  (git repo; git init happens automatically when you add a non-git folder
   spend, GPU use, a loss curve) drawn as a table, chart or number with its trend, or a page an
   agent keeps written. Make one from a preset, from a command you try first, or by describing it
   to the manager. ⌥←/→ switch screens and add one past the ends, ⌥⌫ removes one
-  (its windows move next door), ⌥1–9 jump, ⌥↑ shows all screens, ⌥↓ spreads this screen's windows. A dock behind the
+  (its windows move next door), ⌥1–9 jump, ⌥↑ shows all screens, ⌥↓ spreads this screen's windows. Drag a window to the
+  left or right edge and hold it there: it comes along to the next screen; above the top, pick one of all. A dock behind the
   bottom edge opens every app (sessions, terminal, files, a browser…) and every open window. Windows size
   from every edge; a double click on a title bar fills the screen.
   Nothing is placed or reordered by itself; "Stop all" stops every turn in the workspace.

@@ -35,9 +35,10 @@ import { AllScreens } from './Overviews.tsx'
 import { ScreenSlide } from './ScreenSlide.tsx'
 import { SessionPicker } from './SessionPicker.tsx'
 import { useSessionItems, WindowFrame } from './WindowFrame.tsx'
-import { AlertDot, type WindowStatus } from './WindowIcon.tsx'
+import { AlertDot, WindowIcon, type WindowStatus } from './WindowIcon.tsx'
 import { WindowThumb } from './WindowThumb.tsx'
 import { Expose, useExpose } from './Expose.tsx'
+import { useCarry } from './carry.ts'
 
 const commentQuote = ({ file, line, snippet, body }: ReviewComment): NewQuote => ({ label: `${file}:${line}`, text: snippet, note: body })
 
@@ -228,6 +229,8 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   }
   const choose = (workspaceID: string) => { setRemembered((current) => ({ ...current, workspaceID })); setOverview(null) }
   const op = (change: Record<string, unknown>) => api.workspaceOp(workspace!.id, change).then(() => true, (error) => { reportError(error); return false })   // only reachable with a workspace on screen
+  const ghost = useRef<HTMLDivElement>(null)
+  const { carry, move: carryTo, drop: letGo, cancel: giveUp } = useCarry({ stage, ghost, screens: workspace?.screens ?? [], current: screen?.id, open: overview === 'all', look, addScreen, pick: (open) => setOverview(open ? 'all' : null), op })
   /** On this screen where the settings say: its free part, a step from the window in front, or a screen of its own. What is here already only comes forward. */
   const place = (kind: WindowKind, ref: string | null) => {
     const front = screen!.windows.at(-1)
@@ -529,7 +532,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
 
       <div className="spaces-stage" data-dock={dock.autoHide ? undefined : dock.side}>
       <main ref={stage} className="spaces-screen" data-testid="screen" aria-label={screen.title} data-spread={spread ? true : undefined}>
-        <ScreenSlide key={workspace.id} screens={workspace.screens} current={screen.id} covered={overview !== null || zoom.shown !== null}>{(pane, away) => (
+        <ScreenSlide key={workspace.id} screens={workspace.screens} current={screen.id} covered={overview !== null || zoom.shown !== null} keep={carry?.home}>{(pane, away, at) => (
           <>
             {!pane.windows.length && (
               <div className="spaces-empty">
@@ -538,14 +541,14 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                 <p className="text-ink-500">⌥←/→ screens, a new one past the last · ⌥⌫ remove this one · ⌥↑ all screens · ⌥↓ this screen's windows</p>
               </div>)}
             {[...pane.windows].sort((a, b) => a.id.localeCompare(b.id)).map((window) => (
-              <WindowFrame key={window.id} window={window} title={titleOf(window)} kind={kindOf(window)} status={statusOf(window)} quoteTarget={listenerOf(homeOf(window))} top={window === pane.windows.at(-1)} z={pane.windows.indexOf(window) + 1} spread={spread?.places.get(window.id)}
+              <WindowFrame key={window.id} window={window} title={titleOf(window)} kind={kindOf(window)} status={statusOf(window)} quoteTarget={listenerOf(homeOf(window))} top={window === pane.windows.at(-1)} z={window.id === carry?.id ? 999 : pane.windows.indexOf(window) + 1} shift={window.id === carry?.id ? at : undefined} spread={spread?.places.get(window.id)}
                            screens={workspace.screens} currentScreen={pane.id}
-                           onPlace={(rect) => op({ op: 'move_window', id: window.id, ...rect })}
+                           onPlace={(rect) => letGo(window.id, rect)} onCarry={(x, y) => carryTo(window.id, x, y)} onGiveUp={giveUp}
                            onFill={(full) => void op({ op: 'fill_screen', id: window.id, full })}
                            onRaise={() => { used(window.id); void op({ op: 'raise_window', id: window.id }) }}
                            onClose={() => void op({ op: 'close_window', id: window.id })}
                            onSend={(screenID) => void op({ op: 'window_to_screen', id: window.id, screenID })}>
-                {content(window, away)}
+                {content(window, away && window.id !== carry?.id)}
               </WindowFrame>))}
           </>)}
         </ScreenSlide>
@@ -554,6 +557,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
           <Expose spread={spread} title={screen.title} titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} onClose={() => setOverview(null)}
                   onPick={(id) => { used(id); setOverview(null); void op({ op: 'raise_window', id }) }}
                   onOrder={(order) => void op({ op: 'order_windows', screenID: screen.id, ids: order })} />)}
+        {carry?.edge && <div key={carry.edge + screen.id} className="spaces-carry-edge" data-testid="carry-edge" data-edge={carry.edge} style={{ animationDuration: `${carry.wait}ms` }}>{carry.edge === 'new' && <span>New screen</span>}</div>}
         {/* Not over a window that fills the screen: its scrollbar is there. */}
         {!spread && !screen.windows.at(-1)?.full && (
           <>
@@ -566,12 +570,16 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
             onApp={launch} onCreate={create} onCycle={cycleKind} onGo={goTo} />
       </div>
       {zoom.shown === 'all' && (
-        <AllScreens workspace={workspace} current={index} titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} liveOf={liveOf} leaving={zoom.leaving} onGone={zoom.gone} onGo={(at) => { go(at); setOverview(null) }}
+        <AllScreens workspace={workspace} current={index} titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} liveOf={liveOf} carried={carry} leaving={zoom.leaving} onGone={zoom.gone} onGo={(at) => { go(at); setOverview(null) }}
                     onMoveWindow={(id, screenID) => void op({ op: 'window_to_screen', id, screenID })}
                     onAddScreen={() => void op({ op: 'add_screen' })}
                     onRename={(id, title) => { if (title.trim()) void op({ op: 'rename_screen', id, title }) }}
                     onRemove={removeScreen}
                     onMoveScreen={(id, at) => void op({ op: 'move_screen', id, index: at })} />)}
+      {carry && overview === 'all' && (() => {
+        const window = workspace.screens.find((entry) => entry.id === carry.home)!.windows.find((entry) => entry.id === carry.id)!
+        return <div ref={ghost} className="spaces-carry-ghost" data-testid="carry-ghost"><WindowIcon kind={kindOf(window)} status={statusOf(window)} size={14} /><span>{titleOf(window)}</span></div>
+      })()}
       {dialog && <ArtifactDialog workspace={workspace} worktrees={live} artifact={dialog.artifact} screenID={screen.id} onClose={() => setDialog(null)} />}
       {starting && <NewSessionDialog worktrees={live} card={starting.card} onClose={() => setStarting(null)}
                                      onStart={(body) => api.workspaceSession(workspace.id, { ...body, cardID: starting.card?.id, screenID: screen.id }).then(onChanged)} />}

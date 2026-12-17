@@ -524,6 +524,30 @@ describe('a window frame', () => {
     handlers.onPlace.mockClear()
     fireEvent.pointerDown(bar, { button: 0, clientX: 0, clientY: 0 }); fireEvent.pointerUp(bar)   // a plain click, nothing held
     expect(handlers.onPlace).not.toHaveBeenCalled()
+    // Given up with Esc, or by the system: back where it was, and nobody else hears that Esc.
+    const carried = { onCarry: vi.fn(), onGiveUp: vi.fn() }
+    const inHand = (shift?: number) => rerender(<div data-testid="screen"><WindowFrame window={win} title="Usage" kind="usage" z={0} top={false} shift={shift} screens={screens} currentScreen="sc1" {...handlers} {...carried}><p>body</p></WindowFrame></div>)
+    inHand()
+    const elsewhere = vi.fn()
+    window.addEventListener('keydown', elsewhere)
+    fireEvent.pointerDown(bar, { button: 0, clientX: 0, clientY: 0 }); fireEvent.pointerMove(bar, { clientX: 100, clientY: 50 })
+    expect(carried.onCarry).toHaveBeenLastCalledWith(100, 50)
+    inHand(-1)   // its screen is one to the left of the one in view
+    expect([frame.style.left, frame.dataset.carried]).toEqual(['120%', 'true'])
+    inHand()
+    fireEvent.keyDown(window, { key: 'a' })
+    expect(elsewhere).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(elsewhere).toHaveBeenCalledTimes(1)
+    fireEvent.pointerUp(bar)
+    expect([frame.style.left, carried.onGiveUp.mock.calls.length]).toEqual(['10%', 1])
+    fireEvent.keyDown(window, { key: 'Escape' })   // nothing in hand: it is for others
+    expect(elsewhere).toHaveBeenCalledTimes(2)
+    window.removeEventListener('keydown', elsewhere)
+    fireEvent.pointerDown(bar, { button: 0, clientX: 0, clientY: 0 }); fireEvent.pointerMove(bar, { clientX: 100, clientY: 50 }); fireEvent.pointerCancel(bar)
+    expect([frame.style.left, carried.onGiveUp.mock.calls.length]).toEqual(['10%', 2])
+    expect(handlers.onPlace).not.toHaveBeenCalled()
+    shown({})
     const grip = screen.getByLabelText('Resize')
     fireEvent.pointerDown(grip, { button: 0, clientX: 0, clientY: 0 })
     fireEvent.pointerMove(grip, { clientX: -900, clientY: 100 })

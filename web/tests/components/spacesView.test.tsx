@@ -786,6 +786,42 @@ describe('Spaces', () => {
     expect(screen.getByRole('dialog', { name: 'Edit artifact' })).toBeTruthy()
   })
 
+  it('a window dragged on takes its screen along in the page, shows where it can go, and rides over all screens', async () => {
+    const { calls } = await mount()
+    const stage = screen.getByTestId('screen')
+    stage.getBoundingClientRect = () => ({ left: 0, top: 50, right: 1000, bottom: 850, width: 1000, height: 800 }) as DOMRect
+    let under: string | null = null
+    ;(document as any).elementFromPoint = () => document.querySelector(`[data-drop="${under}"]`)
+    try {
+      const board = screen.getAllByTestId('window').find((element) => element.dataset.id === 'b')!
+      const bar = board.querySelector('.spaces-titlebar')!
+      fireEvent.pointerDown(bar, { button: 0, clientX: 100, clientY: 100 })
+      fireEvent.pointerMove(bar, { clientX: 998, clientY: 100 })
+      expect(screen.getByTestId('carry-edge').dataset.edge).toBe('right')
+      alt({ code: 'Digit2' })   // by a key it comes along too
+      expect(stage.getAttribute('aria-label')).toBe('Runs')
+      expect(board.isConnected).toBe(true)
+      expect([board.dataset.carried, board.style.zIndex]).toEqual(['true', '999'])
+      expect(screen.getByTestId('carry-edge').textContent).toBe('New screen')
+      fireEvent.pointerMove(bar, { clientX: 500, clientY: 20 })
+      expect(screen.getByTestId('carry-edge').dataset.edge).toBe('top')
+      await waitFor(() => expect(screen.getByTestId('all-screens')).toBeTruthy(), { timeout: 3000 })
+      expect(screen.queryByTestId('carry-edge')).toBeNull()
+      expect(screen.getByTestId('carry-ghost').textContent).toBe('Board')
+      expect(screen.getByText(/Let go over a screen/)).toBeTruthy()
+      expect(screen.getAllByTestId('window-chip').find((chip) => chip.dataset.carried)!.textContent).toContain('Board')
+      under = 'new'
+      fireEvent.pointerMove(bar, { clientX: 300, clientY: 300 })
+      expect(screen.getByText('+ New screen').className).toContain('spaces-thumb-over')
+      under = 'sc2'
+      fireEvent.pointerMove(bar, { clientX: 400, clientY: 300 })
+      expect(screen.getAllByTestId('screen-thumb')[1].className).toContain('spaces-thumb-over')
+      await act(async () => { fireEvent.pointerUp(bar) })
+      expect(screen.queryByTestId('all-screens')).toBeNull()
+      expect(ops(calls).at(-1)).toEqual({ op: 'window_to_screen', id: 'b', screenID: 'sc2' })
+    } finally { delete (document as any).elementFromPoint }
+  })
+
   it('a change that is not saved is said, and the window goes back to where it is kept', async () => {
     const heard: string[] = []
     const listen = (event: Event) => heard.push((event as CustomEvent).detail.text)

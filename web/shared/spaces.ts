@@ -317,15 +317,17 @@ export function raiseWindow(workspace: Workspace, windowID: string): Workspace {
 }
 
 /** Keeps its place and size; on the other screen it is on top. Something already showing the same thing there is raised instead. */
-export function moveWindowToScreen(workspace: Workspace, windowID: string, screenID: string): Workspace {
+export function moveWindowToScreen(workspace: Workspace, windowID: string, screenID: string, rect?: Rect): Workspace {
   const from = workspace.screens.find((screen) => screen.windows.some((entry) => entry.id === windowID))
   const to = workspace.screens.find((screen) => screen.id === screenID)
   if (!from || !to || from === to) return workspace
   const window = from.windows.find((entry) => entry.id === windowID)!
   const twin = to.windows.find((entry) => entry.kind === window.kind && entry.ref === window.ref)
+  const { full: _, ...own } = twin ?? window
+  const landed: SpaceWindow = rect ? { ...own, ...clampRect(rect) } : twin ?? window
   return mapScreens(workspace, (screen) => {
     if (screen === from) return { ...screen, windows: screen.windows.filter((entry) => entry.id !== windowID) }
-    if (screen === to) return { ...screen, windows: twin ? [...screen.windows.filter((entry) => entry !== twin), twin] : [...screen.windows, window] }
+    if (screen === to) return { ...screen, windows: [...screen.windows.filter((entry) => entry !== twin), landed] }
     return screen
   })
 }

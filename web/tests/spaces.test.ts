@@ -105,6 +105,8 @@ describe('windows', () => {
     expect(moveWindowToScreen(workspace, 'nope', 's2')).toBe(workspace)
     expect(moveWindowToScreen(workspace, 'a', 'nope')).toBe(workspace)
     const twins = placeWindow(addScreen(workspace, 's3'), 's3', { id: 'u2', kind: 'usage', ref: null })
+    // Let go there by hand: the twin takes the place.
+    expect(moveWindowToScreen(twins, 'b', 's3', { x: 5, y: 6, w: 30, h: 40 }).screens[2].windows).toEqual([{ id: 'u2', kind: 'usage', ref: null, x: 5, y: 6, w: 30, h: 40 }])
     const withThird = placeWindow(twins, 's3', { id: 'x', kind: 'tasks', ref: null })
     const merged = moveWindowToScreen(withThird, 'b', 's3')
     expect(ids(merged, 1)).toEqual([])
