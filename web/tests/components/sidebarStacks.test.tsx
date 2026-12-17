@@ -25,7 +25,7 @@ const mount = async (impl: Record<string, any> = {}, stacks: StackView[] = [stac
   window.addEventListener('orchestrator:toast', (event) => toasts.push((event as CustomEvent).detail))
   const { Sidebar } = await import('../../src/components/Sidebar.tsx')
   const onSelectSession = vi.fn(); const onChanged = vi.fn(); const onSelectWorktree = vi.fn()
-  render(<Sidebar projects={[project]} worktrees={worktrees} sessions={sessions} stacks={stacks} running={new Set()} attention={new Set()}
+  render(<Sidebar projects={[project]} worktrees={worktrees} sessions={sessions} stacks={stacks} running={new Set()} attention={new Map()}
                   onQuickWorktree={vi.fn()} onNewWorktree={vi.fn()} selectedSession={null} selectedWorktree={null}
                   onSelectSession={onSelectSession} onSelectWorktree={onSelectWorktree} onChanged={onChanged} />)
   return { calls, toasts, onSelectSession, onChanged, onSelectWorktree }

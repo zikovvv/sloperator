@@ -1,3 +1,4 @@
+import { NOTICE_KINDS, type Notice } from '../shared/notices.ts'
 import { DEFAULT_CLAUDE_PRICING, type ClaudePricing } from './usage.ts'
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -73,6 +74,8 @@ export interface AppState {
   /** Each project's Spaces workspaces, and the live artifacts in them. */
   workspaces: Workspace[]
   artifacts: Artifact[]
+  /** What happened lately, oldest first, and whether the person saw it. */
+  notices: Notice[]
   settings: AppSettings
 }
 
@@ -127,7 +130,7 @@ export function loadState(): AppState {
   mkdirSync(TRANSCRIPTS, { recursive: true })
   if (!existsSync(STATE)) {
     return { projects: [], worktrees: [], sessions: [], stacks: [], queuedMessages: {}, drafts: {},
-             lastSeen: {}, seenComments: {}, lastTurn: {}, boards: {}, workspaces: [], artifacts: [], settings: { ...DEFAULT_SETTINGS, sessionDefaults: normalizeDefaults(undefined) } }
+             lastSeen: {}, seenComments: {}, lastTurn: {}, boards: {}, workspaces: [], artifacts: [], notices: [], settings: { ...DEFAULT_SETTINGS, sessionDefaults: normalizeDefaults(undefined) } }
   }
   try {
     const raw = JSON.parse(readFileSync(STATE, 'utf8'))
@@ -172,6 +175,7 @@ export function loadState(): AppState {
       boards: Object.fromEntries(Object.entries(raw.boards ?? {}).filter(([, board]: [string, any]) =>
         Array.isArray(board?.regions) && Array.isArray(board?.nodes) && Array.isArray(board?.edges))) as Record<string, Board>,
       workspaces: (raw.workspaces ?? []).filter((entry: any) => entry?.id && entry.projectID && Array.isArray(entry.screens) && entry.screens.length && Array.isArray(entry.cards)),
+      notices: (raw.notices ?? []).filter((entry: any) => entry?.id && entry.title && entry.kind in NOTICE_KINDS),
       artifacts: (raw.artifacts ?? []).filter((entry: any) => entry?.id && entry.workspaceID && entry.title)
         .map((entry: any) => ({ description: '', command: null, worktreeID: null, every: 60, view: 'auto', watcherID: null, content: '', updatedAt: 0, last: null, history: [], ...entry })),
       settings: {
@@ -190,7 +194,7 @@ export function loadState(): AppState {
     renameSync(STATE, backup)
     console.error(`state.json could not be read; set aside at ${backup}`, error)
     return { projects: [], worktrees: [], sessions: [], stacks: [], queuedMessages: {}, drafts: {},
-             lastSeen: {}, seenComments: {}, lastTurn: {}, boards: {}, workspaces: [], artifacts: [], settings: { ...DEFAULT_SETTINGS, sessionDefaults: normalizeDefaults(undefined) } }
+             lastSeen: {}, seenComments: {}, lastTurn: {}, boards: {}, workspaces: [], artifacts: [], notices: [], settings: { ...DEFAULT_SETTINGS, sessionDefaults: normalizeDefaults(undefined) } }
   }
 }
 

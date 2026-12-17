@@ -50,8 +50,17 @@ async function mountApp(store: any, impl: Record<string, any> = {}, transcript?:
 const baseStore = () => ({
   connected: true, projects: [project], worktrees: [main],
   sessions: [sessionOf('s1', 'First'), sessionOf('s2', 'Second', { engine: 'codex' })],
-  running: new Set<string>(), transcripts: { s1: [{ id: 'l1', role: 'assistant', text: 'live', timestamp: 2 }] },
+  notices: [] as any[], running: new Set<string>(), transcripts: { s1: [{ id: 'l1', role: 'assistant', text: 'live', timestamp: 2 }] },
 })
+
+const palette = async (query: string) => {
+  fireEvent.keyDown(window, { key: 'k', metaKey: true })
+  const input = screen.getByPlaceholderText(/Jump to a session/)
+  fireEvent.change(input, { target: { value: query } }); fireEvent.keyDown(input, { key: 'Enter' })
+  await act(async () => {})
+}
+
+const happened = (id: string, over: object = {}) => ({ id, kind: 'answer', title: `Notice ${id}`, body: '', at: 1, read: false, where: null, ...over })
 
 describe('App', () => {
   it('lands on the first session, merges history with live items, drives every header control and shortcut', async () => {
@@ -111,12 +120,6 @@ describe('App', () => {
     fireEvent.keyDown(window, { key: 'a', metaKey: true, shiftKey: true })
     fireEvent.keyDown(window, { key: 'x', metaKey: true })   // unbound: ignored
     // Palette: every command group.
-    const palette = async (query: string) => {
-      fireEvent.keyDown(window, { key: 'k', metaKey: true })
-      const input = screen.getByPlaceholderText(/Jump to a session/)
-      fireEvent.change(input, { target: { value: query } }); fireEvent.keyDown(input, { key: 'Enter' })
-      await act(async () => {})
-    }
     await palette('Second'); await palette('acme'); await palette('New session in'); await palette('New worktree in acme'); await palette('choose branch')
     fireEvent.keyDown(window, { key: 'Escape' })
     await palette('Sonnet'); await palette('Effort max'); await palette('Read only'); await palette('Switch to claude'); await palette('Settings'); await palette('Usage'); await palette('Sessions')
@@ -124,9 +127,9 @@ describe('App', () => {
     expect(calls.some(([name]) => name === 'nameSession')).toBe(true)
     fireEvent.keyDown(window, { key: 'Escape' })
     // Notification click event lands on a session or the GitHub tab; attention reporting on focus/blur.
-    window.dispatchEvent(new CustomEvent('orchestrator:open', { detail: { sessionID: 's2' } }))
-    window.dispatchEvent(new CustomEvent('orchestrator:open', { detail: { tab: 'github' } }))
-    window.dispatchEvent(new CustomEvent('orchestrator:open', { detail: {} }))
+    window.dispatchEvent(new CustomEvent('orchestrator:open', { detail: happened('n1', { sessionID: 's2' }) }))
+    window.dispatchEvent(new CustomEvent('orchestrator:open', { detail: happened('n2', { tab: 'github', kind: 'comment' }) }))
+    window.dispatchEvent(new CustomEvent('orchestrator:open', { detail: happened('n3') }))
     window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('blur'))
     await waitFor(() => expect(calls.some(([n]) => n === 'attention')).toBe(true))
     // Settings gear.
@@ -177,9 +180,9 @@ describe('App', () => {
     const store: any = { ...baseStore(), running: new Set(['s2']) }
     await mountApp(store, { skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
     await waitFor(() => expect(screen.getByText('history')).toBeTruthy())
-    // A re-render with s2 no longer running marks it as needing attention; opening it clears that.
+    expect(screen.queryByTitle('Finished while you were away')).toBeNull()
     cleanup(); vi.resetModules()
-    await mountApp({ ...store, running: new Set() }, { skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
+    await mountApp({ ...store, running: new Set(), notices: [happened('n1', { sessionID: 's2' })] }, { skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
     fireEvent.click(screen.getAllByText('Second')[0])
   })
 })
@@ -471,13 +474,6 @@ describe('leaving before GitHub answers', () => {
 
 describe('App corners', () => {
   const defaults = { skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) }
-  const palette = async (query: string) => {
-    fireEvent.keyDown(window, { key: 'k', metaKey: true })
-    const input = screen.getByPlaceholderText(/Jump to a session/)
-    fireEvent.change(input, { target: { value: query } }); fireEvent.keyDown(input, { key: 'Enter' })
-    await act(async () => {})
-  }
-
   it('lands on the worktree when there is no session, shows when the socket is down, opens the palette from its button, and ignores ⌘. with nothing running', async () => {
     const { calls } = await mountApp({ ...baseStore(), sessions: [], transcripts: {}, connected: false }, defaults)
     await waitFor(() => expect(screen.getByTitle('Reconnecting…')).toBeTruthy())
@@ -514,8 +510,8 @@ describe('App corners', () => {
     await waitFor(() => expect(screen.getByText('history')).toBeTruthy())
     cleanup(); vi.resetModules()
     const task = { sessionID: 's1', title: 'First', engine: 'claude', running: true, worktree: 'acme', pid: 1, startedAt: Date.now(), tools: [], background: [], finished: [], processes: [] }
-    // s2 has said something and is no longer running: that is what earns a dot, and ⌘⇧A goes there.
-    const { calls } = await mountApp({ ...store, running: new Set(), transcripts: { ...store.transcripts, s2: [{ id: 'x', role: 'assistant', text: 'done elsewhere', timestamp: 3 }] } },
+    // Something happened in s2 and nobody looked: a dot, and ⌘⇧A goes there.
+    const { calls } = await mountApp({ ...store, running: new Set(), notices: [happened('n1', { sessionID: 's2' }), happened('n2', { sessionID: 's1', read: true })] },
       { ...defaults, tasks: async () => ({ tasks: [task], terminals: [] }) })
     await waitFor(() => expect(screen.getByText('history')).toBeTruthy())
     fireEvent.keyDown(window, { key: 'a', metaKey: true, shiftKey: true })
@@ -526,6 +522,17 @@ describe('App corners', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Stop turn' })).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: 'Stop turn' }))
     expect(calls.some(([name, args]) => name === 'stop' && args[0] === 's1')).toBe(true)
+  })
+
+  it('says which session is in front, and none while another tab covers it', async () => {
+    const { calls } = await mountApp(baseStore(), defaults)
+    await waitFor(() => expect(screen.getByText('history')).toBeTruthy())
+    const said = () => calls.filter(([name]) => name === 'attention').at(-1)![1][0]
+    expect(said()).toBe('s1')
+    fireEvent.keyDown(window, { key: '3', metaKey: true })
+    await waitFor(() => expect(said()).toBeNull())
+    fireEvent.keyDown(window, { key: '1', metaKey: true })
+    await waitFor(() => expect(said()).toBe('s1'))
   })
 
   it('opens the PR tabs with no worktree in hand, and the new-worktree dialog with only real branches in use', async () => {
@@ -629,6 +636,9 @@ describe('the map', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Jump anywhere ⌘K' }))
     expect(screen.getByPlaceholderText(/Jump to|Type a command|Search/i) ?? true).toBeTruthy()
     fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Projects and views' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Notifications ⌘⇧L' }))
+    fireEvent.click(within(screen.getByTestId('notice-center')).getByRole('button', { name: 'Close notifications' }))
     fireEvent.click(screen.getByRole('button', { name: 'Projects and views' }))
     fireEvent.click(screen.getByTestId('map-menu-backdrop'))
     expect(screen.queryByTestId('map-menu')).toBeNull()
@@ -808,6 +818,50 @@ describe('Spaces', () => {
     await waitFor(() => expect(screen.getByTestId('titlebar')).toBeTruthy())
   })
 
+  it('a notice goes to its window, to the pull requests, or to the session in full; the latest with ⌘⇧A, all of them with ⌘⇧L', async () => {
+    const at = { projectID: 'p', project: 'acme', workspaceID: 'ws', workspace: 'Main', screenID: 'sc2', screen: 'Second', windowID: 'win2' }
+    const two = { ...workspace, screens: [...workspace.screens, { id: 'sc2', title: 'Second', windows: [{ id: 'win2', kind: 'session', ref: 's2', x: 1, y: 1, w: 30, h: 30 }, { id: 'u', kind: 'usage', ref: null, x: 1, y: 1, w: 30, h: 30 }] }] }
+    const notices = [happened('gone', { sessionID: 'zz' }), happened('comment', { kind: 'comment', tab: 'github', where: { ...at, workspaceID: null, windowID: null } }), happened('loose', { sessionID: 's1', read: true, where: { ...at, windowID: null } }), happened('there', { sessionID: 's2', where: at })]
+    const { calls } = await mountApp({ ...spacesStore(), notices }, { settings: spacesOn, spaces: async () => ({ workspaces: [two], artifacts: [] }), skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
+    await waitFor(() => expect(screen.getByTestId('screen')).toBeTruthy())
+    const ops = () => calls.filter(([name]) => name === 'workspaceOp').map(([, args]) => args[1])
+    const list = () => fireEvent.keyDown(window, { key: 'l', metaKey: true, shiftKey: true })
+    const pick = (title: string) => { list(); fireEvent.click(within(screen.getByTestId('notice-center')).getByText(title)) }
+    list(); list()
+    expect(screen.queryByTestId('notice-center')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications: 3 unread' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all read' })); fireEvent.click(screen.getByRole('button', { name: 'Close notifications' }))
+    expect(calls.find(([name]) => name === 'readNotices')![1]).toEqual([])
+    fireEvent.keyDown(window, { key: 'a', metaKey: true, shiftKey: true })
+    await waitFor(() => expect(screen.getByTestId('screen').getAttribute('aria-label')).toBe('Second'))
+    expect(ops()).toEqual([{ op: 'raise_window', id: 'win2' }])
+    expect(calls.filter(([name]) => name === 'readNotices').at(-1)![1]).toEqual([['there']])
+    pick('Notice comment')
+    await waitFor(() => expect(ops().at(-1)).toEqual({ op: 'place', kind: 'prs', ref: null, screenID: 'sc2' }))
+    pick('Notice gone')
+    await waitFor(() => expect(screen.getByText('That session is gone.')).toBeTruthy())
+    pick('Notice loose')
+    await waitFor(() => expect(screen.getByTestId('map-window').textContent).toContain('First'))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    // A toast of it goes there too, and the palette has the list.
+    act(() => { window.dispatchEvent(new CustomEvent('orchestrator:notice', { detail: notices[3] })) })
+    expect(screen.getAllByText('Notice there')).toHaveLength(1)
+    await palette('Notifications')
+    expect(screen.getByTestId('notice-center')).toBeTruthy()
+  })
+
+  it('with nothing that happened, the latest says so; with everything read it is the last one', async () => {
+    await mountApp(spacesStore(), { settings: spacesOn, spaces: async () => ({ workspaces: [workspace], artifacts: [] }), skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
+    await waitFor(() => expect(screen.getByTestId('screen')).toBeTruthy())
+    fireEvent.keyDown(window, { key: 'a', metaKey: true, shiftKey: true })
+    expect(screen.getByText('Nothing has happened yet.')).toBeTruthy()
+    cleanup(); vi.resetModules(); localStorage.clear()
+    await mountApp({ ...baseStore(), notices: [happened('n1', { sessionID: 's2', read: true })] }, { skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
+    await waitFor(() => expect(screen.getByTestId('titlebar')).toBeTruthy())
+    fireEvent.keyDown(window, { key: 'a', metaKey: true, shiftKey: true })
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('orchestrator.view')!).sessionID).toBe('s2'))
+  })
+
   it('with no project offers to add one, and the folder picked becomes the project shown', async () => {
     const addProject = vi.fn(async () => ({ id: 'p9' }))
     const failing = vi.fn(async () => { throw new Error('not a folder') })
@@ -892,9 +946,9 @@ describe('Spaces', () => {
     cleanup(); vi.resetModules()
     await mountApp(baseStore(), quiet)
     expect(await screen.findByRole('button', { name: 'Remove comment' })).toBeTruthy()
-    act(() => { window.dispatchEvent(new CustomEvent('orchestrator:open', { detail: { sessionID: 's2' } })) })
+    act(() => { window.dispatchEvent(new CustomEvent('orchestrator:open', { detail: happened('n1', { sessionID: 's2' }) })) })
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove comment' })).toBeNull())
-    act(() => { window.dispatchEvent(new CustomEvent('orchestrator:open', { detail: { sessionID: 's1' } })) })
+    act(() => { window.dispatchEvent(new CustomEvent('orchestrator:open', { detail: happened('n2', { sessionID: 's1' }) })) })
     fireEvent.click(await screen.findByRole('button', { name: 'Remove comment' }))
     expect(JSON.parse(localStorage.getItem('orchestrator.comments')!)).toEqual({})
     fireEvent.click(screen.getByText('add-comment'))

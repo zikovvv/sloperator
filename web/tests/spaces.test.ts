@@ -235,9 +235,9 @@ describe('what every kind of window is', () => {
     expect(LAUNCHERS).toEqual(['sessions', 'worktrees', 'artifacts'])
   })
   it('says what it is up to', () => {
-    const facts = { running: (id: string) => id !== 'idle', asking: (id: string) => id === 'asks', artifact: (id: string) => (id === 'none' ? undefined : { last: id === 'new' ? null : { ok: id === 'fine' } } as Artifact) }
+    const facts = { running: (id: string) => id !== 'idle', asking: (id: string) => id === 'asks', unread: (id: string) => (id === 'failed' ? 'error' as const : 'idle' as const), artifact: (id: string) => (id === 'none' ? undefined : { last: id === 'new' ? null : { ok: id === 'fine' } } as Artifact) }
     const status = (kind: SpaceWindow['kind'], ref: string | null) => windowStatus({ id: 'x', kind, ref, x: 0, y: 0, w: 20, h: 20 }, facts)
-    expect([status('session', 'asks'), status('session', 'busy'), status('session', 'idle')]).toEqual(['asks', 'working', 'idle'])
+    expect([status('session', 'asks'), status('session', 'failed'), status('session', 'busy'), status('session', 'idle')]).toEqual(['asks', 'error', 'working', 'idle'])
     expect([status('artifact', 'broken'), status('artifact', 'fine'), status('artifact', 'new'), status('artifact', 'none')]).toEqual(['error', 'idle', 'idle', 'idle'])
     expect(status('usage', null)).toBe('idle')
   })

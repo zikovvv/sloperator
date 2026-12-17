@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { Screen, SpaceWindow, Workspace } from '../../../shared/spaces.ts'
+import { calls, worst } from '../../../shared/notices.ts'
 import { OverviewFrame } from './OverviewFrame.tsx'
 import { WindowIcon, type WindowStatus } from './WindowIcon.tsx'
 
@@ -60,13 +61,13 @@ export function AllScreens({ workspace, current, titleOf, kindOf, statusOf, live
                    hint="Click a screen to go there. Drag a window onto another screen to move it, or a screen to reorder. ⌥←/→ past the ends adds a screen, ⌥⌫ removes the one outlined, ⌥↑ or Esc closes this.">
       <div className="spaces-thumbs" ref={thumbs} style={{ gridTemplateColumns: `repeat(${Math.max(3, Math.ceil(Math.sqrt(workspace.screens.length + 1)))}, minmax(0, 1fr))` }}>
         {workspace.screens.map((screen, index) => (
-          <div key={screen.id} className={`spaces-thumb ${index === current ? 'spaces-thumb-current' : ''} ${over === screen.id ? 'spaces-thumb-over' : ''}`} data-testid="screen-thumb"
+          <div key={screen.id} className={`spaces-thumb ${index === current ? 'spaces-thumb-current' : ''} ${over === screen.id ? 'spaces-thumb-over' : ''}`} data-testid="screen-thumb" data-alert={calls(worst(screen.windows.map(statusOf))) || undefined} data-status={worst(screen.windows.map(statusOf))}
                onDragOver={(event) => { event.preventDefault(); setOver(screen.id) }} onDragLeave={() => setOver(null)} onDrop={() => drop(screen, index)}>
             {/* Not a button element: a live board in it has buttons of its own. */}
             <div className="spaces-mini" role="button" tabIndex={0} data-zoom={index === current ? 'here' : undefined} aria-label={`Go to ${screen.title}`} draggable onDragStart={() => setDragging({ kind: 'screen', id: screen.id })} onClick={() => onGo(index)}
                  onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onGo(index) } }}>
               {screen.windows.map((window) => (
-                <span key={window.id} draggable data-testid="window-chip" className={statusOf(window) === 'asks' ? 'spaces-mini-asks' : undefined} onDragStart={(event) => { event.stopPropagation(); setDragging({ kind: 'window', id: window.id }) }}
+                <span key={window.id} draggable data-testid="window-chip" data-alert={calls(statusOf(window)) || undefined} data-status={statusOf(window)} onDragStart={(event) => { event.stopPropagation(); setDragging({ kind: 'window', id: window.id }) }}
                       style={window.full ? { inset: 0 } : { left: `${window.x}%`, top: `${window.y}%`, width: `${window.w}%`, height: `${window.h}%` }}><em><WindowIcon kind={kindOf(window)} status={statusOf(window)} size={12} />{titleOf(window)}</em><span>{nearest.includes(index) && liveOf(window)}</span></span>))}
             </div>
             <div className="spaces-thumb-name" draggable={renaming !== screen.id} onDragStart={() => setDragging({ kind: 'screen', id: screen.id })}>

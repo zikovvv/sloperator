@@ -2,7 +2,7 @@ import { memo, type ReactNode } from 'react'
 import type { WindowKind, WindowStatus } from '../../../shared/spaces.ts'
 
 export type { WindowStatus }
-const SAYS: Record<WindowStatus, string> = { working: 'working', asks: 'needs you', done: 'done', error: 'failed', idle: '' }
+export const SAYS: Record<WindowStatus, string> = { working: 'working', asks: 'needs you', done: 'answer ready', long: 'long job finished', note: 'says something', error: 'failed', idle: '' }
 
 /** One drawing and one colour for each kind of window, on a 24 grid: told apart by shape first, by colour second. */
 const KINDS: Record<WindowKind | 'worker' | 'manager' | 'watcher' | 'git' | 'settings', { color: string; name: string; draw: ReactNode }> = {
@@ -34,3 +34,8 @@ export const WindowIcon = memo(function WindowIcon({ kind, status = 'idle', size
       {status !== 'idle' && <i aria-label={SAYS[status]} />}
     </span>)
 })
+
+/** The dot on a pill: the most pressing thing in there. */
+export function AlertDot({ status, where }: { status: WindowStatus; where: string }) {
+  return status === 'idle' ? null : <span className="alert-dot" data-status={status} title={`${where}: ${SAYS[status]}`} />
+}

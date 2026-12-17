@@ -297,7 +297,7 @@ describe('Sidebar drags, folds and menus', () => {
     vi.doMock('../../src/lib/api.ts', () => ({ api: mock.api }))
     const { Sidebar } = await import('../../src/components/Sidebar.tsx')
     const onSelectSession = vi.fn(); const onSelectWorktree = vi.fn(); const onChanged = vi.fn()
-    render(<Sidebar projects={[project, other]} worktrees={worktrees} sessions={[session]} running={new Set()} attention={new Set()}
+    render(<Sidebar projects={[project, other]} worktrees={worktrees} sessions={[session]} running={new Set()} attention={new Map()}
       onQuickWorktree={vi.fn()} onNewWorktree={vi.fn()} selectedSession={null} selectedWorktree={null}
       onSelectSession={onSelectSession} onSelectWorktree={onSelectWorktree} onChanged={onChanged} />)
     return { ...mock, onSelectSession, onSelectWorktree, onChanged }

@@ -1,4 +1,5 @@
 import type { DiffFile, Project, Session, Stack, Worktree } from '../shared/types.ts'
+import type { Notice } from '../shared/notices.ts'
 import { reviewName, reviewOf, reviewRef, reviewTarget, WINDOW_KINDS, WINDOWS, windowStatus, type Artifact, type Screen, type SpaceWindow, type Workspace as Space } from '../shared/spaces.ts'
 
 /**
@@ -682,7 +683,7 @@ CONTROL_OPERATIONS.push(
       const project = scope(context).project(args.project)
       const { workspaces, artifacts } = await context.call('GET', `/api/project/${project.id}/spaces`)
       const { sessions, running, asking } = context.workspace()
-      const facts = { running: (id: string) => running.includes(id), asking: (id: string) => asking.includes(id), artifact: (id: string) => (artifacts as Artifact[]).find((artifact) => artifact.id === id) }
+      const facts = { running: (id: string) => running.includes(id), asking: (id: string) => asking.includes(id), unread: () => 'idle' as const, artifact: (id: string) => (artifacts as Artifact[]).find((artifact) => artifact.id === id) }
       return (workspaces as Space[]).map((space) => ({
         id: space.id, title: space.title, manager: sessions.find((session) => session.id === space.managerID)?.title,
         cards: Object.fromEntries(['todo', 'doing', 'review', 'done'].map((column) => [column, space.cards.filter((card) => card.column === column).length])),
@@ -858,6 +859,20 @@ CONTROL_OPERATIONS.push(
       const { workspace } = await context.call('POST', `/api/workspace/${space.id}/op`, { op: 'place', kind: 'review', ref, screenID: screen.id })
       const window = (workspace as Space).screens.find((entry) => entry.id === screen.id)!.windows.find((entry) => entry.kind === 'review' && entry.ref === ref)!
       return { window: window.id, screen: screen.title, ...shown }
+    },
+  },
+  {
+    name: 'notify',
+    mapOnly: true,
+    description: 'Tells the person something right now, wherever they are in the app and outside it: a toast, a dot on your window and screen, and a line in their list of notifications that leads back to you. '
+      + 'For a turn that goes on: a step they wait for is done, something went wrong, or a choice they can make while you work. The end of your turn and your questions are told by themselves: do not repeat them, and do not use this to report progress nobody asked for.',
+    inputSchema: { type: 'object', required: ['title'], properties: {
+      title: text('What happened, in a few words.'), body: text('One or two sentences: the result itself, not that there is one.'),
+      kind: { type: 'string', enum: ['note', 'long', 'question', 'error'], description: 'note (the default), long (a long job is done), question (you want an answer), error (something failed).' },
+    } },
+    run: async (args, context) => {
+      const { notice } = await context.call('POST', '/api/notices', { kind: given(args.kind) ?? 'note', title: args.title, body: args.body, sessionID: context.sessionID }) as { notice: Notice }
+      return { told: true, ...(notice.read ? { note: 'The person is looking at this session right now, so nothing more was shown.' } : {}) }
     },
   },
   {

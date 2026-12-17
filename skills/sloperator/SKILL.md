@@ -54,6 +54,7 @@ test copy instead. Never start, restart, rebuild or reinstall the app yourself.
 | `add_artifact`, `update_artifact`, `remove_artifact` | Live artifacts: a shell command the app re-runs while it is on screen, or content an agent keeps written |
 | `start_subsession` | A worker session in the workspace, on a card, in a checkout or a new worktree |
 | `get_settings`, `update_settings` | Read the settings; switch Classic, Map or Spaces, turn visual answers on or off |
+| `notify` | Tell the person something now: a toast, a dot on your window, a line in their notifications that leads to you. The end of your turn and your questions do that by themselves |
 | `rename_session` | Name the session you are in (inside a session only) |
 
 Read a tool's schema (from `GET /api/control`, or your tool list) before the first call.

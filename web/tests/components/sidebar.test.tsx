@@ -32,7 +32,7 @@ describe('Sidebar', () => {
     window.addEventListener('orchestrator:toast', (event) => toasts.push((event as CustomEvent).detail.text))
     const { Sidebar } = await import('../../src/components/Sidebar.tsx')
     const onSelectSession = vi.fn(); const onSelectWorktree = vi.fn(); const onChanged = vi.fn(); const onNewWorktree = vi.fn()
-    render(<Sidebar projects={[project]} worktrees={worktrees} sessions={sessions} running={new Set(['s1'])} attention={new Set()} onQuickWorktree={vi.fn()} onNewWorktree={onNewWorktree}
+    render(<Sidebar projects={[project]} worktrees={worktrees} sessions={sessions} running={new Set(['s1'])} attention={new Map()} onQuickWorktree={vi.fn()} onNewWorktree={onNewWorktree}
       selectedSession="s1" selectedWorktree={null} onSelectSession={onSelectSession} onSelectWorktree={onSelectWorktree} onChanged={onChanged} />)
     // Its one unarchived session leaves the worktree folded; the chevron is how you reach the row.
     expect(screen.queryByText('Fix bug')).toBeNull()
@@ -129,7 +129,7 @@ describe('Sidebar', () => {
     window.addEventListener('orchestrator:toast', (event) => toasts.push((event as CustomEvent).detail.text))
     localStorage.setItem('orchestrator.foldedFolders', 'not json')
     const { Sidebar } = await import('../../src/components/Sidebar.tsx')
-    render(<Sidebar projects={[{ ...project, worktreeGroups: [] }]} worktrees={[worktrees[0]]} sessions={[]} running={new Set()} attention={new Set(['x'])} onQuickWorktree={vi.fn()} onNewWorktree={() => {}}
+    render(<Sidebar projects={[{ ...project, worktreeGroups: [] }]} worktrees={[worktrees[0]]} sessions={[]} running={new Set()} attention={new Map([['x', 'done']])} onQuickWorktree={vi.fn()} onNewWorktree={() => {}}
       selectedSession={null} selectedWorktree="w-main" onSelectSession={() => {}} onSelectWorktree={() => {}} onChanged={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: 'New session' }))
     await waitFor(() => expect(toasts).toContain('no session for you'))

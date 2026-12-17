@@ -114,6 +114,8 @@ const reads = (target?: string) => {
   }
 }
 
+import { PAGE } from './page.ts'
+
 export const api = {
   ...reads(),
   send: (sessionID: string, text: string, comments?: unknown[]) =>
@@ -270,8 +272,10 @@ export const api = {
   closeTerminal: (id: string) => json(`/api/terminal/${id}`, { method: 'DELETE' }),
   /** The screen of a workspace the person has in front of them. */
   lookingAt: (workspaceID: string, screenID: string) => post(`/api/workspace/${workspaceID}/looking`, { screenID }),
+  /** The ones named were seen; with none named, all of them. */
+  readNotices: (ids?: string[]) => post('/api/notices/read', { ids }),
   attention: (sessionID: string | null, focused: boolean) =>
-    post('/api/attention', { sessionID, focused }),
+    post('/api/attention', { page: PAGE, sessionID, focused }),
   draft: (sessionID: string) => json<{ text: string }>(`/api/session/${sessionID}/draft`),
   /** `leaving`: the page is going away, and the request must outlive it. */
   saveDraft: (sessionID: string, text: string, leaving = false) =>

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useKeptValue, useStoredValue } from '../lib/resizable.ts'
 import { reportError, toast } from '../lib/toast.ts'
+import { worst } from '../../shared/notices.ts'
+import type { WindowStatus } from '../../shared/spaces.ts'
 import type { LayerResult, Project, Session, StackView, Worktree } from '../../shared/types.ts'
 import { api } from '../lib/api.ts'
 import { TextPrompt } from './TextPrompt.tsx'
@@ -22,7 +24,8 @@ interface Props {
   /** Worktrees whose branches build on each other, bottom first. */
   stacks?: StackView[]
   running: Set<string>
-  attention: Set<string>
+  /** Sessions with something the person has not looked at, and what it is. */
+  attention: Map<string, WindowStatus>
   /** Sessions with a question or a permission prompt waiting on the person. */
   asking?: Set<string>
   selectedSession: string | null
@@ -32,11 +35,9 @@ interface Props {
   onChanged: () => void
 }
 
-function Dot({ tone }: { tone: 'running' | 'attention' | 'asking' }) {
-  if (tone === 'asking') return <span className="dot-running h-1.5 w-1.5 shrink-0 rounded-full bg-warn" title="Waiting for your answer" />
-  return tone === 'running'
-    ? <span className="dot-running h-1.5 w-1.5 shrink-0 rounded-full bg-ok" title="Working" />
-    : <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" title="Finished while you were away" />
+const SAID: Partial<Record<WindowStatus, string>> = { asks: 'Waiting for your answer', working: 'Working', done: 'Finished while you were away', long: 'A long job finished while you were away', error: 'Failed while you were away', note: 'Says something to you' }
+function Dot({ tone }: { tone: WindowStatus }) {
+  return <span className="alert-dot" data-status={tone} title={SAID[tone]} />
 }
 
 /** A menu that is a plain button, so it never inherits a native control's chrome. */
@@ -76,6 +77,8 @@ export function Sidebar({
 }: Props) {
   const [collapsed, setCollapsed] = useStoredValue<string[]>('orchestrator.collapsedProjects', [])
   const report = reportError
+  /** The most pressing thing about a session: waiting for the person, then what they have not seen, then at work. */
+  const toneOf = ({ id }: Session): WindowStatus => (asking?.has(id) ? 'asks' : attention.get(id) ?? (running.has(id) ? 'working' : 'idle'))
   const [ask, setAsk] = useState<
     { title: string; label: string; initial?: string; placeholder?: string; run: (value: string) => void } | null>(null)
   const [confirmation, setConfirmation] = useState<
@@ -156,9 +159,7 @@ export function Sidebar({
                 // Folded — and a single-session worktree always is — the row is all you see, so it
                 // carries the most pressing status of the sessions inside: waiting on you beats working.
                 const inside = sessionsIn(worktree.id)
-                const worktreeTone = inside.some((entry) => asking?.has(entry.id)) ? 'asking' as const
-          : inside.some((entry) => attention.has(entry.id)) ? 'attention' as const
-          : inside.some((entry) => running.has(entry.id)) ? 'running' as const : null
+                const worktreeTone = worst(inside.map(toneOf))
                 const toggleWorktree = () => setFolds((current) => ({ ...current, [worktree.id]: !isOpen }))
                 const tone = selectedWorktree === worktree.id ? 'row-active' : openWorktreeID === worktree.id ? 'row-open' : 'row-idle'
                 return (
@@ -205,7 +206,7 @@ export function Sidebar({
                    title={`Pull request ${layer.stack.prs[layer.index]!.state}`} onClick={(event) => event.stopPropagation()}>
                   #{layer.stack.prs[layer.index]!.number}
                 </a>)}
-              {worktreeTone && <Dot tone={worktreeTone} />}
+              {worktreeTone !== 'idle' && <Dot tone={worktreeTone} />}
               {worktree.isPinned && <span className="text-[10px] text-warn" title="Pinned">▲</span>}
               <button className="icon-button" aria-label="New session" title="New session"
                       onClick={(event) => {
@@ -256,9 +257,7 @@ export function Sidebar({
                 <span className={`text-[9px] ${session.engine === 'claude' ? 'text-orange-400' : 'text-teal-400'}`}>●</span>
                 <span className="flex-1 truncate text-[11px]">{session.title}</span>
                 {session.isPinned && <span className="text-[10px] text-warn">▲</span>}
-                {asking?.has(session.id) ? <Dot tone="asking" />
-                  : running.has(session.id) ? <Dot tone="running" />
-                  : attention.has(session.id) ? <Dot tone="attention" /> : null}
+                {toneOf(session) !== 'idle' && <Dot tone={toneOf(session)} />}
                 <RowMenu items={[
                   { label: 'Rename…', run: () => void rename('session', session.id, session.title) },
                   { label: 'Rename with Claude', run: () => void api.nameSession(session.id).then(onChanged).catch(report) },
@@ -287,7 +286,7 @@ export function Sidebar({
                 <span className="flex-1 truncate text-[12px] font-semibold uppercase tracking-wide text-ink-300">
                   {project.name}
                 </span>
-                {activeCount > 0 && <><Dot tone="running" /><span className="text-[10px] text-ok">{activeCount}</span></>}
+                {activeCount > 0 && <><Dot tone="working" /><span className="text-[10px] text-ok">{activeCount}</span></>}
                 <button className="icon-button" aria-label="New worktree"
                         title="New worktree on a fresh branch from main — start typing; change the branch at the top of the chat"
                         onClick={() => onQuickWorktree(project)}>+</button>

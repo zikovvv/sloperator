@@ -78,7 +78,7 @@ const said = (id: string, index: number) => ({
 async function crowded(page: Page) {
   let socket: WebSocketRoute | undefined, terminal: WebSocketRoute | undefined
   await page.addInitScript(watch)
-  await page.routeWebSocket(/\/ws$/, (route) => { const server = route.connectToServer(); route.onMessage((m) => server.send(m)); server.onMessage((m) => route.send(m)); socket = route })
+  await page.routeWebSocket(/\/ws\?/, (route) => { const server = route.connectToServer(); route.onMessage((m) => server.send(m)); server.onMessage((m) => route.send(m)); socket = route })
   await page.routeWebSocket(/\/terminal\?/, (route) => { const server = route.connectToServer(); route.onMessage((m) => server.send(m)); server.onMessage((m) => route.send(m)); terminal = route })
   await page.route(/\/api\/transcript\//, (route) => route.fulfill({ json: Array.from({ length: ITEMS }, (_, index) => said(route.request().url().split('/').at(-1)!, index)) }))
   await open(page)

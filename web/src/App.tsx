@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { Sidebar } from './components/Sidebar.tsx'
 import { applyAppearance, DEFAULT_APPEARANCE, type Appearance } from './lib/theme.ts'
 import { CollapsedStrip, PanelToggle } from './components/PanelToggle.tsx'
@@ -17,6 +17,7 @@ import { ModelSelect } from './components/ModelSelect.tsx'
 import { inWorktree, parseFileRef } from './lib/fileRef.ts'
 import { compose } from './lib/quote.ts'
 import { TasksTab } from './components/TasksTab.tsx'
+import { Bell, NoticeCenter } from './components/NoticeCenter.tsx'
 import { Toasts } from './components/Toasts.tsx'
 import { TerminalDrawer } from './components/TerminalDrawer.tsx'
 import { loadDensity, saveDensity, type LogDensity } from './lib/density.ts'
@@ -24,11 +25,12 @@ import { loadTranscript, useStore } from './store.ts'
 import { api } from './lib/api.ts'
 import { reportError, toast } from './lib/toast.ts'
 import type { PRRow, Session, TranscriptItem, Worktree } from '../shared/types.ts'
-import { mergeTranscript, useSpoke, useStreamed } from './lib/transcript.ts'
+import { mergeTranscript, useStreamed } from './lib/transcript.ts'
 import { quiet } from './lib/quiet.ts'
 import { MapView } from './components/map/MapView.tsx'
-import { SpacesView } from './components/spaces/SpacesView.tsx'
+import { SpacesView, type GoTo } from './components/spaces/SpacesView.tsx'
 import type { Board } from '../shared/board.ts'
+import { unreadBySession, type Notice } from '../shared/notices.ts'
 import type { LiveMap } from './lib/api.ts'
 
 type Tab = 'sessions' | 'infra' | 'usage' | 'prs' | 'github' | 'tasks'
@@ -60,7 +62,11 @@ export default function App() {
   const [worktreeID, setWorktreeID] = useState<string | null>(remembered.worktreeID)
   const [openRequest, setOpenRequest] = useState<{ path: string; line?: number; nonce: number; worktreeID: string } | null>(null)
   const [history, setHistory] = useState<Record<string, TranscriptItem[]>>({})
-  const [attention, setAttention] = useState<Set<string>>(new Set())
+  // What happened in each session and was not looked at: the dots everywhere come from this.
+  const attention = useMemo(() => unreadBySession(store.notices), [store.notices])
+  const [noticesOpen, setNoticesOpen] = useState(false)
+  /** A window of Spaces to go to, until Spaces has gone there. */
+  const [goingTo, setGoingTo] = useState<GoTo | null>(null)
   // Comments waiting to go with a session's next message, by session: a reload or a look elsewhere keeps them.
   const [commentsBySession, setCommentsBySession] = useStoredValue<Record<string, ReviewComment[]>>('orchestrator.comments', {})
   const comments = commentsBySession[sessionID ?? ''] ?? []
@@ -197,30 +203,15 @@ export default function App() {
       setHistory((previous) => ({ ...previous, [sessionID]: items })))
   }, [store.connected, sessionID])
 
-  // A turn that ends somewhere else earns a dot, so nothing needs polling by eye.
-  const spoke = useSpoke()
-  const runningKey = [...store.running].sort().join(',')
-  useEffect(() => {
-    setAttention((current) => {
-      const next = new Set(current)
-      for (const candidate of store.sessions) {
-        if (!store.running.has(candidate.id) && candidate.id !== sessionID
-            && spoke.has(candidate.id)) {
-          next.add(candidate.id)
-        }
-      }
-      if (sessionID) next.delete(sessionID)
-      return next
-    })
-  }, [runningKey, sessionID, store.sessions, spoke])
-
   // A file asked for in another checkout is not re-opened here.
   const shownWorktreeID = worktree?.id ?? null
   useEffect(() => { setOpenRequest((current) => (current?.worktreeID === shownWorktreeID ? current : null)) }, [sessionID, shownWorktreeID])
 
   // The server needs to know what is on screen: a turn you watched finish should not also ping.
+  const inFront = tab === 'sessions' ? sessionID : null   // under another tab nobody sees it
   useEffect(() => {
-    const report = () => void api.attention(sessionID, document.hasFocus()).catch(quiet)
+    if (!store.connected || (spacesMode && !mapWindow)) return   // Spaces says which of its windows is in front
+    const report = () => void api.attention(inFront, document.hasFocus()).catch(quiet)
     report()
     window.addEventListener('focus', report)
     window.addEventListener('blur', report)
@@ -228,7 +219,7 @@ export default function App() {
       window.removeEventListener('focus', report)
       window.removeEventListener('blur', report)
     }
-  }, [sessionID])
+  }, [inFront, spacesMode, mapWindow, store.connected])
 
   const refresh = useCallback(() => setGeneration((value) => value + 1), [])
   // Both side panels remember their width and whether they are tucked away.
@@ -246,7 +237,6 @@ export default function App() {
   }
   const openSession = useCallback((id: string) => {
     setSessionID(id); setWorktreeID(null); setTab('sessions')
-    setAttention((current) => { const next = new Set(current); next.delete(id); return next })
   }, [])
 
   // A worktree is its sessions: clicking it lands in the first one. One without any says so and offers to start one.
@@ -265,16 +255,35 @@ export default function App() {
   const managerButton = (className: string) => (
     <GlobalManagerButton className={className} onOpen={openManager} working={!!manager && store.running.has(manager.id)} asking={!!manager && store.asking.has(manager.id)} />)
 
-  // Clicking a notification lands on what it was about.
+  /** Lands on what a notice is about: its window in Spaces, else the session in full, or the pull requests. */
+  const goToNotice = (notice: Notice) => {
+    setNoticesOpen(false)
+    void api.readNotices([notice.id]).catch(quiet)
+    const target = store.sessions.find((entry) => entry.id === notice.sessionID)
+    if (notice.sessionID && !target) { toast('That session is gone.', 'info'); return }
+    const { where } = notice
+    if (spacesMode && where && (target ? where.windowID : notice.tab === 'github')) {
+      setMapProjectID(where.projectID); closeWindow()
+      setGoingTo({ workspaceID: where.workspaceID, windowID: where.windowID, sessionID: target?.id ?? null })
+    } else if (target) openSession(target.id)
+    else if (notice.tab === 'github') setTab('github')
+  }
+  const goToLatest = () => {
+    const latest = store.notices.findLast((notice) => !notice.read) ?? store.notices.at(-1)
+    if (latest) goToNotice(latest)
+    else toast('Nothing has happened yet.', 'info')
+  }
+  const kindOfNotice = (notice: Notice) => (notice.kind === 'comment' ? 'prs' : store.sessions.find((entry) => entry.id === notice.sessionID)?.role ?? 'session')
+  const bell = (className: string) => <Bell className={className} notices={store.notices} onOpen={() => setNoticesOpen(true)} />
+
+  // Clicking a system notification lands on what it was about.
+  const goTo = useRef(goToNotice)
+  goTo.current = goToNotice
   useEffect(() => {
-    const open = (event: Event) => {
-      const notice = (event as CustomEvent<{ sessionID?: string; tab?: string }>).detail
-      if (notice?.sessionID) openSession(notice.sessionID)
-      else if (notice?.tab === 'github') setTab('github')
-    }
+    const open = (event: Event) => goTo.current((event as CustomEvent<Notice>).detail)
     window.addEventListener('orchestrator:open', open)
     return () => window.removeEventListener('orchestrator:open', open)
-  }, [openSession])
+  }, [])
 
   const commands = useMemo<Command[]>(() => {
     const list: Command[] = []
@@ -341,6 +350,7 @@ export default function App() {
       })
     }
     list.push({ id: 'settings', group: 'Go to', label: 'Settings', run: () => setSettingsOpen(true) })
+    list.push({ id: 'notifications', group: 'Go to', label: 'Notifications', run: () => setNoticesOpen(true) })
     list.push({ id: 'global-manager', group: 'Go to', label: 'Global manager', run: openManager })
     for (const [id, label] of [['sessions', 'Sessions'], ['infra', 'Claude Infra'],
                                ['usage', 'Usage'], ['prs', 'Pull Requests'],
@@ -381,13 +391,13 @@ export default function App() {
       }
       if (meta && event.shiftKey && event.key.toLowerCase() === 'a') {
         event.preventDefault()
-        const next = store.sessions.find((candidate) => attention.has(candidate.id))
-        if (next) openSession(next.id)
+        goToLatest()
       }
+      if (meta && event.shiftKey && event.key.toLowerCase() === 'l') { event.preventDefault(); setNoticesOpen((open) => !open) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [session, isRunning, store.sessions, attention, openSession, mapWindow, closeWindow])
+  })
 
   const worktreeSessions = worktree
     ? store.sessions.filter((candidate) => candidate.worktreeID === worktree.id && !candidate.isArchived)
@@ -597,7 +607,8 @@ export default function App() {
           onCreated={(sessionID) => { refresh(); if (sessionID) openSession(sessionID) }}
         />)}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
-      <Toasts />
+      {noticesOpen && <NoticeCenter notices={store.notices} kindOf={kindOfNotice} onGo={goToNotice} onReadAll={() => void api.readNotices().catch(reportError)} onClose={() => setNoticesOpen(false)} />}
+      <Toasts kindOf={kindOfNotice} onGo={goToNotice} />
     </>)
 
   if (spacesMode) {
@@ -607,8 +618,9 @@ export default function App() {
           <SpacesView key={mapProject.id} project={mapProject} projects={byRecency} worktrees={store.worktrees} sessions={store.sessions}
                       running={store.running} asking={store.asking} connected={store.connected} skills={skills} density={density}
                       storeWorkspaces={store.workspaces[mapProject.id]} storeArtifacts={store.artifacts}
+                      unread={attention} goingTo={goingTo} onArrived={() => setGoingTo(null)} bell={bell('spaces-pill')}
                       globalManager={managerButton('spaces-pill')}
-                      generation={generation} fullSessionID={tab === 'sessions' ? session?.id ?? null : null}
+                      generation={generation} covered={!!mapWindow} fullSessionID={tab === 'sessions' ? session?.id ?? null : null}
                       onSwitchProject={(id) => { setMapProjectID(id); closeWindow() }} onAddProject={() => setAddingProject(true)}
                       onOpenSession={openSession}
                       onOpenFile={(id, reference) => {
@@ -689,6 +701,7 @@ export default function App() {
               <button key={id} role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10"
                       onClick={() => { if (id === 'prs') setPRQuery(null); setTab(id); setMapMenu(false) }}>{label}</button>))}
             <button role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10" onClick={() => { setPaletteOpen(true); setMapMenu(false) }}>Jump anywhere ⌘K</button>
+            <button role="menuitem" className="block w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/10" onClick={() => { setNoticesOpen(true); setMapMenu(false) }}>Notifications ⌘⇧L</button>
           </div>)}
         {mapMenu && <div className="fixed inset-0 z-20" data-testid="map-menu-backdrop" onClick={() => setMapMenu(false)} />}
         {addingProject && (
@@ -736,6 +749,7 @@ export default function App() {
         </div>
         <span className="ml-auto" />
         {managerButton('chip-button flex items-center gap-1.5')}
+        {bell('chip-button flex items-center gap-1')}
         <button className="chip-button" onClick={() => setPaletteOpen(true)}>⌘K</button>
         <button className="icon-button" aria-label="Settings" title="Settings"
                 onClick={() => setSettingsOpen(true)}>⚙</button>

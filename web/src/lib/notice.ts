@@ -1,18 +1,23 @@
-import type { Notice } from '../../shared/types.ts'
+import type { Notice } from '../../shared/notices.ts'
+
+let asked = false
+/** The screen of Spaces in view, when one is: what happens there is seen on its window, with no toast over it. */
+let inView: string | null = null
+export const setInView = (screenID: string | null) => { inView = screenID }
 
 /**
- * In the packaged app the Electron shell already raised a native notification with sound, so
- * this only fills in for the dev browser. Permission is asked for once, on the first notice.
+ * A toast in the page; with the page in the background also the system's own notification. In the
+ * packaged app the Electron shell raises that one, with sound. Permission is asked for once.
  */
-let asked = false
-
 export function showNotice(notice: Notice) {
+  const focused = document.hasFocus()
+  if (focused && inView && notice.where?.screenID === inView) return
   window.dispatchEvent(new CustomEvent<Notice>('orchestrator:notice', { detail: notice }))
-  if (isElectron() || !('Notification' in window)) return
+  if (focused || isElectron() || !('Notification' in window)) return
 
   const raise = () => {
     if (Notification.permission !== 'granted') return
-    const shown = new Notification(notice.title, { body: notice.body, tag: notice.sessionID })
+    const shown = new Notification(notice.title, { body: notice.body, tag: notice.id })
     shown.onclick = () => {
       window.focus()
       window.dispatchEvent(new CustomEvent<Notice>('orchestrator:open', { detail: notice }))

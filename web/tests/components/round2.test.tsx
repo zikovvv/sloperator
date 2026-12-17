@@ -128,7 +128,7 @@ describe('Sidebar remaining branches', () => {
     const { Sidebar } = await import('../../src/components/Sidebar.tsx')
     const project: Project = { id: 'p', name: 'acme', path: '/acme', isGit: true, isExpanded: true, worktreeGroups: [] }
     const worktree: Worktree = { id: 'w', projectID: 'p', name: 'acme', path: '/acme', branch: null, baseBranch: null, isMain: false, isExpanded: true, isPinned: false, isArchived: false, group: null }
-    render(<Sidebar projects={[project]} worktrees={[worktree]} sessions={[]} running={new Set()} attention={new Set()} onQuickWorktree={vi.fn()} onNewWorktree={() => {}} selectedSession={null} selectedWorktree={null} onSelectSession={() => {}} onSelectWorktree={() => {}} onChanged={() => {}} />)
+    render(<Sidebar projects={[project]} worktrees={[worktree]} sessions={[]} running={new Set()} attention={new Map()} onQuickWorktree={vi.fn()} onNewWorktree={() => {}} selectedSession={null} selectedWorktree={null} onSelectSession={() => {}} onSelectWorktree={() => {}} onChanged={() => {}} />)
     fireEvent.click(screen.getAllByRole('button', { name: 'Row actions' })[0])
     fireEvent.click(document.querySelector('.fixed.inset-0')!)
     expect(screen.queryByRole('menu')).toBeNull()

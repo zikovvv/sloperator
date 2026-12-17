@@ -65,6 +65,8 @@ good; `useKeptValue` for what only a reload should bring back. After a server re
 | ⌥↑ | all screens, again to close; drag a window onto another screen, or a screen to another place |
 | ⌥↓ | this screen's windows side by side, again to put them back |
 | ⌥D | the dock, with the keys in it: Tab walks, Enter opens, Esc puts it away |
+| ⌘⇧A | to the latest thing that happened and was not looked at, else the latest one; in Classic and the map too |
+| ⌘⇧L | everything that happened lately, with where; ↑↓ and Enter go there |
 | Esc | close an overview, or a list to pick from (sessions, worktrees, artifacts) that is in front |
 
 The same keys work in the all-screens view. The `+` at the left and right edge of a screen adds one there.
@@ -104,7 +106,18 @@ the bar is open at a time: a click on another opens that one at once.
 
 What each kind of window is stands in one place, `WINDOWS` in `shared/spaces.ts`: its name, size, what it shows
 (`ref`), what an agent reads of it and may do with it. The dock, the titles, the agent tools and the pruning of
-windows whose thing is gone all read that. `windowStatus` says what a window is up to (working, asks, error).
+windows whose thing is gone all read that. `windowStatus` says what a window is up to:
+waiting for you, failed, long job done, answer ready, a note, working. Its colour is one CSS variable (`--status`).
+
+## What happened
+
+`server/notices.ts` keeps the last 200 notices in the state (what, when, where in the app, read or not) and hands each
+new one to its channels: the open pages, the desktop app. Telegram or a phone is one more `addChannel`. A notice is
+raised by the end of a turn (called long from five minutes on), a failure, a question, a comment on a pull request, or
+a session's own `notify`. It stays unread until its session is in front of the person, it is opened or marked; until
+then its colour is on the window, the screen's pill, the workspace's and the project's. Looked at while it happens it
+is only kept in the list. With the app in front the rest is a toast (none for the screen in view, whose window shows
+it); with the app behind, a system notification as well.
 
 ## Screens and agents
 

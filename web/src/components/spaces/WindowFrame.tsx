@@ -5,6 +5,7 @@ import { clampRect, resizeRect, type Edge, type Rect, type Screen, type SpaceWin
 import type { Session, TranscriptItem } from '../../../shared/types.ts'
 import { loadTranscript } from '../../store.ts'
 import { mergeTranscript, useStreamed } from '../../lib/transcript.ts'
+import { calls } from '../../../shared/notices.ts'
 import { WindowIcon, type WindowStatus } from './WindowIcon.tsx'
 
 type Mode = 'move' | Edge
@@ -99,7 +100,7 @@ export function WindowFrame({ window, title, kind, status = 'idle', top, z, spre
   }
   const others = screens.filter((screen) => screen.id !== currentScreen)
   return (
-    <div ref={frame} className={`spaces-window ${top ? 'spaces-window-top' : ''} ${status === 'asks' ? 'spaces-window-asks' : ''} ${full ? 'spaces-window-full' : ''}`} data-testid="window" data-kind={window.kind} data-id={window.id}
+    <div ref={frame} className={`spaces-window ${top ? 'spaces-window-top' : ''} ${full ? 'spaces-window-full' : ''}`} data-testid="window" data-alert={calls(status) || undefined} data-status={status} data-kind={window.kind} data-id={window.id}
          style={{ left: `${rect.x}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%`, zIndex: z, ...(spread && { transform: `translate(calc(${spread.x}px - ${(rect.x / rect.w) * 100}%), calc(${spread.y}px - ${(rect.y / rect.h) * 100}%)) scale(${spread.scale})` }) }}
          onPointerDownCapture={() => { if (!top) onRaise() }}>
       <div className="spaces-titlebar" onPointerDown={start('move')} onPointerMove={move} onPointerUp={end} onPointerCancel={end}

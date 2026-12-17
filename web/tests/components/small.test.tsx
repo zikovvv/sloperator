@@ -45,7 +45,7 @@ describe('TextPrompt', () => {
 describe('Toasts', () => {
   it('shows a toast, dismisses by button and by timer, styles by tone', () => {
     vi.useFakeTimers()
-    render(<Toasts />)
+    render(<Toasts kindOf={() => 'session'} onGo={() => {}} />)
     act(() => { toast('bad thing'); toast('fyi', 'info') })
     expect(screen.getByRole('status').textContent).toContain('bad thing')
     expect(screen.getByRole('status').textContent).toContain('fyi')

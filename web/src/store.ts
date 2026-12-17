@@ -3,6 +3,8 @@ import { showNotice } from './lib/notice.ts'
 import { keepSame, keepSet } from './lib/steady.tsx'
 import { changeStreamed } from './lib/transcript.ts'
 import type { Project, ServerEvent, Session, StackView, TranscriptItem, Worktree } from '../shared/types.ts'
+import { PAGE } from './lib/page.ts'
+import { keepNotices, type Notice } from '../shared/notices.ts'
 import type { Board } from '../shared/board.ts'
 import type { Artifact, Workspace } from '../shared/spaces.ts'
 
@@ -19,13 +21,15 @@ export interface Store {
   /** Each project's Spaces workspaces, and every artifact by id, as the server last sent them. */
   workspaces: Record<string, Workspace[]>
   artifacts: Record<string, Artifact & { removed?: boolean }>
+  /** What happened lately, oldest first, and whether it was seen. */
+  notices: Notice[]
   connected: boolean
 }
 
 /** One socket for the whole app; the server is the source of truth. */
 export function useStore() {
   const [store, setStore] = useState<Store>({
-    projects: [], worktrees: [], sessions: [], stacks: [], running: new Set(), asking: new Set(), boards: {}, workspaces: {}, artifacts: {}, connected: false,
+    projects: [], worktrees: [], sessions: [], stacks: [], running: new Set(), asking: new Set(), boards: {}, workspaces: {}, artifacts: {}, notices: [], connected: false,
   })
   const socketRef = useRef<WebSocket | null>(null)
 
@@ -34,7 +38,7 @@ export function useStore() {
     let socket: WebSocket
 
     const connect = () => {
-      socket = new WebSocket(`ws://${location.host}/ws`)
+      socket = new WebSocket(`ws://${location.host}/ws?page=${PAGE}`)
       socketRef.current = socket
       // What changed while away is fetched again, not taken from these caches.
       socket.onopen = () => setStore((prev) => ({ ...prev, connected: true, workspaces: {}, artifacts: {} }))
@@ -50,7 +54,7 @@ export function useStore() {
           case 'transcript': changeStreamed(event.sessionID, () => event.items); return
           case 'patch': changeStreamed(event.sessionID, (items) => items.map((item) => (item.id === event.itemID ? { ...item, toolOutput: event.toolOutput } : item))); return
           case 'permission': changeStreamed(event.sessionID, (items) => items.map((item) => (item.id === event.itemID ? { ...item, permission: event.permission } : item))); return
-          case 'notify': showNotice(event.notice); return
+          case 'notify': showNotice(event.notice); break
         }
         setStore((prev) => {
           switch (event.type) {
@@ -63,6 +67,12 @@ export function useStore() {
                 ...prev,
                 sessions: prev.sessions.map((s) => (s.id === event.session.id ? event.session : s)),
               }
+            case 'notify':
+              return { ...prev, notices: keepNotices([...prev.notices, event.notice]) }
+            case 'notices':
+              return { ...prev, notices: event.notices }
+            case 'read':
+              return { ...prev, notices: prev.notices.map((notice) => (event.ids.includes(notice.id) ? { ...notice, read: true } : notice)) }
             case 'board':
               return { ...prev, boards: { ...prev.boards, [event.projectID]: event.board } }
             case 'workspaces':

@@ -20,7 +20,7 @@ beforeEach(() => { vi.resetModules(); localStorage.clear() })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const mount = async (impl: Record<string, any> = {}, selectedSession: string | null = null, sessionList: Session[] = sessions,
-                     busy: Set<string> = new Set(), waiting: Set<string> = new Set()) => {
+                     busy: Set<string> = new Set(), waiting: Map<string, any> = new Map()) => {
   const api = new Proxy({}, { get: (_t, key: string) => impl[key] ?? (() => Promise.resolve({ ok: true })) })
   vi.doMock('../../src/lib/api.ts', () => ({ api }))
   const { Sidebar } = await import('../../src/components/Sidebar.tsx')
@@ -141,7 +141,7 @@ describe('a folded worktree still reports what its sessions are doing', () => {
     cleanup()
     // Waiting on you outranks working, even when both are true in the same worktree.
     const many = [...sessions, session('s4', 'login', 'Second login task')]
-    await mount({}, null, many, new Set(['s2']), new Set(['s4']))
+    await mount({}, null, many, new Set(['s2']), new Map([['s4', 'done']]))
     expect(within(row()).getByTitle('Finished while you were away')).toBeTruthy()
     expect(within(row()).queryByTitle('Working')).toBeNull()
     cleanup()

@@ -42,12 +42,21 @@ export const WINDOW_KINDS = Object.keys(WINDOWS) as WindowKind[]
 export const LAUNCHERS = WINDOW_KINDS.filter((kind) => WINDOWS[kind].launcher)
 
 /** What a window is up to. */
-export type WindowStatus = 'working' | 'asks' | 'done' | 'error' | 'idle'
-export interface WindowFacts { running: (sessionID: string) => boolean; asking: (sessionID: string) => boolean; artifact: (id: string) => Artifact | undefined }
+export type WindowStatus = 'working' | 'asks' | 'done' | 'long' | 'note' | 'error' | 'idle'
+export interface WindowFacts {
+  running: (sessionID: string) => boolean
+  asking: (sessionID: string) => boolean
+  /** What happened in a session that the person has not looked at; idle for nothing. */
+  unread: (sessionID: string) => WindowStatus
+  artifact: (id: string) => Artifact | undefined
+}
 /** The same answer for the colour on its icon and for an agent that lists the screens. */
 export function windowStatus(window: SpaceWindow, facts: WindowFacts): WindowStatus {
   const ref = String(window.ref)
-  if (window.kind === 'session') return facts.asking(ref) ? 'asks' : facts.running(ref) ? 'working' : 'idle'
+  if (window.kind === 'session') {
+    const unread = facts.unread(ref)
+    return facts.asking(ref) ? 'asks' : unread !== 'idle' ? unread : facts.running(ref) ? 'working' : 'idle'
+  }
   return window.kind === 'artifact' && facts.artifact(ref)?.last?.ok === false ? 'error' : 'idle'
 }
 

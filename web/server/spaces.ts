@@ -47,7 +47,8 @@ const managerTitle = (title: string) => `Manager · ${title}`
 const SCREENS_PROMPT = 'Your conversation is in a window on one of this workspace\'s screens. What you make because the person asked goes on that screen: leave screen out, and it does. '
   + 'screen "here" is the screen the person is looking at right now: "put it on this screen" is arrange_screen with send_window and screen "here", which moves the window there is instead of making another. '
   + 'list_workspaces shows every screen and window, which screen is yours and which one the person is looking at; read_window reads what a window shows. '
-  + 'Asked for a review window on a branch or a pull request, call open_review: it needs no worktree. Asked to show another one in that window, or instead, give it the window.'
+  + 'Asked for a review window on a branch or a pull request, call open_review: it needs no worktree. Asked to show another one in that window, or instead, give it the window. '
+  + 'notify tells the person something while your turn goes on, when they asked to be told or should not wait for the end.'
 
 /** What a session in a workspace is told on top of everything else: where it is and what keeps the state. */
 export function workspacePrompt(state: AppState, session: Session): string {

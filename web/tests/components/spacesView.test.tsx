@@ -76,8 +76,8 @@ async function mount(over: Record<string, any> = {}, impl: Record<string, any> =
   const handlers = { onSwitchProject: vi.fn(), onAddProject: vi.fn(), onOpenSession: vi.fn(), onOpenFile: vi.fn(), onSettings: vi.fn(), onChanged: vi.fn() }
   const props = {
     project, projects: [project, { ...project, id: 'p2', name: 'beta' }], worktrees, sessions, running: new Set(['m', 's2']), asking: new Set(['m']),
-    connected: true, skills: [], density: 'compact' as const,
-    storeWorkspaces: undefined, storeArtifacts: {}, generation: 4, fullSessionID: null, globalManager: <button>Global manager</button>, ...handlers, ...over,
+    unread: new Map(), goingTo: null, onArrived: vi.fn(), bell: <button>bell</button>, connected: true, skills: [], density: 'compact' as const,
+    storeWorkspaces: undefined, storeArtifacts: {}, generation: 4, covered: false, fullSessionID: null, globalManager: <button>Global manager</button>, ...handlers, ...over,
   }
   const view = render(<SpacesView {...props} />)
   await waitFor(() => expect(screen.getByTestId('spaces').getAttribute('style')).toContain('--space-color'))
@@ -143,13 +143,13 @@ describe('Spaces', () => {
     // Everything in the project waiting for the person counts, in this workspace or not; another project's shows on the project menu.
     const needs = screen.getByRole('button', { name: /Needs you \(3\)/ })
     expect(needs.title).toBe('Waiting for you: Manager · Main, Sweeper, Infra fixer')
-    expect(within(screen.getByRole('button', { name: 'Projects' })).getByTitle('Another project has a session that needs you')).toBeTruthy()
+    expect(within(screen.getByRole('button', { name: 'Projects' })).getByTitle('In another project: needs you')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
-    expect(screen.getByRole('menuitemradio', { name: /beta/ }).textContent).toContain('needs you')
+    expect(within(screen.getByRole('menuitemradio', { name: /beta/ })).getByTitle('beta: needs you')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
     fireEvent.click(needs)
     await waitFor(() => expect(ops(calls)).toEqual([{ op: 'place', kind: 'session', ref: 'm', screenID: 'sc1' }]))
-    expect(within(screen.getByRole('button', { name: /^Infra/ })).getByTitle('A session here needs you')).toBeTruthy()
+    expect(within(screen.getByRole('button', { name: /^Infra/ })).getByTitle('Here: needs you')).toBeTruthy()
     // A review of a checkout with a turn running waits; once nothing runs there it reads again.
     expect(screen.getByTestId('review').getAttribute('data-generation')).toBe('4')
     view.rerender(<SpacesView {...props} running={new Set()} />)
@@ -185,6 +185,53 @@ describe('Spaces', () => {
       { text: 'From branch main...topic, read from git:\n> [a.py:3]\n> x = 1\n\nwhy?\n', sessionID: 'm' }])
     fireEvent.click(screen.getByText('pr-changes'))
     expect(ops(calls)).toEqual([{ op: 'place', kind: 'review', ref: 'pr:12', screenID: 'sc1' }])
+  })
+
+  it('colours what happened and was not looked at, on the window, its screen, its workspace and its project', async () => {
+    const worktreeX = { ...worktrees[0], id: 'wx', projectID: 'p2', path: '/beta' }
+    const spaces = [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('a', 'session', 'm'), win('b', 'session', 's1')] }, { id: 'sc2', title: 'Runs', windows: [win('c', 'session', 's3')] }] }), second]
+    await mount({ storeWorkspaces: spaces, worktrees: [...worktrees, worktreeX], sessions: [...sessions, sessionOf('sx', 'Beta', { worktreeID: 'wx' })], running: new Set(['s1']), asking: new Set(),
+      unread: new Map([['s1', 'done'], ['s3', 'error'], ['s2', 'long'], ['sx', 'note']]) })
+    const frames = screen.getAllByTestId('window').map((element) => [element.dataset.id, element.dataset.status, element.dataset.alert])
+    expect(frames).toEqual([['a', 'idle', undefined], ['b', 'done', 'true']])   // an answer not read, though it is at work again
+    const pills = within(screen.getByRole('navigation', { name: 'Screens' })).getAllByRole('button')
+    expect(pills.map((pill) => [pill.dataset.status, pill.dataset.alert])).toEqual([['done', 'true'], ['error', 'true']])
+    expect(within(pills[1]).getByTitle('Runs: failed')).toBeTruthy()
+    expect(within(screen.getByRole('button', { name: /^Main/ })).getByTitle('Here: failed')).toBeTruthy()   // also of a session only shown there
+    expect(within(screen.getByRole('button', { name: /^Infra/ })).getByTitle('Here: long job finished')).toBeTruthy()
+    expect(within(screen.getByRole('button', { name: 'Projects' })).getByTitle('In another project: says something')).toBeTruthy()
+  })
+
+  it('tells the app which session is in front, and nothing while another thing covers it', async () => {
+    const spaces = [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('a', 'session', 's1'), win('b', 'session', 'm')] }, { id: 'sc2', title: 'Runs', windows: [win('u', 'usage', null)] }] })]
+    const { calls, view, props, SpacesView } = await mount({ storeWorkspaces: spaces })
+    const said = () => calls.filter(([name]) => name === 'attention').map(([, args]) => args[0])
+    expect(said()).toEqual(['m'])
+    fireEvent(window, new Event('blur')); fireEvent(window, new Event('focus'))
+    expect(said()).toEqual(['m', 'm', 'm'])
+    alt({ key: 'ArrowRight' })
+    expect(said().at(-1)).toBeNull()
+    alt({ key: 'ArrowLeft' })
+    expect(said().at(-1)).toBe('m')
+    const before = said().length
+    view.rerender(<SpacesView {...props} storeWorkspaces={spaces} covered fullSessionID="s1" />)
+    fireEvent(window, new Event('focus'))
+    expect(said()).toHaveLength(before)   // the app itself says it then
+  })
+
+  it('goes to the window of a notice wherever it is by now, or to the session in full when it has none', async () => {
+    const spaces = [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('u', 'usage', null)] }, { id: 'sc2', title: 'Runs', windows: [win('a', 'session', 's1')] }] }), second]
+    const { calls, view, props, handlers, SpacesView } = await mount({ storeWorkspaces: spaces })
+    const onArrived = vi.fn()
+    const go = (goingTo: any) => { view.rerender(<SpacesView {...props} storeWorkspaces={spaces} goingTo={goingTo} onArrived={onArrived} />); view.rerender(<SpacesView {...props} storeWorkspaces={spaces} />) }
+    go({ workspaceID: 'ws', windowID: 'closed', sessionID: 's1' })
+    await waitFor(() => expect(screen.getByTestId('screen').getAttribute('aria-label')).toBe('Runs'))
+    expect(ops(calls)).toEqual([])   // in front there already
+    go({ workspaceID: 'ws', windowID: null, sessionID: 's3' })
+    expect(handlers.onOpenSession).toHaveBeenCalledWith('s3')
+    go({ workspaceID: null, windowID: null, sessionID: null })
+    await waitFor(() => expect(ops(calls)).toEqual([{ op: 'place', kind: 'prs', ref: null, screenID: 'sc2' }]))
+    expect(onArrived).toHaveBeenCalledTimes(3)
   })
 
   it('says which screen the person is at: on arriving, on switching, and when the page is used again', async () => {

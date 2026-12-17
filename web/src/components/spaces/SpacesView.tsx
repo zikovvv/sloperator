@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { LAUNCHERS, reviewName, reviewOf, reviewRef, WINDOW_KINDS, WINDOWS, windowStatus, type Artifact, type Card, type Screen, type SpaceWindow, type WindowKind, type Workspace } from '../../../shared/spaces.ts'
+import { calls, worst } from '../../../shared/notices.ts'
 import type { Project, Session, Worktree } from '../../../shared/types.ts'
 import { api } from '../../lib/api.ts'
 import type { LogDensity } from '../../lib/density.ts'
 import { useDock } from '../../lib/dock.ts'
+import { setInView } from '../../lib/notice.ts'
 import { quiet } from '../../lib/quiet.ts'
 import { useKeptValue, useStoredValue } from '../../lib/resizable.ts'
 import { appendQuote, compose } from '../../lib/quote.ts'
@@ -27,7 +29,7 @@ import { AllScreens } from './Overviews.tsx'
 import { ScreenSlide } from './ScreenSlide.tsx'
 import { SessionPicker } from './SessionPicker.tsx'
 import { useSessionItems, WindowFrame } from './WindowFrame.tsx'
-import type { WindowStatus } from './WindowIcon.tsx'
+import { AlertDot, type WindowStatus } from './WindowIcon.tsx'
 import { WindowThumb } from './WindowThumb.tsx'
 import { Expose, useExpose } from './Expose.tsx'
 
@@ -47,8 +49,6 @@ const APPS: Array<[string, string, string]> = [
   ['usage', 'Usage', 'What has been spent'], ['tasks', 'Tasks', 'What runs in the background'], ['settings', 'Settings', 'Settings, and the switch back to Classic or Map'],
 ]
 const CREATES: Array<[string, string]> = [['session', 'New session'], ['terminal', 'New terminal'], ['browser', 'New browser window'], ['artifact', 'New artifact']]
-/** The one that most wants looking at speaks for its kind. */
-const WORST: WindowStatus[] = ['asks', 'error', 'working', 'done', 'idle']
 /** Clicks on one kind this close together walk back through its windows; later, they start again at the last one used. */
 const CYCLE_MS = 4000
 
@@ -58,18 +58,26 @@ const editable = (target: EventTarget | null) => {
   return !!element?.closest?.('input, textarea, select, [contenteditable="true"], .monaco-editor, .xterm')
 }
 
+/** Where a notice leads: a window, or the pull requests of the project when it is about no session. */
+export interface GoTo { workspaceID: string | null; windowID: string | null; sessionID: string | null }
+
 /**
  * Spaces: a project's work as workspaces, each with screens of windows put where you left them.
  * Nothing is placed or ordered by the app; the manager session of a workspace may place things when asked.
  */
 export function SpacesView({ project, projects, worktrees, sessions, running, asking, connected, skills, density, storeWorkspaces, storeArtifacts,
-  generation, fullSessionID, globalManager, onSwitchProject, onAddProject, onOpenSession, onOpenFile, onSettings, onChanged }: {
+  generation, covered, fullSessionID, unread, goingTo, onArrived, bell, globalManager, onSwitchProject, onAddProject, onOpenSession, onOpenFile, onSettings, onChanged }: {
   project: Project
   projects: Project[]
   worktrees: Worktree[]
   sessions: Session[]
   running: Set<string>
   asking: Set<string>
+  /** What happened in each session and was not looked at yet. */
+  unread: Map<string, WindowStatus>
+  goingTo: GoTo | null
+  onArrived: () => void
+  bell: ReactNode
   connected: boolean
   skills: Array<{ name: string; description: string; kind: string }>
   density: LogDensity
@@ -78,6 +86,8 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   generation: number
   /** The session open in the full window; its window here steps aside so one composer holds the draft. */
   fullSessionID: string | null
+  /** A session or a tab is open in full over it. */
+  covered: boolean
   /** The way to the app-wide manager. */
   globalManager: ReactNode
   onSwitchProject: (id: string) => void
@@ -148,6 +158,36 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     window.addEventListener('focus', report)   // of two pages open, the one used last counts
     return () => window.removeEventListener('focus', report)
   }, [workspaceID, screenID, connected])
+
+  // What happens on the screen in view shows on its window; what happens in the window in front is seen.
+  const hidden = overview !== null || covered
+  useEffect(() => { setInView(hidden ? null : screenID ?? null); return () => setInView(null) }, [screenID, hidden])
+  const top = screen?.windows.at(-1)
+  const frontID = top?.kind === 'session' && overview === null ? top.ref : null
+  useEffect(() => {
+    if (covered || !connected) return
+    const report = () => void api.attention(frontID, document.hasFocus()).catch(quiet)
+    report()
+    window.addEventListener('focus', report)
+    window.addEventListener('blur', report)
+    return () => { window.removeEventListener('focus', report); window.removeEventListener('blur', report) }
+  }, [frontID, covered, connected])
+
+  // A notice was clicked: to its window, wherever that is by now. Once for each click.
+  const arrived = useRef<GoTo | null>(null)
+  useEffect(() => {
+    if (!goingTo || !screen || goingTo === arrived.current) return
+    arrived.current = goingTo
+    onArrived()
+    if (!goingTo.sessionID) { place('prs', null); return }
+    const all = workspaces.flatMap((home) => home.screens.flatMap((entry) => entry.windows.map((window) => ({ home, entry, window }))))
+    const found = all.find(({ window }) => window.id === goingTo.windowID) ?? all.find(({ window }) => window.kind === 'session' && window.ref === goingTo.sessionID)
+    if (!found) { onOpenSession(goingTo.sessionID); return }
+    used(found.window.id)
+    setRemembered((current) => ({ workspaceID: found.home.id, screen: { ...current.screen, [found.home.id]: found.entry.id } }))
+    setOverview(null)
+    if (found.entry.windows.at(-1) !== found.window) void api.workspaceOp(found.home.id, { op: 'raise_window', id: found.window.id }).catch(reportError)
+  })
 
   const look = (screenID: string) => setRemembered((current) => ({ ...current, screen: { ...current.screen, [workspace!.id]: screenID } }))
   const go = (next: number) => look(workspace!.screens[Math.max(0, Math.min(workspace!.screens.length - 1, next))].id)
@@ -308,10 +348,17 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const manager = sessionOf(workspace.managerID)
   // Anything in the project waiting for an approval shows, in a workspace or not.
   const waiting = projectSessions.filter((session) => asking.has(session.id))
-  const waitingIn = (projectID: string) => sessions.some((session) => asking.has(session.id) && worktreeOf(session.worktreeID)?.projectID === projectID)
-  const facts = { running: (id: string) => running.has(id), asking: (id: string) => asking.has(id), artifact: artifactOf }
+  const facts = { running: (id: string) => running.has(id), asking: (id: string) => asking.has(id), unread: (id: string) => unread.get(id) ?? 'idle' as const, artifact: artifactOf }
+  /** The most pressing thing the person has not seen in some sessions. */
+  const alertOf = (some: Session[]) => worst(some.map((session) => (asking.has(session.id) ? 'asks' : facts.unread(session.id))))
+  const alertIn = (projectID: string) => alertOf(sessions.filter((session) => worktreeOf(session.worktreeID)?.projectID === projectID))
+  const alertInWorkspace = (entry: Workspace) => {
+    const shown = new Set(entry.screens.flatMap((one) => one.windows.map((window) => window.ref)))
+    return alertOf(sessions.filter((session) => session.workspaceID === entry.id || shown.has(session.id)))
+  }
+  const elsewhere = worst(projects.map((candidate) => (candidate.id === project.id ? 'idle' : alertIn(candidate.id))))
   const statusOf = (window: SpaceWindow) => windowStatus(window, facts)
-  const asks = (window: SpaceWindow) => statusOf(window) === 'asks'
+  const alertOn = (entry: Screen) => worst(entry.windows.map(statusOf).filter(calls))
   const liveOf = (window: SpaceWindow) => (
     <WindowThumb window={window} kind={kindOf(window)} session={window.kind === 'session' ? sessionOf(window.ref) : undefined} artifact={window.kind === 'artifact' ? artifactOf(window.ref) : undefined}
                  worktree={window.kind === 'terminal' ? worktreeOf(window.ref) : undefined} {...(window.kind === 'board' ? { workspace, sessions, running } : {})} />)
@@ -361,7 +408,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   }
   const groups: DockGroup[] = WINDOW_KINDS.filter((kind) => !LAUNCHERS.includes(kind)).map((kind) => {
     const windows = byUse(kind).map((entry) => ({ window: entry.window, title: titleOf(entry.window), screen: entry.at + 1, status: statusOf(entry.window) }))
-    return { kind, label: WINDOWS[kind].group, status: WORST.find((status) => windows.some((entry) => entry.status === status))!, windows }
+    return { kind, label: WINDOWS[kind].group, status: worst(windows.map((entry) => entry.status)), windows }
   }).filter((group) => group.windows.length)
   const opened = new Set<string>(everyWindow.map((entry) => (entry.window.kind === 'prs' ? 'git' : entry.window.kind)))
   const askManager = () => {
@@ -377,14 +424,14 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         <div className="relative" data-menus>
           <button className="spaces-pill" aria-label="Projects" aria-expanded={menu === 'project'} onClick={() => setMenu(menu === 'project' ? null : 'project')}>
             <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-ok' : 'bg-bad'}`} />{project.name}
-            {projects.some((candidate) => candidate.id !== project.id && waitingIn(candidate.id)) && <span className="text-accent" title="Another project has a session that needs you">!</span>}
+            <AlertDot status={elsewhere} where="In another project" />
             <span className="text-ink-500">▾</span>
           </button>
           {menu === 'project' && (
             <div className="spaces-menu left-0" role="menu">
               {projects.map((candidate) => (
                 <button key={candidate.id} role="menuitemradio" aria-checked={candidate.id === project.id} onClick={() => { setMenu(null); onSwitchProject(candidate.id) }}>
-                  {candidate.name}{waitingIn(candidate.id) && <small className="text-accent">needs you</small>}
+                  {candidate.name}<AlertDot status={alertIn(candidate.id)} where={candidate.name} />
                 </button>))}
               <button role="menuitem" className="text-ink-400" onClick={() => { setMenu(null); onAddProject() }}>+ Add project…</button>
             </div>)}
@@ -400,7 +447,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                       onClick={() => (entry.id === workspace.id ? setMenu(menu === 'workspace' ? null : 'workspace') : choose(entry.id))} onDoubleClick={() => setRenaming(true)}>
                 <i />{entry.title}
                 {sessions.some((session) => session.workspaceID === entry.id && running.has(session.id)) && <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />}
-                {sessions.some((session) => session.workspaceID === entry.id && asking.has(session.id)) && <span className="text-accent" title="A session here needs you">!</span>}
+                <AlertDot status={alertInWorkspace(entry)} where="Here" />
               </button>)))}
           <button className="spaces-ws text-ink-400" aria-label="New workspace" title="A new workspace: its own board, screens and manager"
                   onClick={() => void api.createWorkspace(project.id, `Workspace ${workspaces.length + 1}`).then((reply) => { choose(reply.workspace.id); setRenaming(true) }).catch(reportError)}>+</button>
@@ -420,7 +467,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         <nav className="spaces-dots" aria-label="Screens">
           {workspace.screens.map((entry, at) => (
             <button key={entry.id} aria-label={`${entry.title} (⌥${at + 1})`} aria-current={at === index} title={`${entry.title} · ⌥${at + 1}`} onClick={() => go(at)}
-                    className={`${at === index ? 'spaces-dot-current' : ''} ${entry.windows.some(asks) ? 'spaces-dot-asks' : ''}`}>{at + 1}{at === index && <span>{entry.title}</span>}</button>))}
+                    className={at === index ? 'spaces-dot-current' : ''} data-alert={alertOn(entry) !== 'idle' || undefined} data-status={alertOn(entry)}>{at + 1}{at === index && <span>{entry.title}</span>}<AlertDot status={alertOn(entry)} where={entry.title} /></button>))}
         </nav>
         <form className="spaces-ask" onSubmit={(event) => { event.preventDefault(); askManager() }}>
           <button type="button" className={`spaces-manager ${manager && running.has(manager.id) ? 'text-accent' : ''}`} title={manager ? 'Show the manager on this screen' : 'Start this workspace\'s manager'}
@@ -441,6 +488,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
           ■ Stop all{busy.length ? ` (${busy.length})` : ''}
         </button>
         {globalManager}
+        {bell}
         <button className="spaces-pill" aria-label="Settings" title="Settings, and the switch back to Classic or Map" onClick={onSettings}>⚙</button>
       </header>
 

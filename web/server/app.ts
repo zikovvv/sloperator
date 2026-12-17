@@ -46,7 +46,7 @@ import { findClaudeSession, listClaudeSessions, placeForResume, transcriptOf, ty
 import { addNode, addRegion, connect, dropTarget, disconnect, emptyBoard, moveNode, moveRegion, removeNode, removeRegion, resizeRegion, syncBoard, updateNode, updateRegion, type Board } from '../shared/board.ts'
 import type { PermissionDecision, PermissionRequest } from '../shared/types.ts'
 import { bridgePrompt, composePrompt, parseComments } from './compose.ts'
-import { isWatching, notify, setAttention, type Notice } from './notify.ts'
+import { mountNotices, placeOf, setAttention } from './notices.ts'
 import { AUTO_TITLE_MESSAGES, DEFAULT_SESSION_TITLE, generateTitle, titleFromMessage, titlePrompt } from './titles.ts'
 import {
   claudeArgs, codexArgs, killTree, parseClaudeLine, parseCodexLine, spawnAgent, agentEnv, userMessage, interruptRequest, VISUAL_ANSWERS_PROMPT,
@@ -126,6 +126,8 @@ export async function startServer(options: ServerOptions) {
   /** What the last turn of each session ran, kept for the panel once the turn is over. */
   const lastFinished = new Map<string, FinishedTool[]>()
   const FINISHED_KEPT = 40
+  /** A turn this long was left to run: its end is called what it is. */
+  const LONG_TURN_MS = Number(process.env.ORCHESTRATOR_LONG_TURN_MS ?? 5 * 60_000)
   const clients = new Set<WebSocket>()
 
   for (const session of state.sessions) transcripts.set(session.id, loadTranscript(session.id))
@@ -148,6 +150,7 @@ export async function startServer(options: ServerOptions) {
   function settlePermission(requestID: string, asked: Asked, changes: Partial<PermissionRequest>) {
     permissionItems.delete(requestID)
     pushRunning()
+    if (![...permissionItems.values()].some((entry) => entry.sessionID === asked.sessionID)) notices.read((notice) => notice.sessionID === asked.sessionID && notice.kind === 'question')
     const items = transcripts.get(asked.sessionID)
     if (!items) return   // the session was deleted while it was asking
     Object.assign(asked.permission, changes)
@@ -235,10 +238,6 @@ export async function startServer(options: ServerOptions) {
     for (const client of clients) client.send(payload, ignoreSendError)
   }
 
-  function raise(notice: Notice) {
-    notify(notice, (payload) => broadcast({ type: 'notify', notice: payload }))
-  }
-
   /** The branch a worktree is on is git's answer, not ours: an agent may switch it any time. */
   async function refreshBranches(): Promise<boolean> {
     const label = (branch?: string | null) => (branch ?? '').replace(/^orch\//, '')
@@ -297,6 +296,7 @@ export async function startServer(options: ServerOptions) {
   function pushState() {
     for (const project of state.projects) boardOf(project.id)
     broadcast(stateEvent())
+    notices.settle()
     void refreshBranches().then((changed) => {
       if (!changed) return
       saveState(state)
@@ -479,24 +479,18 @@ export async function startServer(options: ServerOptions) {
         broadcast({ type: 'session', session })
         pushState()
         if (event.summary) append(session.id, { role: 'info', text: event.summary })
-        if (!isWatching(session.id)) {
-          raise({
-            title: `${session.title} finished`,
-            body: event.summary ?? 'The turn finished.',
-            sound: 'Glass', sessionID: session.id, tab: 'sessions',
-          })
-        }
+        const turn = running.get(session.id)   // none when the session was deleted while its last line was on the way
+        notices.raise({
+          kind: turn && Date.now() - turn.startedAt >= LONG_TURN_MS ? 'long' : 'answer', title: `${session.title} finished`, sessionID: session.id,
+          body: itemsOf(session.id).findLast((item) => item.role === 'assistant' && (!turn || item.timestamp >= turn.startedAt))?.text ?? event.summary ?? 'The turn finished.',
+        })
         break
       }
       case 'failed':
         if (interrupted.has(session.id)) break   // we asked it to stop; the reason is already in the log
         running.get(session.id)!.reported = true   // every engine's failure comes inside a turn
         append(session.id, { role: 'error', text: event.message, engine: session.engine, canRetry: true })
-        raise({
-          title: `${session.title} failed`,
-          body: event.message.split('\n')[0].slice(0, 180),
-          sound: 'Basso', sessionID: session.id, tab: 'sessions',
-        })
+        notices.raise({ kind: 'error', title: `${session.title} failed`, body: event.message.split('\n')[0], sessionID: session.id })
         if (/no conversation found/i.test(event.message)) {
           if (session.engine === 'claude') session.claudeSessionID = null
           else session.codexThreadID = null
@@ -561,6 +555,7 @@ export async function startServer(options: ServerOptions) {
         text: `Process exited with status ${code}${detail ? `\n${detail}` : ''}`,
         canRetry: true,
       })
+      notices.raise({ kind: 'error', title: `${session.title} failed`, body: `Its process exited with status ${code}.`, sessionID })
     }
     const [start, end] = await Promise.all([turn.before, snapshotTree(worktree.path)])
     // A report on background work started after that work changed files: its snapshot would show nothing, so it keeps the last real turn.
@@ -915,7 +910,7 @@ export async function startServer(options: ServerOptions) {
     saveState(state)
     broadcast({ type: 'session', session })
     applyMidTurn(session, before)
-    if (session.isArchived) spaces.vacated(session.id)
+    if (session.isArchived) { spaces.vacated(session.id); notices.settle() }
     response.json(session)
   })
 
@@ -2224,6 +2219,9 @@ export async function startServer(options: ServerOptions) {
     return answer
   }
 
+  const notices = mountNotices(app, {
+    state, save: () => saveState(state), broadcast, report: reportFailure, placeOf: (raised) => placeOf(state, raised, spaces.lookingAt),
+  })
   const spaces = mountSpaces(app, {
     state, save: () => saveState(state), broadcast, call: selfCall, busy: (sessionID) => running.has(sessionID), env: agentEnv, report: reportFailure,
   })
@@ -2251,6 +2249,8 @@ export async function startServer(options: ServerOptions) {
     const asked: Asked = { sessionID, itemID: item.id, permission }
     permissionItems.set(permission.id, asked)
     pushRunning()
+    const asks = toolName === 'AskUserQuestion' ? (input as { questions?: Array<{ question?: string }> }).questions?.[0]?.question : null
+    notices.raise({ kind: 'question', title: `${session.title} needs you`, body: asks ?? `Wants to use ${toolName.replace(/^mcp__.*__/, '')}: ${JSON.stringify(input)}`, sessionID })
     return broker.ask(permission, sessionID, () => settlePermission(permission.id, asked, { status: 'expired' }))
   }
 
@@ -2406,14 +2406,6 @@ export async function startServer(options: ServerOptions) {
 
   // ---- settings ---------------------------------------------------------------------------
 
-  /** The page reports what it is showing so a turn the user watched does not also ping them. */
-  app.post('/api/attention', (request, response) => {
-    setAttention(
-      request.body.sessionID ? String(request.body.sessionID) : null,
-      !!request.body.focused)
-    response.json({ ok: true })
-  })
-
   // ---- tasks: every running agent, what it is doing, and its processes -----------------
 
   /** pid -> { ppid, command } for the whole machine, from one ps call. */
@@ -2512,11 +2504,13 @@ export async function startServer(options: ServerOptions) {
     socket.on('close', () => { subscription.dispose(); exit.dispose() })
   })
 
-  wss.on('connection', (socket) => {
+  wss.on('connection', (socket, request) => {
+    const page = new URL(String(request.url), 'http://localhost').searchParams.get('page') ?? ''
     clients.add(socket)
     socket.send(JSON.stringify(stateEvent() satisfies ServerEvent))
     socket.send(JSON.stringify({ type: 'running', sessionIDs: [...running.keys()] } satisfies ServerEvent))
-    socket.on('close', () => clients.delete(socket))
+    socket.send(JSON.stringify({ type: 'notices', notices: state.notices } satisfies ServerEvent))
+    socket.on('close', () => { clients.delete(socket); setAttention(page, null, false) })   // nobody is looking at a closed page
   })
 
   /** Ends everything that would otherwise outlive the process: agents, shells, language servers. */
@@ -2566,18 +2560,10 @@ export async function startServer(options: ServerOptions) {
       const fresh = result.comments.filter((comment) => !seen.has(comment.id))
       if (!firstPoll) {
         for (const comment of fresh.slice(0, 5)) {
-          raise({
-            title: `${comment.author} commented on #${comment.prNumber}`,
-            body: comment.body.replace(/\s+/g, ' ').slice(0, 180),
-            sound: 'Submarine', tab: 'github',
-          })
+          notices.raise({ kind: 'comment', title: `${comment.author} commented on #${comment.prNumber}`, body: comment.body.replace(/\s+/g, ' '), tab: 'github', projectID: project.id })
         }
         if (fresh.length > 5) {
-          raise({
-            title: `${fresh.length - 5} more comments`,
-            body: `on your open pull requests in ${project.name}.`,
-            sound: 'Submarine', tab: 'github',
-          })
+          notices.raise({ kind: 'comment', title: `${fresh.length - 5} more comments`, body: `on your open pull requests in ${project.name}.`, tab: 'github', projectID: project.id })
         }
       }
       // Keep the list bounded: only ids still visible on open PRs matter.

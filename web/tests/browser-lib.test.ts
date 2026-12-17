@@ -3,7 +3,10 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadDensity, saveDensity } from '../src/lib/density.ts'
 import { reportError, toast } from '../src/lib/toast.ts'
-import { showNotice } from '../src/lib/notice.ts'
+import { setInView, showNotice } from '../src/lib/notice.ts'
+import type { Notice } from '../shared/notices.ts'
+
+const notice = (title: string): Notice => ({ id: title, kind: 'answer', title, body: 'b', at: 1, read: false, where: null })
 import { useEscape } from '../src/lib/useEscape.ts'
 import { api, readingAt } from '../src/lib/api.ts'
 
@@ -40,19 +43,30 @@ describe('notice', () => {
     ;(window as any).Notification = FakeNotification
     const opened: any[] = []
     window.addEventListener('orchestrator:open', (event) => opened.push((event as CustomEvent).detail))
-    showNotice({ title: 'done', body: 'b', sessionID: 's1' })
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const toasts: any[] = []
+    window.addEventListener('orchestrator:notice', (event) => toasts.push((event as CustomEvent).detail))
+    // In front of the person: a toast is enough, and on the screen in view not even that.
+    showNotice(notice('here'))
+    setInView('sc1')
+    showNotice({ ...notice('on this screen'), where: { screenID: 'sc1' } as any }); showNotice({ ...notice('on another'), where: { screenID: 'sc2' } as any }); showNotice(notice('nowhere'))
+    expect([shown.length, toasts.map((entry) => entry.title)]).toEqual([0, ['here', 'on another', 'nowhere']])
+    focus.mockReturnValue(false)
+    showNotice({ ...notice('done'), sessionID: 's1', where: { screenID: 'sc1' } as any })
+    setInView(null)
     expect(shown).toHaveLength(1)
     shown[0].onclick(); expect(opened[0].sessionID).toBe('s1')
     FakeNotification.permission = 'default'
-    showNotice({ title: 'ask', body: 'b' }); showNotice({ title: 'ask again', body: 'b' })
+    showNotice(notice('ask')); showNotice(notice('ask again'))
     await Promise.resolve()
     expect(FakeNotification.requestPermission).toHaveBeenCalledTimes(1)
-    FakeNotification.permission = 'denied'; showNotice({ title: 'no', body: 'b' })
+    FakeNotification.permission = 'denied'; showNotice(notice('no'))
     Object.defineProperty(navigator, 'userAgent', { value: 'Electron/30', configurable: true })
     FakeNotification.permission = 'granted'; const before = shown.length
-    showNotice({ title: 'electron handles it', body: 'b' }); expect(shown.length).toBe(before)
+    showNotice(notice('electron handles it')); expect(shown.length).toBe(before)
     delete (window as any).Notification
-    expect(() => showNotice({ title: 'x', body: 'y' })).not.toThrow()
+    expect(() => showNotice(notice('x'))).not.toThrow()
+    focus.mockRestore()
   })
 })
 
@@ -99,7 +113,7 @@ describe('api wrappers', () => {
     await at.definition('/r', '/r/a.py', 1, 2)
     expect(calls.filter((call) => /[?&]at=pr%3A12/.test(call.url)).map((call) => call.url.split('?')[0])).toEqual(['/api/diff', '/api/diff/file', '/api/commits', '/api/tree', '/api/file'])
     expect(JSON.parse(String(calls.at(-1)!.init!.body))).toEqual({ workspace: '/r', path: '/r/a.py', line: 1, character: 2, at: 'pr:12' })
-    await api.attention('s', true); await api.draft('s'); await api.saveDraft('s', 'd'); await api.voiceStatus(); await api.transcribe(new Blob(['x']))
+    await api.attention('s', true); await api.readNotices(['n']); await api.readNotices(); await api.draft('s'); await api.saveDraft('s', 'd'); await api.voiceStatus(); await api.transcribe(new Blob(['x']))
     const methods = calls.map((call) => `${call.init?.method ?? 'GET'} ${call.url.replace(/\?.*/, '')}`)
     expect(methods).toContain('DELETE /api/session/s'); expect(methods).toContain('PATCH /api/worktree/w'); expect(methods).toContain('PUT /api/settings')
     expect(calls.map((call) => call.url)).toEqual(expect.arrayContaining(['/api/folders', '/api/folders?path=%2Fa%20b']))

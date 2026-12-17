@@ -150,7 +150,7 @@ describe('the sidebar while a session waits', () => {
       { id: 'w', projectID: 'p', name: 'acme', path: '/acme', branch: 'main', baseBranch: null, isMain: true, isExpanded: true, isPinned: false, isArchived: false, group: null },
     ]
     const sessions: Session[] = [session, { ...session, id: 's2', title: 'Other' }]
-    const { rerender } = render(<Sidebar projects={[project]} worktrees={worktrees} sessions={sessions} running={new Set(['s1', 's2'])} attention={new Set()} asking={new Set(['s1'])}
+    const { rerender } = render(<Sidebar projects={[project]} worktrees={worktrees} sessions={sessions} running={new Set(['s1', 's2'])} attention={new Map()} asking={new Set(['s1'])}
       onQuickWorktree={vi.fn()} onNewWorktree={vi.fn()} selectedSession="s1" selectedWorktree={null} onSelectSession={vi.fn()} onSelectWorktree={vi.fn()} onChanged={vi.fn()} />)
     // Two sessions: the worktree opens, and both it and the session that asks carry the mark.
     expect(screen.getAllByTitle('Waiting for your answer')).toHaveLength(2)
@@ -159,7 +159,7 @@ describe('the sidebar while a session waits', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Collapse worktree' }))
     expect(screen.getAllByTitle('Waiting for your answer')).toHaveLength(1)
     expect(screen.getAllByTitle('Working')).toHaveLength(1)                   // only the project's count is left
-    rerender(<Sidebar projects={[project]} worktrees={worktrees} sessions={sessions} running={new Set(['s1'])} attention={new Set()}
+    rerender(<Sidebar projects={[project]} worktrees={worktrees} sessions={sessions} running={new Set(['s1'])} attention={new Map()}
       onQuickWorktree={vi.fn()} onNewWorktree={vi.fn()} selectedSession="s1" selectedWorktree={null} onSelectSession={vi.fn()} onSelectWorktree={vi.fn()} onChanged={vi.fn()} />)
     expect(screen.queryByTitle('Waiting for your answer')).toBeNull()
   })

@@ -140,14 +140,6 @@ export interface TranscriptItem {
 }
 
 /** Everything the server pushes to the UI. */
-export interface Notice {
-  title: string
-  body: string
-  sound?: string
-  sessionID?: string
-  tab?: 'sessions' | 'github'
-}
-
 export type ServerEvent =
   | { type: 'state'; projects: Project[]; worktrees: Worktree[]; sessions: Session[]; stacks: StackView[] }
   | { type: 'transcript'; sessionID: string; items: TranscriptItem[] }
@@ -157,7 +149,9 @@ export type ServerEvent =
   | { type: 'running'; sessionIDs: string[]; asking?: string[] }
   | { type: 'session'; session: Session }
   | { type: 'error'; message: string }
-  | { type: 'notify'; notice: Notice }
+  | { type: 'notify'; notice: import('./notices.ts').Notice }
+  | { type: 'notices'; notices: import('./notices.ts').Notice[] }
+  | { type: 'read'; ids: string[] }
   | { type: 'board'; projectID: string; board: import('./board.ts').Board }
   | { type: 'workspaces'; projectID: string; workspaces: import('./spaces.ts').Workspace[] }
   | { type: 'artifact'; artifact: import('./spaces.ts').Artifact & { removed?: boolean } }
