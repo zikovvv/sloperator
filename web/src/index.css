@@ -269,6 +269,7 @@ html[data-shell='mac']:not([data-fullscreen]) .titlebar-inset { padding-left: 84
 @container top (max-width: 1000px) {
   .spaces-ask { @apply min-w-0 flex-none pr-0.5; } .spaces-ask input { display: none; }
   .spaces-top .pill-long { display: none; } .spaces-top .pill-short { display: inline; }
+  .spaces-top .spaces-all { display: none; }
 }
 .spaces-manager { @apply flex items-center gap-1.5 whitespace-nowrap rounded-full bg-ink-800 px-2.5 py-1 text-[12px] font-semibold text-ink-200 hover:bg-ink-700; }
 .spaces-menu { @apply absolute top-full z-40 mt-1 flex min-w-[200px] flex-col rounded-xl border border-lift/10 bg-ink-900/95 p-1 text-[13px] shadow-2xl backdrop-blur; }
@@ -405,6 +406,18 @@ em[data-status] { color: var(--status); }
 .notice-list > [role="option"][data-unread] { border-left-color: var(--status); background: color-mix(in srgb, var(--status) 7%, transparent); }
 .notice-list > [role="option"][aria-selected="true"], .notice-list > [role="option"]:hover { background: rgb(var(--lift) / 0.07); }
 @keyframes icon-beat { 50% { opacity: 0.35; } }
+.spaces-subs { @apply ml-4 flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-ink-400 hover:bg-lift/10; }
+.spaces-subs i { @apply h-1.5 w-1.5 rounded-full bg-ink-600; }
+.spaces-subs i[data-status="working"] { @apply bg-ok; } .spaces-subs i[data-status="asks"] { @apply bg-accent; }
+.spaces-workspace-row { @apply rounded-lg hover:bg-lift/10; }
+.spaces-workspace-row[aria-current] { @apply bg-lift/5; }
+.spaces-workspace-row > button { @apply flex w-full min-w-0 flex-col items-start gap-0.5 px-2.5 py-1.5 text-left; }
+.spaces-workspace-row b { @apply truncate font-normal text-ink-100; }
+.spaces-workspace-row i { @apply h-2 w-2 shrink-0 rounded-full; }
+.spaces-workspace-row em { @apply shrink-0 rounded bg-ok/15 px-1 text-[10px] not-italic text-ok; }
+.spaces-workspace-row em[data-status="asks"] { @apply bg-accent/20 text-accent; }
+.spaces-workspace-row span small { @apply text-[11px] text-ink-400; }
+.spaces-workspace-row > button > small { @apply block max-w-[360px] truncate text-[11px] text-ink-400; }
 .spaces-session-bar { flex-wrap: wrap; gap: 4px 6px; }
 .spaces-branch { @apply min-w-0 truncate font-mono; max-width: 22ch; }
 .spaces-artifact-bar { @apply flex shrink-0 items-center gap-2 border-b border-lift/5 px-2.5 py-1 text-[11px] text-ink-400; }

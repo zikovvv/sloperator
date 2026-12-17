@@ -359,6 +359,7 @@ export async function startServer(options: ServerOptions) {
   function setTitle(session: Session, title: string) {
     session.title = title
     const renamed = inheritWorktreeName(session)
+    spaces.titled(session)
     saveState(state)
     broadcast({ type: 'session', session })
     if (renamed) pushState()
@@ -1845,7 +1846,8 @@ export async function startServer(options: ServerOptions) {
     const worktrees = new Set(state.worktrees.filter((entry) => entry.projectID === request.params.id).map((entry) => entry.id))
     response.json({ sessions: Object.fromEntries(state.sessions.filter((session) => worktrees.has(session.worktreeID)).map((session) => {
       const said = itemsOf(session.id).filter((item) => item.role === 'user' || item.role === 'assistant')
-      return [session.id, { at: said.at(-1)?.timestamp ?? null, messages: said.length }]
+      const last = said.findLast((item) => item.role === 'assistant')?.text.trim().split('\n').at(-1)?.slice(0, 160) ?? null
+      return [session.id, { at: said.at(-1)?.timestamp ?? null, messages: said.length, last }]
     })) })
   })
 

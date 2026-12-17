@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Workspace } from '../../../shared/spaces.ts'
+import { subsessionsOf, type Workspace } from '../../../shared/spaces.ts'
 import type { Session, Worktree } from '../../../shared/types.ts'
 import { api } from '../../lib/api.ts'
 import { agoText } from '../../lib/relativeTime.ts'
@@ -27,6 +27,7 @@ export function SessionPicker({ projectID, sessions, workspace, workspaces, work
 }) {
   const [activity, setActivity] = useState<Activity | null>(null)
   const [loose, setLoose] = useState(false)
+  const [unfolded, setUnfolded] = useState<string[]>([])
   useEffect(() => {
     let live = true
     void api.projectActivity(projectID).then((reply) => { if (live) setActivity(reply.sessions) }).catch(reportError)
@@ -69,19 +70,34 @@ export function SessionPicker({ projectID, sessions, workspace, workspaces, work
       {session.workspaceID !== workspace.id && !managers.has(session.id) && (
         <button className="chip-button" aria-label={`Move ${session.title} here`} title={`Make it a session of ${workspace.title}`} onClick={() => onMove(session.id)}>Move here</button>)}
     </div>)
-  const others = workspaces.filter((entry) => entry.id !== workspace.id && inside(entry.id).length)
+  /** A workspace's sessions: its master with its sub-sessions folded under it, then any others. */
+  const team = (entry: Workspace) => {
+    const subs = subsessionsOf(entry, newestFirst)
+    const open = unfolded.includes(entry.id)
+    return inside(entry.id).filter((session) => !subs.includes(session)).map((session) => (
+      session.id !== entry.managerID || !subs.length ? row(session) : (
+        <div key={session.id}>
+          {row(session)}
+          <button className="spaces-subs" aria-expanded={open} onClick={() => setUnfolded(open ? unfolded.filter((id) => id !== entry.id) : [...unfolded, entry.id])}>
+            {open ? '▾' : '▸'} {subs.length} {subs.length === 1 ? 'sub-session' : 'sub-sessions'}
+            {subs.map((sub) => <i key={sub.id} data-status={asking.has(sub.id) ? 'asks' : running.has(sub.id) ? 'working' : 'idle'} title={sub.title} />)}
+          </button>
+          {open && <div className="pl-4">{subs.map(row)}</div>}
+        </div>)))
+  }
+  const others = workspaces.filter((entry) => entry.id !== workspace.id && !entry.archived && inside(entry.id).length)
   return (
     <>
       <button role="menuitem" className="text-accent" onClick={onNew}>+ New session…</button>
       <button role="menuitem" className="text-accent" onClick={onImport}>+ From Claude Code…</button>
       <div role="group" aria-label={workspace.title}>
         <h3>{workspace.title} <small>this workspace</small></h3>
-        {inside(workspace.id).map(row)}
+        {team(workspace)}
       </div>
       {others.map((entry) => (
         <div key={entry.id} role="group" aria-label={entry.title}>
           <h3>{entry.title}</h3>
-          {inside(entry.id).map(row)}
+          {team(entry)}
         </div>))}
       {nowhere.length > 0 && (
         <div role="group" aria-label="Not in a workspace">

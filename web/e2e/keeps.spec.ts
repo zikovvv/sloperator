@@ -1,7 +1,7 @@
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, openFreshSession, state, fromDock } from './helpers.ts'
+import { resetState, collectCoverage, open, newWorkspace, openFreshSession, state, fromDock } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => { await resetState(page) })
 test.afterEach(async ({ page }) => {
@@ -55,9 +55,7 @@ test('every workspace comes with its manager on screen, labelled, at Auto edits,
   const changed = page.waitForResponse((response) => /\/api\/session\/[^/]+$/.test(response.url()) && response.request().method() === 'PATCH')
   await manager.getByLabel('Access mode').selectOption('safe')
   expect((await changed).request().postDataJSON()).toEqual({ accessMode: 'safe' })
-  await page.getByRole('button', { name: 'New workspace' }).click()
-  await page.getByLabel('Workspace name').fill('Infra')
-  await page.getByLabel('Workspace name').press('Enter')
+  await newWorkspace(page, 'Infra')
   await expect(windowOf(page, 'Manager · Infra').locator('.spaces-titlebar .spaces-icon')).toHaveAttribute('data-kind', 'manager')
   expect((await state(page)).sessions.filter((session: any) => session.role === 'manager').map((session: any) => session.title).sort()).toEqual(['Manager · Infra', 'Manager · Main'])
 })
@@ -103,6 +101,7 @@ test('Claude Code conversations of the project come into the workspace from the 
     await dialog.getByRole('button', { name: 'Bring in 1' }).click()
     expect((await (await brought).json()).sessions).toMatchObject([{ title: 'Pods last week', role: 'worker' }])
     await expect(dialog).toBeHidden()
+    await page.getByTestId('picker').getByRole('group', { name: 'Main' }).getByRole('button', { name: /1 sub-session/ }).click()   // folded under the master
     await page.getByTestId('picker').getByText('Pods last week').click()
     await expect(windowOf(page, 'Pods last week').getByText('Which pods are running?')).toBeVisible()
   } finally { rmSync(folder, { recursive: true, force: true }); rmSync(real, { recursive: true, force: true }) }

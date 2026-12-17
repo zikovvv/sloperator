@@ -61,12 +61,38 @@ describe('a project\'s workspaces', () => {
     const made = (await json(await h.post(`/api/project/${projectID}/workspace`, { title: ' GPU training ', color: '#6aa2dc' }))).workspace
     expect(made).toMatchObject({ title: 'GPU training', color: '#6aa2dc', managerID: expect.any(String) })
     expect((await session(made.managerID)).title).toBe('Manager · GPU training')
+    // Made with "+": no name yet; its master's first message names both.
     const unnamed = (await json(await h.post(`/api/project/${projectID}/workspace`, { color: 'chartreuse' }))).workspace
-    expect(unnamed).toMatchObject({ title: 'Workspace 3', color: '#6fbf73' })
+    expect(unnamed).toMatchObject({ title: 'New workspace', unnamed: true, color: '#6fbf73' })
+    expect(await session(unnamed.managerID)).toMatchObject({ title: 'New session' })
+    expect((await json(await h.patch(`/api/workspace/${unnamed.id}`, { color: '#e06c75' }))).workspace.unnamed).toBe(true)
+    await h.post(`/api/session/${unnamed.managerID}/send`, { text: 'NAMEME fix the upload test' })
+    const named = async () => (await spaces()).workspaces.find((entry: Workspace) => entry.id === unnamed.id)!
+    await vi.waitFor(async () => expect((await named()).title).toBe('Named: fix the upload test'), { timeout: 15_000 })
+    expect((await session(unnamed.managerID)).title).toBe('Manager · Named: fix the upload test')
+    expect((await named()).unnamed).toBe(true)   // its next messages may name it better, until the person names it
+    // A fresh master is told what to do: that names nothing, and auto-naming ends.
+    const fresh = (await json(await h.post(`/api/workspace/${unnamed.id}/manager`, { fresh: true }))) as { session: { id: string }; workspace: Workspace }
+    expect(fresh.workspace.title).toBe('Named: fix the upload test')
+    expect(fresh.workspace).not.toHaveProperty('unnamed')
+    expect((await session(fresh.session.id)).title).toBe('Manager · Named: fix the upload test')
     expect((await h.post('/api/project/nope/workspace', {})).status).toBe(404)
     const renamed = (await json(await h.patch(`/api/workspace/${unnamed.id}`, { title: 'Infra', color: '#e06c75' }))).workspace
     expect(renamed).toMatchObject({ title: 'Infra', color: '#e06c75' })
     expect((await session(renamed.managerID)).title).toBe('Manager · Infra')   // its manager's name follows, unless it was named by hand
+    expect(renamed.unnamed).toBeUndefined()   // named by the person: the master's messages name it no more
+    expect((await session(renamed.managerID)).titleIsManual).toBe(true)
+    // Archived it keeps everything and can come back; the last open one cannot go.
+    expect((await json(await h.patch(`/api/workspace/${unnamed.id}`, { archived: true }))).workspace).toMatchObject({ archived: true, title: 'Infra' })
+    expect((await json(await h.patch(`/api/workspace/${unnamed.id}`, { color: '#e06c75' }))).workspace.archived).toBe(true)
+    const open = (await spaces()).workspaces.filter((entry: Workspace) => !entry.archived)
+    for (const entry of open.slice(1)) await h.patch(`/api/workspace/${entry.id}`, { archived: true })
+    expect(await json(await h.patch(`/api/workspace/${open[0].id}`, { archived: true }))).toEqual({ error: 'A project keeps at least one workspace open.' })
+    expect(await json(await h.del(`/api/workspace/${open[0].id}`))).toEqual({ error: 'A project keeps at least one workspace.' })   // nor deleted
+    const listed = await run('list_workspaces', { project: projectID })
+    expect(listed.filter((entry: any) => entry.archived).map((entry: any) => entry.id).sort()).toEqual([unnamed.id, ...open.slice(1).map((entry: Workspace) => entry.id)].sort())   // agents see which are put away
+    for (const entry of open.slice(1)) await h.patch(`/api/workspace/${entry.id}`, { archived: false })
+    expect((await json(await h.patch(`/api/workspace/${unnamed.id}`, { archived: false }))).workspace.archived).toBeUndefined()
     await h.patch(`/api/session/${renamed.managerID}`, { title: 'The boss' })
     await h.patch(`/api/workspace/${unnamed.id}`, { title: 'Infra 2' })
     expect((await session(renamed.managerID)).title).toBe('The boss')

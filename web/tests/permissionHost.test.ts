@@ -192,8 +192,8 @@ describe('answers that last', () => {
     const id = await newSession()
     const projectID = (await json(await h.get('/api/state'))).projects[0].id
     const { sessions } = await json(await h.get(`/api/project/${projectID}/activity`))
-    expect(sessions[id]).toEqual({ at: null, messages: 0 })
-    expect(sessions[sessionID]).toEqual({ at: expect.any(Number), messages: expect.any(Number) })
+    expect(sessions[id]).toEqual({ at: null, messages: 0, last: null })
+    expect(sessions[sessionID]).toEqual({ at: expect.any(Number), messages: expect.any(Number), last: expect.any(String) })
     expect(sessions[sessionID].messages).toBeGreaterThan(2)
   })
 })

@@ -54,6 +54,9 @@ describe('Chat odds and ends', () => {
     cleanup()
     await mountChat([], {}, [], undefined, { takesFocus: false })
     expect(document.activeElement).not.toBe(box())
+    const { compose } = await import('../../src/lib/compose.ts')
+    act(() => compose(session.id))   // a new workspace's master: the keys go to it
+    expect(document.activeElement).toBe(box())
   })
 
   it('saves the draft after a pause, and once more on the way out', async () => {

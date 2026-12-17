@@ -129,15 +129,15 @@ export const api = {
   live: (projectID: string) => json<LiveMap>(`/api/project/${projectID}/live`),
   // ---- Spaces ----
   spaces: (projectID: string) => json<{ workspaces: Workspace[]; artifacts: Artifact[] }>(`/api/project/${projectID}/spaces`),
-  createWorkspace: (projectID: string, title: string) => post(`/api/project/${projectID}/workspace`, { title }) as Promise<{ workspace: Workspace }>,
-  patchWorkspace: (id: string, patch: { title?: string; color?: string }) =>
+  createWorkspace: (projectID: string, title?: string) => post(`/api/project/${projectID}/workspace`, { title }) as Promise<{ workspace: Workspace }>,
+  patchWorkspace: (id: string, patch: { title?: string; color?: string; archived?: boolean }) =>
     json<{ workspace: Workspace }>(`/api/workspace/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) }),
   deleteWorkspace: (id: string) => json(`/api/workspace/${id}`, { method: 'DELETE' }),
   workspaceOp: (id: string, change: Record<string, unknown>) => post(`/api/workspace/${id}/op`, change) as Promise<{ workspace: Workspace }>,
   askWorkspace: (id: string, text: string, screenID?: string, place = true) => post(`/api/workspace/${id}/ask`, { text, screenID, place }) as Promise<{ sessionID: string }>,
   workspaceManager: (id: string, fresh: boolean, screenID?: string) => post(`/api/workspace/${id}/manager`, { fresh, screenID }) as Promise<{ session: Session; workspace: Workspace }>,
   workspaceSession: (id: string, body: Record<string, unknown>) => post(`/api/workspace/${id}/session`, body) as Promise<{ session: Session; cardID: string | null; workspace: Workspace }>,
-  projectActivity: (projectID: string) => json<{ sessions: Record<string, { at: number | null; messages: number }> }>(`/api/project/${projectID}/activity`),
+  projectActivity: (projectID: string) => json<{ sessions: Record<string, { at: number | null; messages: number; last: string | null }> }>(`/api/project/${projectID}/activity`),
   adoptSession: (id: string, sessionID: string) => post(`/api/workspace/${id}/adopt`, { sessionID }),
   importConversations: (id: string, conversations: string[]) => post(`/api/workspace/${id}/import`, { conversations }) as Promise<{ sessions: Session[] }>,
   claudeSessions: (projectID: string) => json<{ sessions: ClaudeConversation[] }>(`/api/claude-sessions?project=${projectID}`),

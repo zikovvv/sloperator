@@ -104,7 +104,18 @@ export interface Workspace {
   screens: Screen[]
   cards: Card[]
   createdAt: number
+  /** Made with "+" and not named yet: its master's first message names it. */
+  unnamed?: boolean
+  /** Put away with all it holds, until it is brought back. */
+  archived?: boolean
 }
+
+/** What a workspace made with "+" is called until its first message names it. */
+export const NEW_WORKSPACE_TITLE = 'New workspace'
+
+/** The sessions a workspace's master governs: they fold under it instead of standing on their own. */
+export const subsessionsOf = <S extends { id: string; workspaceID?: string | null; isArchived?: boolean }>(workspace: Workspace, sessions: S[]): S[] =>
+  workspace.managerID ? sessions.filter((session) => session.workspaceID === workspace.id && session.id !== workspace.managerID && !session.isArchived) : []
 
 export type SessionRole = 'manager' | 'worker' | 'watcher'
 

@@ -107,8 +107,9 @@ Project  (git repo; git init happens automatically when you add a non-git folder
 - **Colour themes** (Settings → Colour scheme): eight, six dark and two light, each shown in its own
   colours and taken the moment you click it, by the editor, code, diagrams and terminals too. Your own
   accent, borders and background go on top; words turn dark or light to stay readable on them.
-- **Spaces** (Settings → Interface → Spaces): each project as themed workspaces, like macOS
-  Spaces. A workspace has a kanban board that is its memory, a manager session you ask in the bar
+- **Spaces** (Settings → Interface → Spaces): each project as a few workspaces, one per piece of
+  work, like macOS Spaces. "+" starts one the way you start a session: type, and its first message names it.
+  A workspace has a kanban board that is its memory, a manager session you ask in the bar
   at the top ("put the GPU use on screen 2"), and screens of windows you place and size yourself:
   sessions, the board, worktree reviews and terminals, pull requests, usage, tasks, and **live
   artifacts**. An artifact is a shell command the app re-runs while it is on screen (pods running,
@@ -121,7 +122,8 @@ Project  (git repo; git init happens automatically when you add a non-git folder
   bottom edge opens every app (sessions, terminal, files, a browser…) and every open window. Windows size
   from every edge; a double click on a title bar fills the screen.
   Nothing is placed or reordered by itself; "Stop all" stops every turn in the workspace.
-  Every workspace is born with its manager. "+ From Claude Code…" in the Sessions app brings in
+  Every workspace is born with its manager, and its sub-sessions fold under it. A right-click on a
+  workspace archives it ("≡" lists them all and brings it back), renames or deletes it. "+ From Claude Code…" in the Sessions app brings in
   conversations you already had in the project's folders. A reload puts back the screen, windows,
   open review line, terminal tab and half-typed text.
 - **Global manager** (one click in every view): a session for the app itself. It makes projects and

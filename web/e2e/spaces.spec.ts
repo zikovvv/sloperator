@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, state, fromDock } from './helpers.ts'
+import { resetState, collectCoverage, open, newWorkspace, state, fromDock } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => { await resetState(page) })
 test.afterEach(async ({ page }) => {
@@ -223,10 +223,8 @@ test('Spaces: the manager answers and is a session of the workspace; sessions pu
 test('Spaces: a second workspace with its own board and screens; the interface switch goes back to Classic', async ({ page }) => {
   await intoSpaces(page)
   const created = page.waitForResponse((response) => /\/api\/project\/[^/]+\/workspace$/.test(response.url()))
-  await page.getByRole('button', { name: 'New workspace' }).click()
+  await newWorkspace(page, 'Infra')
   await (await created).json()
-  await page.getByLabel('Workspace name').fill('Infra')
-  await page.getByLabel('Workspace name').press('Enter')
   await expect(page.getByRole('button', { name: /^Infra/ })).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(async () => (await spacesOf(page)).workspaces.map((workspace: any) => workspace.title)).toEqual(['Main', 'Infra'])
   await page.getByRole('button', { name: /^Main/ }).click()
@@ -243,4 +241,41 @@ test('Spaces: a second workspace with its own board and screens; the interface s
   await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Done' }).click()
   await expect(page.getByTestId('spaces')).toHaveCount(0)
   await expect(page.getByTestId('titlebar')).toBeVisible()
+})
+
+test('Workspaces: "+" lands in its master\'s composer and the first message names it; right-click archives, the list brings it back, Delete asks', async ({ page }) => {
+  await intoSpaces(page)
+  const created = page.waitForResponse((response) => /\/api\/project\/[^/]+\/workspace$/.test(response.url()))
+  await page.getByRole('button', { name: 'New workspace', exact: true }).click()
+  expect((await created).request().postDataJSON().title).toBeUndefined()
+  const pill = page.locator('.spaces-ws[aria-pressed="true"]')
+  await expect(pill).toContainText('New workspace')
+  const composer = page.locator(':focus')
+  await expect(composer).toHaveAttribute('placeholder', /.+/)
+  await composer.fill('NAMEME fix the upload test')
+  await composer.press('Enter')
+  await expect(pill).toContainText('Named: fix the upload test')
+  await expect(windowOf(page, 'Manager · Named: fix the upload test')).toBeVisible()
+  // Listed like sessions: newest first, with what its master said last.
+  await page.getByRole('button', { name: 'All workspaces' }).click()
+  const rows = page.getByTestId('workspace-list').getByTestId('workspace-row')
+  await expect(rows.first()).toContainText('Named: fix the upload test')
+  await expect(rows.nth(1)).toContainText('Main')
+  await page.getByRole('button', { name: 'All workspaces' }).click()
+  // One right-click away: Archive keeps everything and leaves the pills.
+  await pill.click({ button: 'right' })
+  const archived = page.waitForResponse((response) => /\/api\/workspace\/[^/]+$/.test(response.url()) && response.request().method() === 'PATCH')
+  await page.getByRole('menuitem', { name: 'Archive' }).click()
+  expect((await archived).request().postDataJSON()).toEqual({ archived: true })
+  await expect(page.getByRole('button', { name: /^Named: fix/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Main/ })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'All workspaces' }).click()
+  await page.getByRole('group', { name: 'Archived' }).getByText('Named: fix the upload test').click()
+  await expect(page.locator('.spaces-ws[aria-pressed="true"]')).toContainText('Named: fix the upload test')
+  expect((await spacesOf(page)).workspaces.map((entry: any) => [entry.title, !!entry.archived])).toEqual([['Main', false], ['Named: fix the upload test', false]])
+  // Delete asks first.
+  await page.locator('.spaces-ws[aria-pressed="true"]').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Delete…' }).click()
+  await page.getByRole('button', { name: 'Delete workspace' }).click()
+  await expect.poll(async () => (await spacesOf(page)).workspaces.map((entry: any) => entry.title)).toEqual(['Main'])
 })

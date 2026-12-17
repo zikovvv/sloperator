@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, state, fromDock } from './helpers.ts'
+import { resetState, collectCoverage, open, newWorkspace, state, fromDock } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => { await resetState(page) })
 test.afterEach(async ({ page }) => {
@@ -87,9 +87,7 @@ test('a request that ended unanswered can be run again from its card', async ({ 
 
 test('the Sessions list only shows: clicking another workspace\'s manager moves nothing, renames no role and makes no session', async ({ page }) => {
   await intoSpaces(page)
-  await page.getByRole('button', { name: 'New workspace' }).click()
-  await page.getByLabel('Workspace name').fill('Infra')
-  await page.getByLabel('Workspace name').press('Enter')
+  await newWorkspace(page, 'Infra')
   await expect(windowOf(page, 'Manager · Infra')).toBeVisible()
   const belongs = async () => (await state(page)).sessions.map((session: any) => [session.id, session.title, session.workspaceID, session.role])
   const before = await belongs()
@@ -117,6 +115,8 @@ test('the Sessions list only shows: clicking another workspace\'s manager moves 
   await fromDock(page, 'Sessions')
   await picker.getByRole('button', { name: /Not in a workspace \(1\)/ }).click()
   await picker.getByRole('button', { name: /^Move .* here$/ }).click()
+  await expect(picker.getByRole('group', { name: 'Infra' }).getByTestId('session-row')).toHaveCount(1)   // folded under its master
+  await picker.getByRole('group', { name: 'Infra' }).getByRole('button', { name: /1 sub-session/ }).click()
   await expect(picker.getByRole('group', { name: 'Infra' }).getByTestId('session-row')).toHaveCount(2)
   const infra = before.find((entry: any[]) => entry[1] === 'Manager · Infra')![2]
   expect((await belongs()).find((entry: any[]) => entry[0] === loose)!.slice(2)).toEqual([infra, 'worker'])

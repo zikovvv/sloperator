@@ -594,7 +594,7 @@ function spaceOf(context: ControlContext, reference: unknown): Space {
   const current = within.workspace.spaces.find((space) => space.id === mine)
   if (!given(reference) && !current) {
     const project = within.project(undefined)
-    const spaces = within.workspace.spaces.filter((space) => space.projectID === project.id)
+    const spaces = within.workspace.spaces.filter((space) => space.projectID === project.id && !space.archived)
     if (spaces.length === 1) return spaces[0]
     throw new Error(`Say which workspace: ${project.name} has ${spaces.length}. list_workspaces shows them.`)
   }
@@ -704,7 +704,7 @@ CONTROL_OPERATIONS.push(
       const { sessions, running, asking } = context.workspace()
       const facts = { running: (id: string) => running.includes(id), asking: (id: string) => asking.includes(id), unread: () => 'idle' as const, artifact: (id: string) => (artifacts as Artifact[]).find((artifact) => artifact.id === id) }
       return (workspaces as Space[]).map((space) => ({
-        id: space.id, title: space.title, manager: sessions.find((session) => session.id === space.managerID)?.title,
+        id: space.id, title: space.title, ...(space.archived ? { archived: true } : {}), manager: sessions.find((session) => session.id === space.managerID)?.title,
         cards: Object.fromEntries(['todo', 'doing', 'review', 'done'].map((column) => [column, space.cards.filter((card) => card.column === column).length])),
         screens: space.screens.map((screen, index) => ({ number: index + 1, title: screen.title, ...(ownScreens(context, space).includes(screen) ? { yours: true } : {}), ...(context.lookingAt(space.id) === screen.id ? { here: true } : {}),
           windows: screen.windows.map((window) => ({ id: window.id, kind: window.kind, title: titleOfWindow(context, window), status: windowStatus(window, facts), ...(window.ref ? { shows: reviewOf(window.ref) ? window.ref : window.ref.slice(0, 8) } : {}), ...(window.url ? { url: window.url } : {}), x: window.x, y: window.y, w: window.w, h: window.h })) })),
@@ -748,8 +748,8 @@ CONTROL_OPERATIONS.push(
   {
     name: 'create_workspace',
     mapOnly: true,
-    description: 'Makes a Spaces workspace in a project: a theme with its own board, screens, artifacts and manager session.',
-    inputSchema: { type: 'object', required: ['title'], properties: { project: PROJECT, title: text('Its theme, like "GPU training".') } },
+    description: 'Makes a Spaces workspace in a project: one piece of work the person asked for (never a topic made ahead of time), with its own master session, board, screens and artifacts.',
+    inputSchema: { type: 'object', required: ['title'], properties: { project: PROJECT, title: text('The piece of work, like "Fix the flaky upload test".') } },
     run: async (args, context) => {
       const project = scope(context).project(args.project)
       const { workspace } = await context.call('POST', `/api/project/${project.id}/workspace`, { title: given(args.title) })

@@ -11,6 +11,7 @@ import type { ModelCatalog } from '../../../shared/models.ts'
 import { SessionControls } from '../SessionControls.tsx'
 import { useDock } from '../../lib/dock.ts'
 import { moves } from '../../lib/motion.ts'
+import { compose } from '../../lib/compose.ts'
 import { setInView } from '../../lib/notice.ts'
 import { quiet } from '../../lib/quiet.ts'
 import { useKeptValue, useStoredValue } from '../../lib/resizable.ts'
@@ -35,6 +36,7 @@ import { useOverview } from './OverviewFrame.tsx'
 import { AllScreens } from './Overviews.tsx'
 import { ScreenSlide } from './ScreenSlide.tsx'
 import { SessionPicker } from './SessionPicker.tsx'
+import { WorkspaceList } from './WorkspaceList.tsx'
 import { useSessionItems, WindowFrame } from './WindowFrame.tsx'
 import { AlertDot, WindowIcon, type WindowStatus } from './WindowIcon.tsx'
 import { WindowThumb } from './WindowThumb.tsx'
@@ -117,7 +119,8 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const zoom = useOverview(overview === 'all' ? overview : null)
   const stage = useRef<HTMLElement>(null)
   // One menu at a time: opening another closes this one, with the same click.
-  const [menu, setMenu] = useState<'project' | 'workspace' | null>(null)
+  const [menu, setMenu] = useState<'project' | 'workspace' | 'list' | null>(null)
+  const [pillMenu, setPillMenu] = useState<{ x: number; y: number; id: string } | null>(null)
   const dock = useDock()
   // Windows in the order they were last used here, for the dock's "the one before".
   const recent = useRef<string[]>([])
@@ -147,7 +150,8 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     if (brought.length) setFetched((current) => current && ({ ...current, artifacts: [...current.artifacts.filter((entry) => !storeArtifacts[entry.id]), ...brought] }))
   }, [storeArtifacts])
 
-  const workspaces = storeWorkspaces ?? fetched?.workspaces ?? []
+  const all = storeWorkspaces ?? fetched?.workspaces ?? []
+  const workspaces = all.filter((entry) => !entry.archived)
   const workspace = workspaces.find((entry) => entry.id === remembered.workspaceID) ?? workspaces[0]
   const ids = new Set(workspaces.map((entry) => entry.id))
   const artifactsByID = new Map<string, Artifact & { removed?: boolean }>((fetched?.artifacts ?? []).map((artifact) => [artifact.id, artifact]))
@@ -233,6 +237,8 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     })
   }
   const choose = (workspaceID: string) => { setRemembered((current) => ({ ...current, workspaceID })); setOverview(null) }
+  /** Archived it keeps everything and leaves the pills; brought back it is where it was. */
+  const archive = (id: string, archived: boolean) => api.patchWorkspace(id, { archived }).then(() => true, (error) => { reportError(error); return false })
   const op = (change: Record<string, unknown>) => api.workspaceOp(workspace!.id, change).then(() => true, (error) => { reportError(error); return false })   // only reachable with a workspace on screen
   const ghost = useRef<HTMLDivElement>(null)
   const [root, setRoot] = useState<HTMLElement | null>(null)
@@ -364,7 +370,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       case 'usage': return <div className="h-full overflow-auto" data-scroll><UsageView /></div>
       case 'sessions': return (
         <div className="spaces-app" data-scroll data-testid="picker">
-          <SessionPicker projectID={project.id} sessions={projectSessions} workspace={workspace!} workspaces={workspaces} worktreeOf={worktreeOf} running={running} asking={asking}
+          <SessionPicker projectID={project.id} sessions={projectSessions} workspace={workspace!} workspaces={all} worktreeOf={worktreeOf} running={running} asking={asking}
                          onShow={(id) => place('session', id)} onMove={(id) => void api.adoptSession(workspace!.id, id).catch(reportError)}
                          onNew={() => setStarting({})} onImport={() => setImporting(true)} />
         </div>)
@@ -492,13 +498,28 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                      onKeyDown={(event) => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur(); if (event.key === 'Escape') setRenaming(false) }} />
             ) : (
               <button key={entry.id} className={`spaces-ws ${entry.id === workspace.id ? 'spaces-ws-current' : ''}`} style={{ ['--ws' as string]: entry.color }} aria-pressed={entry.id === workspace.id} aria-expanded={entry.id === workspace.id ? menu === 'workspace' : undefined}
-                      onClick={() => (entry.id === workspace.id ? setMenu(menu === 'workspace' ? null : 'workspace') : choose(entry.id))} onDoubleClick={() => setRenaming(true)}>
+                      onClick={() => (entry.id === workspace.id ? setMenu(menu === 'workspace' ? null : 'workspace') : choose(entry.id))} onDoubleClick={() => setRenaming(true)}
+                      onContextMenu={(event) => { event.preventDefault(); setMenu(null); setPillMenu({ x: event.clientX, y: event.clientY, id: entry.id }) }}>
                 <i />{entry.title}
                 {sessions.some((session) => session.workspaceID === entry.id && running.has(session.id)) && <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />}
                 <AlertDot status={alertInWorkspace(entry)} where="Here" />
               </button>)))}
-          <button className="spaces-ws text-ink-400" aria-label="New workspace" title="A new workspace: its own board, screens and manager"
-                  onClick={() => void api.createWorkspace(project.id, `Workspace ${workspaces.length + 1}`).then((reply) => { choose(reply.workspace.id); setRenaming(true) }).catch(reportError)}>+</button>
+          <button className="spaces-ws text-ink-400" aria-label="New workspace" title="A new piece of work: its master is ready for your first message, which names it"
+                  onClick={() => void api.createWorkspace(project.id).then((reply) => { choose(reply.workspace.id); if (reply.workspace.managerID) compose(reply.workspace.managerID) }).catch(reportError)}>+</button>
+          <button className="spaces-ws spaces-all text-ink-400" aria-label="All workspaces" aria-expanded={menu === 'list'} title="Every workspace of this project, newest first, archived ones too" onClick={() => setMenu(menu === 'list' ? null : 'list')}>≡</button>
+          {menu === 'list' && (
+            <div className="spaces-menu w-[400px]" role="menu" data-testid="workspace-list">
+              <WorkspaceList projectID={project.id} workspaces={all} sessions={projectSessions} current={workspace.id} stateOf={(session) => (asking.has(session.id) ? 'asks' : running.has(session.id) ? 'working' : 'idle')}
+                             onChoose={(id) => { setMenu(null); choose(id) }} onRestore={(id) => { setMenu(null); void archive(id, false).then((done) => { if (done) choose(id) }) }} />
+            </div>)}
+          {pillMenu && (
+            <ContextMenu x={pillMenu.x} y={pillMenu.y} onClose={() => setPillMenu(null)} items={[
+              { label: 'Rename', run: () => { choose(pillMenu.id); setRenaming(true) } },
+              { label: 'Fresh manager', run: () => void api.workspaceManager(pillMenu.id, true, all.find((entry) => entry.id === pillMenu.id)!.screens[0].id).catch(reportError) },
+              ...(workspaces.length > 1 ? [
+                { label: 'Archive', run: () => void archive(pillMenu.id, true) },
+                { label: 'Delete…', run: () => { choose(pillMenu.id); setRemoving(true) } }] : []),
+            ]} />)}
           {menu === 'workspace' && (
             <div className="spaces-menu" role="menu" data-testid="workspace-menu">
               <button role="menuitem" onClick={() => { setMenu(null); setRenaming(true) }}>Rename</button>
@@ -509,6 +530,8 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
               </div>
               <button role="menuitem" onClick={() => { setMenu(null); void api.workspaceManager(workspace.id, true, screen.id).catch(reportError) }}
                       title="A new manager session that starts from the board">Fresh manager</button>
+              <button role="menuitem" onClick={() => setMenu('list')}>All workspaces…</button>
+              {workspaces.length > 1 && <button role="menuitem" onClick={() => { setMenu(null); void archive(workspace.id, true) }} title="Put it away with everything in it; the list (≡) brings it back">Archive</button>}
               {workspaces.length > 1 && <button role="menuitem" className="text-bad" onClick={() => { setMenu(null); setRemoving(true) }}>Delete workspace…</button>}
             </div>)}
         </nav>

@@ -1,4 +1,5 @@
 import { memo, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCompose } from '../lib/compose.ts'
 import type { Session, TranscriptItem } from '../../shared/types.ts'
 import { CodeBlock, CopyButton, Markdown } from './Markdown.tsx'
 import { toolLabel } from '../../shared/approvals.ts'
@@ -519,6 +520,7 @@ export const Chat = steady(function Chat({
   }, [items.length, pinned])
 
   useEffect(() => { if (takesFocus) inputRef.current?.focus() }, [session.id])
+  useCompose(session.id, () => inputRef.current?.focus())
 
   // The box grows with the text and shrinks back when it goes — including when the draft is cleared
   // on send or replaced by a skill, neither of which fires an input event. With nothing in it the

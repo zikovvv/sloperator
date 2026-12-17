@@ -1,7 +1,7 @@
 # Spaces: the third interface
 
-Classic is a sidebar and one session. Map is a canvas. **Spaces** is a set of themed workspaces,
-each a row of screens holding windows you placed yourself. The chat is one window among many; the
+Classic is a sidebar and one session. Map is a canvas. **Spaces** is a few workspaces per project,
+one per piece of work, each a row of screens holding windows you placed yourself. The chat is one window among many; the
 workspace's board and live artifacts carry its state, so a long conversation is not where anything
 is remembered.
 
@@ -9,7 +9,7 @@ is remembered.
 
 ```
 Project
- └─ Workspace (a theme: "GPU training", "Browser tickets")
+ └─ Workspace (one piece of work, like a Claude Code session: "Fix the flaky upload test")
      ├─ manager session   (Claude, made with the workspace; keeps its board and layout, splits orders
      │                     into cards, starts sub-sessions, makes artifacts)
      ├─ cards             (kanban: to do / doing / review / done; each may belong to a session)
@@ -28,6 +28,14 @@ marked `isHome`, left out of every project list) that makes projects and sets up
 "Global manager" opens it from every interface; the first click makes it.
 
 ## Rules
+
+- A workspace is made like a session: "+" makes one with no name and puts the keys in its master's
+  composer; the master's first messages name it, as Claude Code names a session, until the person
+  renames it. No workspace is made ahead of time as a topic. Its sub-sessions fold under the master
+  in every list (a count and how each is doing); the workspace, not the session, is what you move between.
+- "≡" lists a project's workspaces newest first, with how each is doing and its master's last line.
+  A right-click on a pill gives Rename, Fresh manager, Archive and Delete. Archive keeps everything
+  and the list brings it back; the last open workspace cannot be archived.
 
 - A workspace never lacks a manager: one is made with it, and again if that session is archived or
   moved away. Being made starts no turn. Managers start at Auto edits whatever came before them.

@@ -69,8 +69,10 @@ Read a tool's schema (from `GET /api/control`, or your tool list) before the fir
 
 ## Spaces
 
-In Spaces each project has workspaces (themes such as "Training" or "Infra"), each with a board,
-a manager session and screens of windows the person placed. The board is the workspace's memory:
+In Spaces each project has workspaces. A workspace is one piece of work, like a Claude Code session:
+one master (manager) session and its sub-sessions, a board and screens of windows the person placed.
+It is never a topic ("Training", "Infra"): make one only when the person starts a piece of work.
+Everything its sessions make belongs to it. The board is the workspace's memory:
 keep your own card current with `set_card` (column and a one-line status) as you work.
 
 - **Asked for a status panel** ("what pods are running", "spend", "GPU use", "PR state"): make an
@@ -86,8 +88,9 @@ keep your own card current with `set_card` (column and a one-line status) as you
 - **A summary only an agent can write** ("where were we"): `add_artifact` with `content` and
   `watcher: "me"`; you are asked to refresh it when the person presses Refresh (or, with `every`,
   at most every 15 minutes): read what it shows with `read_window`, write it with `update_artifact`.
-- Every workspace has a manager from the start: its board and layout are the manager's to keep. The app's
-  global manager (one session, belonging to no project) makes projects and sets up their workspaces.
+- Every workspace has a master from the start: its board and layout are the master's to keep, and its
+  sub-sessions (`start_subsession`) fold under it. The app's global manager (one session, belonging to no
+  project) makes projects, and a workspace only when the person asks for that piece of work.
 - Screens: leave `screen` out and a new window lands on the screen your own window is on. `"here"` is the screen the person is
   looking at: "put it on this screen" is `arrange_screen` `send_window` with `screen: "here"`. `list_workspaces` marks both.
 - Never rearrange the person's windows unasked; place new ones only. Asked to, use `arrange_screen`.

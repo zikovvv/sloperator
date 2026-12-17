@@ -604,6 +604,8 @@ describe('Spaces', () => {
     for (const title of ['Files · Runs', 'Browser · docs.example', 'Worktrees', 'Sessions']) expect(titles.some((text) => text.includes(title)), title).toBe(true)
     const picker = () => screen.getByTestId('picker')
     const group = (name: string) => within(within(picker()).getByRole('group', { name })).queryAllByRole('menuitem').map((item) => item.textContent)
+    expect(group('Main')).toEqual(['Manager · Mainmanageracme'])   // its sub-sessions fold under it
+    fireEvent.click(within(picker()).getByRole('button', { name: /1 sub-session/ }))
     expect(group('Main')).toEqual(['Manager · Mainmanageracme', 'SweeperRuns'])
     expect(group('Infra')).toEqual(['Infra fixeracme'])
     expect(group('Not in a workspace')).toEqual([])   // folded, with how many there are
@@ -876,6 +878,58 @@ describe('Spaces', () => {
     await waitFor(() => expect(board.style.left).toBe('1%'))
     expect(heard).toContain('server away')
     window.removeEventListener('orchestrator:toast', listen)
+    // The only open workspace can be neither archived nor deleted.
+    fireEvent.contextMenu(screen.getByRole('button', { name: /^Main/ }))
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Rename', 'Fresh manager'])
+  })
+
+  it('workspaces are listed like sessions, newest first; one right-click archives, renames or deletes; archived ones come back', async () => {
+    const away = { ...second, id: 'ws9', title: 'Old work', managerID: 's2', archived: true, createdAt: 3 }
+    let fails = 0
+    const { calls } = await mount({ storeWorkspaces: [workspaceOf(), { ...second, createdAt: 5 }, away], sessions: [...sessions, sessionOf('s5', 'Helper', { workspaceID: 'ws9' }), sessionOf('s6', 'Helper 2', { workspaceID: 'ws9' })] }, {
+      projectActivity: async () => ({ sessions: { m: { at: 1, messages: 2, last: 'Pods are up.' } } }),
+      patchWorkspace: async () => { if (fails-- > 0) throw new Error('server away'); return {} },
+      createWorkspace: async () => ({ workspace: { id: 'ws', managerID: 'm' } }),
+    })
+    expect(screen.queryByRole('button', { name: /^Old work/ })).toBeNull()   // archived: no pill
+    const list = () => { fireEvent.click(screen.getByRole('button', { name: 'All workspaces' })); return screen.getByTestId('workspace-list') }
+    list(); fireEvent.click(screen.getByRole('button', { name: 'All workspaces' }))   // a second click puts it away
+    expect(screen.queryByTestId('workspace-list')).toBeNull()
+    list()
+    await waitFor(() => expect(within(screen.getByTestId('workspace-list')).getAllByTestId('workspace-row').map((row) => row.textContent)).toEqual([
+      'InfraNo master.', 'Mainneeds you1 sub-sessionPods are up.', 'Old workworking2 sub-sessionsNothing said yet.']))
+    expect(within(screen.getByTestId('workspace-list')).getByRole('group', { name: 'Archived' }).textContent).toContain('Old work')
+    fireEvent.click(within(screen.getByTestId('workspace-list')).getByText('Infra'))
+    expect(screen.getByRole('button', { name: /^Infra/ }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(within(list()).getByText('Old work'))   // brought back, and gone to
+    await waitFor(() => expect(calls.filter(([name]) => name === 'patchWorkspace').at(-1)![1]).toEqual(['ws9', { archived: false }]))
+    fails = 1
+    fireEvent.click(within(list()).getByText('Old work'))   // the server said no: nothing changes
+    // Right-click on any pill: its own menu, never the browser's.
+    const pill = () => screen.getByRole('button', { name: /^Main/ })
+    const item = (label: string) => { expect(fireEvent.contextMenu(pill())).toBe(false); fireEvent.click(screen.getByRole('menuitem', { name: label })) }
+    item('Archive')
+    await waitFor(() => expect(calls.filter(([name]) => name === 'patchWorkspace').at(-1)![1]).toEqual(['ws', { archived: true }]))
+    item('Fresh manager')
+    expect(calls.filter(([name]) => name === 'workspaceManager').at(-1)![1]).toEqual(['ws', true, 'sc1'])
+    item('Rename')
+    expect(screen.getByLabelText('Workspace name')).toBeTruthy()
+    fireEvent.keyDown(screen.getByLabelText('Workspace name'), { key: 'Escape' })
+    item('Delete…')
+    expect(screen.getByRole('button', { name: 'Delete workspace' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    // And in the current one's own menu.
+    fireEvent.click(pill())
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }))
+    await waitFor(() => expect(calls.filter(([name]) => name === 'patchWorkspace')).toHaveLength(4))
+    fireEvent.click(pill())
+    fireEvent.click(screen.getByRole('menuitem', { name: 'All workspaces…' }))   // also from its menu, where the top bar is too narrow for "≡"
+    expect(screen.getByTestId('workspace-list')).toBeTruthy()
+    // "+": straight into its master's composer.
+    const asked: string[] = []
+    window.addEventListener('orchestrator:compose', () => asked.push('compose'))
+    fireEvent.click(screen.getByRole('button', { name: 'New workspace' }))
+    await waitFor(() => expect(asked).toEqual(['compose']))
   })
 
   it('the workspace menu: rename, colour, a fresh manager, delete after asking; a new workspace; the project menu', async () => {
@@ -911,10 +965,10 @@ describe('Spaces', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete workspace' }))
     await waitFor(() => expect(screen.getByRole('button', { name: /^Infra/ }).getAttribute('aria-pressed')).toBe('true'))
     expect(calls.find(([name]) => name === 'deleteWorkspace')![1]).toEqual(['ws'])
-    // A new workspace is named in place.
+    // A new workspace has no name yet: its first message names it, so nothing asks for one.
     fireEvent.click(screen.getByRole('button', { name: 'New workspace' }))
-    await waitFor(() => expect(screen.getByLabelText('Workspace name')).toBeTruthy())
-    expect(calls.find(([name]) => name === 'createWorkspace')![1]).toEqual(['p', 'Workspace 3'])
+    await waitFor(() => expect(calls.find(([name]) => name === 'createWorkspace')![1]).toEqual(['p']))
+    expect(screen.queryByLabelText('Workspace name')).toBeNull()
     // The project menu.
     fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'beta' }))
