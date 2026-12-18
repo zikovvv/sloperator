@@ -12,7 +12,7 @@ const world = (over: Partial<World> = {}): World => ({
   unitTests: ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts'],
   e2eSpecs: ['e2e/x.spec.ts', 'e2e/y.spec.ts'],
   importers: (file) => ({ 'src/new.ts': ['src/A.tsx', 'tests/c.test.ts'], 'server/new.ts': ['tests/c.test.ts'] } as Record<string, string[]>)[file] ?? [],
-  cssUsers: () => ['src/A.tsx'],
+  cssUsers: () => [{ file: 'src/A.tsx', lines: [[14, 14]] }],
   failed: { unit: [], e2e: [] },
   ...over,
 })
@@ -42,7 +42,8 @@ describe('the gate picks the tests a change needs', () => {
       { unit: { 'tests/c.test.ts': ['imports'] }, e2e: { 'e2e/x.spec.ts': ['server: no e2e map'], 'e2e/y.spec.ts': ['server: no e2e map'] } }],
     ['changed tests and specs run themselves; gone ones do not', [{ file: 'tests/c.test.ts', lines: [[1, 1]] }, { file: 'e2e/y.spec.ts', lines: 'all' }, { file: 'tests/gone.test.ts', lines: 'all' }],
       { unit: { 'tests/c.test.ts': ['changed test'] }, e2e: { 'e2e/y.spec.ts': ['changed spec'] } }],
-    ['CSS: the specs that ran the components that use its classes', [{ file: 'src/index.css', lines: [[3, 3]] }], { unit: {}, e2e: { 'e2e/x.spec.ts': ['css: file'] } }],
+    ['CSS: the specs that ran the code naming its classes', [{ file: 'src/index.css', lines: [[3, 3]] }], { unit: {}, e2e: { 'e2e/x.spec.ts': ['css: function'] } },
+      { map: { ...world().map!, sources: { 'src/A.tsx': { ...world().map!.sources['src/A.tsx'], e2e: { 'e2e/x.spec.ts': [[12, 20]], 'e2e/y.spec.ts': [[1, 10]] } } } } }],
     ['a change inside an inner function: only what ran that one, not everything that ran the outer one', [{ file: 'src/B.tsx', lines: [[6, 6]] }],
       { unit: { 'tests/b.test.ts': ['map: function'] }, e2e: {} },
       { map: { ...world().map!, sources: { 'src/B.tsx': { fns: [[1, 30], [5, 8]], unit: { 'tests/a.test.ts': [[1, 30]], 'tests/b.test.ts': [[1, 30], [5, 8]] }, e2e: {} } } } }],

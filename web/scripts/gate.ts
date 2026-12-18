@@ -47,8 +47,11 @@ function world(): World {
     importers: (file) => importedBy.get(file) ?? [],
     cssUsers: (change) => {
       const diff = git('diff', '-U0', base(), '--', change.file)
-      const classes = new Set([...diff.matchAll(/^[-+].*$/gm)].flatMap(([line]) => [...line.matchAll(/\.([a-z][\w-]+)/g)].map(([, name]) => name)))
-      return components.filter((file) => { const text = readFileSync(join(WEB, file), 'utf8'); return [...classes].some((name) => text.includes(name)) })
+      const classes = new Set([...diff.matchAll(/^[-+](?![-+]{2} [ab/]).*$/gm)].flatMap(([line]) => [...line.matchAll(/\.([a-z][\w-]+)/g)].map(([, name]) => name)))
+      return components.flatMap((file) => {
+        const lines = readFileSync(join(WEB, file), 'utf8').split('\n').flatMap((line, at) => ([...classes].some((name) => line.includes(name)) ? [[at + 1, at + 1] as Range] : []))
+        return lines.length ? [{ file, lines }] : []
+      })
     },
     failed: { unit: recent.filter((entry) => entry.kind === 'unit').map((entry) => entry.test), e2e: recent.filter((entry) => entry.kind === 'e2e').map((entry) => entry.test) },
   }

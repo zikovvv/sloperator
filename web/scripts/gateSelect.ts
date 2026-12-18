@@ -12,7 +12,8 @@ export interface World {
   /** Files that import this one, directly. */
   importers: (file: string) => string[]
   /** Components that use a class named on these CSS lines. */
-  cssUsers: (change: Change) => string[]
+  /** The lines of components that name a class the stylesheet change touches. */
+  cssUsers: (change: Change) => Change[]
   failed: { unit: string[]; e2e: string[] }
 }
 
@@ -75,7 +76,7 @@ export function pick(changes: Change[], world: World): Picked {
     if (/^tests\/.*\.test\.tsx?$/.test(file) && world.unitTests.includes(file)) add('unit', file, 'changed test')
     else if (/^e2e\/.*\.spec\.ts$/.test(file) && world.e2eSpecs.includes(file)) add('e2e', file, 'changed spec')
     // jsdom draws no CSS: only the specs.
-    else if (/^src\/.*\.css$/.test(file)) for (const user of world.cssUsers(change)) source({ file: user, lines: 'all' }, 'css', ['e2e'])
+    else if (/^src\/.*\.css$/.test(file)) for (const user of world.cssUsers(change)) source(user, 'css', ['e2e'])
     else if (SOURCE.test(file)) source(change, 'map')
   }
   for (const test of world.failed.unit) if (world.unitTests.includes(test)) add('unit', test, 'failed lately')
