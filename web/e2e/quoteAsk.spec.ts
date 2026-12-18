@@ -6,6 +6,9 @@ const call = (page: Page, method: string, path: string, body: object) => page.ev
 const answers = (page: Page) => page.getByTestId('answer-window')
 /** Selects a line's words with the mouse, as a person would. */
 async function sweep(page: Page, line: ReturnType<ReturnType<Page['frameLocator']>['locator']>) {
+  // A window still growing to fit its first page would move the words under the pointer.
+  let last = ''
+  await expect.poll(async () => { const now = JSON.stringify(await line.boundingBox()); const same = now === last; last = now; return same }, { intervals: [150] }).toBe(true)
   const at = (await line.boundingBox())!
   await page.mouse.move(at.x + 1, at.y + at.height / 2)
   await page.mouse.down()

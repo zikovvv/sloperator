@@ -5,7 +5,7 @@ import { documentOf } from './documents.ts'
  * Windows are placed in percent of the screen; a screen's window order is its stacking order.
  * Every function returns a new workspace and leaves its argument alone; nothing moves by itself.
  */
-export type WindowKind = 'session' | 'board' | 'artifact' | 'terminal' | 'review' | 'prs' | 'usage' | 'tasks' | 'sessions' | 'worktrees' | 'artifacts' | 'files' | 'browser' | 'document'
+export type WindowKind = 'session' | 'board' | 'artifact' | 'terminal' | 'review' | 'prs' | 'usage' | 'tasks' | 'tickets' | 'sessions' | 'worktrees' | 'artifacts' | 'files' | 'browser' | 'document'
 
 /**
  * What the app and its agents know of each kind of window. A new kind starts with a row here and a
@@ -34,6 +34,7 @@ export const WINDOWS: Record<WindowKind, WindowContract> = {
   prs: { name: 'Pull requests', group: 'Git', shows: null, size: { w: 42, h: 60 }, reads: 'where to look: list_pull_requests', does: 'place it' },
   usage: { name: 'Usage', group: 'Usage', shows: null, size: { w: 42, h: 60 }, reads: 'nothing', does: 'place it' },
   tasks: { name: 'Tasks', group: 'Tasks', shows: null, size: { w: 42, h: 60 }, reads: 'where to look: list_running', does: 'place it' },
+  tickets: { name: 'Tickets', group: 'Tickets', shows: null, size: { w: 34, h: 70 }, reads: 'every session\'s plan (TodoWrite), by workspace', does: 'place it' },
   sessions: { name: 'Sessions', group: 'Sessions', shows: null, launcher: true, size: { w: 30, h: 70 }, reads: 'where to look: list_workspace', does: 'place it' },
   worktrees: { name: 'Worktrees', group: 'Worktrees', shows: null, launcher: true, size: { w: 34, h: 44 }, reads: 'where to look: list_workspace', does: 'place it' },
   artifacts: { name: 'Artifacts', group: 'Artifacts', shows: null, launcher: true, size: { w: 30, h: 50 }, reads: 'where to look: list_workspaces', does: 'place it' },
@@ -307,6 +308,14 @@ export function findWindow(workspace: Workspace, kind: WindowKind, ref: string |
  * Puts a window on a screen, where asked, or where it covers least of what is there. The same thing
  * already on that screen is raised instead of doubled.
  */
+/** Right of a window if it fits, else left of it, at its height; undefined when neither fits. */
+export function besideRect(next: Rect, size: { w: number; h: number }): Rect | undefined {
+  const y = Math.max(0, Math.min(next.y, 100 - size.h))
+  if (next.x + next.w + size.w <= 100) return { x: next.x + next.w, y, ...size }
+  if (next.x - size.w >= 0) return { x: next.x - size.w, y, ...size }
+  return undefined
+}
+
 export function placeWindow(workspace: Workspace, screenID: string, window: { id: string; kind: WindowKind; ref: string | null; url?: string }, rect?: Rect): Workspace {
   const screen = workspace.screens.find((entry) => entry.id === screenID)
   if (!screen) return workspace

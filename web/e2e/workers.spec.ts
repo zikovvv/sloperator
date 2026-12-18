@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, state } from './helpers.ts'
+import { resetState, collectCoverage, open, state, fromDock } from './helpers.ts'
 
 const call = (page: Page, method: string, path: string, body: object) => page.evaluate(async ([method, path, body]) => {
   const reply = await fetch(path as string, { method: method as string, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -50,4 +50,36 @@ test('a session the main one starts is a small status window with its plan and a
   await expect(page.getByTestId('selection-bar').getByRole('button', { name: 'Quote' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Ask in side chat' })).toHaveCount(0)
   expect((await call(page, 'POST', `/api/session/${worker}/side`, { quote: { label: 'a', text: 'b' }, text: 'why?' })).status).toBe(404)
+})
+
+test('a worker\'s decision is a card with buttons in its window; the Tickets window lists every plan; R re-routes an answer', async ({ page }) => {
+  await open(page)
+  await call(page, 'PUT', '/api/settings', { spacesMode: true })
+  await page.reload()
+  const projectID = (await state(page)).projects[0].id
+  const main = await page.evaluate(async (projectID) => (await (await fetch(`/api/project/${projectID}/spaces`)).json()).workspaces[0], projectID)
+  await call(page, 'POST', `/api/workspace/${main.id}/session`, { title: 'Planner', brief: 'TODOS plan it', screenID: main.screens[0].id, by: 'agent' })
+  await call(page, 'POST', `/api/workspace/${main.id}/session`, { title: 'Decider', brief: 'ASK me which way', screenID: main.screens[0].id, by: 'agent' })
+  const decider = page.locator('.spaces-window').filter({ has: page.locator('.spaces-titlebar', { hasText: 'Decider' }) })
+  const card = decider.getByTestId('permission-card')
+  await expect(card.getByText('Continue?')).toBeVisible()
+  await card.getByRole('button', { name: 'Yes' }).click()
+  await card.getByRole('button', { name: 'Answer' }).click()
+  await expect(card).toHaveCount(0)
+
+  // Tickets, from the dock: every session's plan, by workspace.
+  await fromDock(page, 'Tickets')
+  const tickets = page.getByTestId('tickets')
+  await expect(tickets.getByRole('region', { name: 'Planner' }).getByRole('listitem')).toHaveText(['Read the logs', 'Sweep the bots', 'Report back'])
+  await expect(tickets.getByRole('region', { name: 'Planner' }).getByRole('button')).toContainText('1/3')
+
+  // R in an answer window offers the other routes; one picked asks the main session again.
+  const asked = (await call(page, 'POST', `/api/workspace/${main.id}/answer`, { text: 'Why?', screenID: main.screens[0].id, x: 60, y: 5 })).body.artifact.id
+  await call(page, 'PATCH', `/api/artifact/${asked}`, { content: '<h1>Because</h1>' })
+  const answer = page.getByTestId('answer-window')
+  await answer.frameLocator('iframe').locator('h1').click()
+  await answer.frameLocator('iframe').locator('body').press('r')
+  const rerouted = page.waitForRequest((request) => request.url().endsWith('/answer') && request.method() === 'POST')
+  await page.getByRole('menuitem', { name: 'Re-route: new chapter' }).click()
+  expect((await rerouted).postDataJSON()).toEqual({ artifactID: asked, reroute: 'new chapter' })
 })

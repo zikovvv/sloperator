@@ -253,6 +253,15 @@ window's **Transcript**: every session of the project, folded by checkout, each 
 it and each session's running subagents under that (`/api/project/:id/live`, every 3 s while open), the picked one read
 beside the list.
 
+A worker's plan is its ticket list. What it waits on shows in its window as a card with its buttons: a decision it
+asked with `AskUserQuestion` (options, Answer, Decline) or a tool it wants to run (Allow, Always, Deny). The **Tickets**
+app in the dock lists every session's plan in the project, by workspace, with how many are done; a title opens its
+transcript. Workers read `read_asks` for every window and every ask the person made in the workspace.
+
+In an answer window R (not while typing) offers the other routes; one picked sends the last ask again, told how the
+person wants it routed (`reroute` on `POST /api/workspace/:id/answer`). A detour window the main session makes with
+`add_artifact` `beside` lands beside the window asked in, on its screen (`besideRect`).
+
 ## Quotes
 
 Selecting words anywhere that says what it is (`data-quote-label`: a message, a document, an artifact; editors report

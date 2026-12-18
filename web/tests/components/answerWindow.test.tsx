@@ -92,6 +92,26 @@ describe('an answer window', () => {
     expect(lookedVersions('a1')).toBeUndefined()
   })
 
+  it('R re-routes the last ask: the other routes, picked, go to the main session; not while typing or thinking', async () => {
+    answer.mockResolvedValue({})
+    const { rerender } = render(<AnswerWindow artifact={made(['<p>a</p>'], 1, 'edited in place')} onArchive={() => {}} />)
+    const root = screen.getByTestId('answer-window')
+    fireEvent.keyDown(screen.getByPlaceholderText(/Ask about this/), { key: 'r' })
+    fireEvent.keyDown(root, { key: 'r', metaKey: true })
+    expect(screen.queryByRole('menu')).toBeNull()
+    act(() => { window.dispatchEvent(new MessageEvent('message', { data: { sloperator: 'key', key: 'R' }, source: (document.querySelector('iframe') as HTMLIFrameElement).contentWindow })) })
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Re-route: new chapter', 'Re-route: new window', 'Re-route: sent to a sub-session'])
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Re-route: new window' })) })
+    expect(answer).toHaveBeenCalledWith('ws', { artifactID: 'a1', reroute: 'new window' })
+    answer.mockRejectedValue(new Error('gone'))
+    fireEvent.keyDown(root, { key: 'r' })
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Re-route: new chapter' })) })
+    expect(reportError).toHaveBeenCalled()
+    rerender(<AnswerWindow artifact={made(['<p>a</p>'], 2)} onArchive={() => {}} />)   // thinking: nothing to re-route yet
+    fireEvent.keyDown(screen.getByTestId('answer-window'), { key: 'r' })
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
   it('a right-click in the page opens our own menu: copy, ask about it, versions, the diff, archive', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.assign(navigator, { clipboard: { writeText } })

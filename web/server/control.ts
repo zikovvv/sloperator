@@ -825,6 +825,7 @@ CONTROL_OPERATIONS.push(
       worktree: WORKTREE, every: NUMBER('Seconds between runs while it is on screen; 0 for only when asked. 60 by default with a command; without one, only when asked.'),
       view: { type: 'string', enum: ['auto', 'table', 'chart', 'number', 'text', 'markdown', 'html'] }, content: text('Markdown or html, for an artifact without a command.'),
       watcher: text('"me", or a session that refreshes it when asked.'), screen: SCREEN,
+      beside: text('An artifact id: the new window goes beside that artifact\'s window, on its screen (a detour beside the answer it came from).'),
     } },
     run: async (args, context) => {
       const space = spaceOf(context, args.workspace)
@@ -836,7 +837,7 @@ CONTROL_OPERATIONS.push(
         ...(args.every !== undefined ? { every: args.every } : {}), ...(given(args.view) ? { view: given(args.view) } : {}),
         ...(args.content !== undefined ? { content: String(args.content) } : {}),
         ...(watcher ? { watcherID: watcher.toLowerCase() === 'me' ? within.session(undefined).id : within.session(watcher).id } : {}),
-        screenID: screenOf(context, space, args.screen).id,
+        screenID: screenOf(context, space, args.screen).id, ...(given(args.beside) ? { besideID: artifactOf(context, given(args.beside)).id } : {}),
       }
       const { artifact } = await context.call('POST', `/api/workspace/${space.id}/artifact`, body)
       return describeArtifact(artifact)
@@ -860,6 +861,23 @@ CONTROL_OPERATIONS.push(
       if (args.every !== undefined) body.every = args.every
       const { artifact: changed } = await context.call('PATCH', `/api/artifact/${artifact.id}`, body)
       return describeArtifact(changed)
+    },
+  },
+  {
+    name: 'read_asks',
+    readOnly: true,
+    description: 'The window index and the person\'s own words: every window of a workspace that was asked in, in the order asked, with each ask (and the words it quoted), '
+      + 'where it went (route), and its version count; plus the workspace\'s other artifacts by title. Read it before working on any window, so you know what the person asked everywhere.',
+    inputSchema: { type: 'object', properties: { workspace: SPACE } },
+    run: async (args, context) => {
+      const space = spaceOf(context, args.workspace)
+      const { artifacts } = await context.call('GET', `/api/project/${space.projectID}/spaces`) as { artifacts: Artifact[] }
+      const here = artifacts.filter((artifact) => artifact.workspaceID === space.id)
+      const asks = here.flatMap((artifact) => (artifact.asks ?? []).map((ask) => ({ at: ask.at, window: artifact.id, title: artifact.title, said: ask.text, ...(ask.quote ? { quoted: ask.quote } : {}) })))
+      return {
+        asks: asks.sort((a, b) => a.at - b.at).map(({ at, ...ask }) => ({ at: new Date(at).toISOString(), ...ask })),
+        windows: here.map((artifact) => ({ id: artifact.id, title: artifact.title, ...(artifact.route ? { route: artifact.route } : {}), versions: artifact.versions?.length ?? 0, ...(artifact.command ? { command: artifact.command } : {}) })),
+      }
     },
   },
   {

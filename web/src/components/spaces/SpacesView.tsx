@@ -15,7 +15,7 @@ import { compose } from '../../lib/compose.ts'
 import { endWalk, left, leftAt, stepBack, visited } from '../../lib/visits.ts'
 import { BriefCard } from './Brief.tsx'
 import { SessionsPanel } from './SessionsPanel.tsx'
-import { WorkerWindow } from './WorkerWindow.tsx'
+import { Tickets, WorkerWindow } from './WorkerWindow.tsx'
 import { AnswerWindow, AskBox, AskField, QUOTE_TYPE } from './AnswerWindow.tsx'
 import { ANSWER_SIZE, asksHere, grownRect } from '../../../shared/answers.ts'
 import { readStored, writeStored } from '../../lib/resizable.ts'
@@ -68,7 +68,7 @@ const APPS: Array<[string, string, string]> = [
   ['sessions', 'Sessions', 'Every session of the project: click one to put it on this screen'], ['terminal', 'Terminal', 'A terminal in the checkout of the window in front'],
   ['worktrees', 'Worktrees', 'Every checkout: its review, terminal and files'], ['git', 'Git', 'Branches and pull requests'], ['artifacts', 'Artifacts', 'The live artifacts of this workspace'],
   ['board', 'Board', 'The board of this workspace'], ['files', 'Files', 'The files of the checkout of the window in front'], ['browser', 'Browser', 'A web page in a window'],
-  ['usage', 'Usage', 'What has been spent'], ['tasks', 'Tasks', 'What runs in the background'], ['settings', 'Settings', 'Settings, and the switch back to Classic or Map'],
+  ['usage', 'Usage', 'What has been spent'], ['tasks', 'Tasks', 'What runs in the background'], ['tickets', 'Tickets', 'Every session\'s plan, by workspace'], ['settings', 'Settings', 'Settings, and the switch back to Classic or Map'],
 ]
 const CREATES: Array<[string, string]> = [['session', 'New session'], ['terminal', 'New terminal'], ['browser', 'New browser window'], ['artifact', 'New artifact']]
 /** Clicks on one kind this close together walk back through its windows; later, they start again at the last one used. */
@@ -541,6 +541,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
             <AskField placeholder={`Ask about ${path.split('/').at(-1)}… Enter sends`} onSend={ask} />
           </div>) : <Gone what="This worktree" />
       }
+      case 'tickets': return <Tickets sessions={projectSessions} workspaces={workspaces} onShow={(id) => setReading(id)} />
       case 'browser': return <Browser url={window.url ?? ''} onBrowse={(url) => void op({ op: 'browse', id: window.id, url })} />
       default: return <div className="h-full overflow-auto" data-scroll><Tasks onOpenSession={(id) => place('session', id)} onStopSession={(id) => void api.stop(id).catch(reportError)} /></div>
     }

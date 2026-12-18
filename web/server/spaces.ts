@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { ServerEvent, Session, Worktree } from '../shared/types.ts'
 import {
-  addScreen, fillScreen, browseWindow, pageAddress, ARTIFACT_VIEWS, boardText, moveCard, moveScreen, moveWindowToScreen, newWorkspace, NEW_WORKSPACE_TITLE, orderWindows, placeWindow, pruneWorkspace,
+  addScreen, besideRect, WINDOWS, fillScreen, browseWindow, pageAddress, ARTIFACT_VIEWS, boardText, moveCard, moveScreen, moveWindowToScreen, newWorkspace, NEW_WORKSPACE_TITLE, orderWindows, placeWindow, pruneWorkspace,
   raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, reviewOf, setCard, setWindowRect, showInReview, WINDOW_KINDS, WORKSPACE_COLORS,
   type Artifact, type ArtifactRun, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
 } from '../shared/spaces.ts'
@@ -416,8 +416,9 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     const asked = request.body.artifactID ? artifactOf(request.body.artifactID) : null
     if (request.body.artifactID && asked?.workspaceID !== workspace.id) return fail(response, 404, 'No such answer window in this workspace.')
     const at = Date.now()
-    // Retried: the last ask again, as if asked now, for a turn that failed.
-    const again = request.body.retry === true ? asked?.asks?.at(-1) : undefined
+    // Retried: the last ask again, as if asked now, for a turn that failed. Re-routed: the same, answered another way.
+    const reroute = typeof request.body.reroute === 'string' ? text(request.body.reroute).slice(0, ROUTE_MAX) : ''
+    const again = request.body.retry === true || reroute ? asked?.asks?.at(-1) : undefined
     const said = again?.text ?? text(request.body.text)
     if (!said) return fail(response, 400, 'Ask something.')
     const quote = again ? again.quote ?? '' : text(request.body.quote).slice(0, QUOTE_MAX)
@@ -444,7 +445,8 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     }
     // The main session routes and stays where it is: made here, it gets no window.
     const { session } = await managerOf(workspaceOf(workspace.id)!, false)
-    await deps.call('POST', `/api/session/${session.id}/send`, { text: askMessage(artifact, said, !!asked && (!again || asked.asks!.length > 1), quote) })
+    const told = askMessage(artifact, said, !!asked && (!again || asked.asks!.length > 1), quote)
+    await deps.call('POST', `/api/session/${session.id}/send`, { text: reroute ? `${told}\n\n(Re-routed by the person: answer it as "${reroute}" instead of "${asked!.route ?? 'new window'}", and set the route to match.)` : told })
     response.json({ artifact, sessionID: session.id })
   }))
 
@@ -568,7 +570,12 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
         every: fields.command ? 60 : 0, view: 'auto', watcherID: null, content: '', updatedAt: Date.now(), last: null, history: [], ...fields,
       }
       state.artifacts.push(artifact)
-      const next = commit(placeOn(workspace, request.body.screenID, 'artifact', artifact.id))
+      // Beside the window of another artifact (a detour beside the answer it came from), on that one's screen.
+      const near = typeof request.body.besideID === 'string'
+        ? workspace.screens.flatMap((screen) => screen.windows.filter((window) => window.ref === request.body.besideID).map((window) => ({ screen, window })))[0] : undefined
+      const next = commit(near
+        ? placeWindow(workspace, near.screen.id, { id: crypto.randomUUID(), kind: 'artifact', ref: artifact.id }, besideRect(near.window, WINDOWS.artifact.size))
+        : placeOn(workspace, request.body.screenID, 'artifact', artifact.id))
       deps.broadcast({ type: 'artifact', artifact })
       response.json({ artifact, workspace: next })
     } catch (error) {

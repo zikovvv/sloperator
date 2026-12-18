@@ -451,6 +451,8 @@ describe('what a workspace session is told', () => {
     expect(WINDOWS_ONLY).toContain('an answer window, a ticket list, or a decision card with buttons. Text written only here is never seen.')
     expect(WINDOWS_ONLY).toContain('an audit log and nothing more: one terse line per step with its rough reason')
     expect(WINDOWS_ONLY).toContain('No prose, no summaries, no tables, no closing remarks.')
+    expect(WINDOWS_ONLY).toContain('A decision only the person can make is a decision card: ask it with AskUserQuestion, two to four options')
+    expect(WINDOWS_ONLY).toContain('Your plan is your ticket list: keep it current with TodoWrite')
     expect(ROUTER_ONLY).toContain('never do heavy work yourself: you route, make small window edits, and hand everything else to sub-sessions or throwaway subagents')
   })
 })

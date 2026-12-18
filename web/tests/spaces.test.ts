@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  addScreen, boardText, clampRect, findWindow, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow, pruneWorkspace, raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, setCard, setWindowRect, type Workspace, resizeRect, fillScreen, exposeLayout,
+  addScreen, besideRect, boardText, clampRect, findWindow, moveCard, moveScreen, moveWindowToScreen, newWorkspace, orderWindows, placeWindow, pruneWorkspace, raiseWindow, removeCard, removeScreen, removeWindow, renameScreen, setCard, setWindowRect, type Workspace, resizeRect, fillScreen, exposeLayout,
   LAUNCHERS, reviewName, reviewOf, reviewRef, reviewTarget, showInReview, WINDOW_KINDS, WINDOWS, windowStatus, type Artifact, type SpaceWindow,
 } from '../shared/spaces.ts'
 
@@ -14,6 +14,14 @@ describe('a new workspace', () => {
     expect(workspace).toMatchObject({ id: 'w1', projectID: 'p1', title: 'GPU training', managerID: null, cards: [], createdAt: 100 })
     expect(workspace.screens).toEqual([{ id: screen1, title: 'Screen 1', windows: [{ id: 'w1:board', kind: 'board', ref: 'w1', x: 2, y: 3, w: 56, h: 60 }] }])
   })
+})
+
+describe('beside a window', () => {
+  it.each([
+    ['right of it when that fits', { x: 10, y: 20, w: 30, h: 30 }, { x: 40, y: 20, w: 40, h: 44 }],
+    ['left of it when only that fits', { x: 50, y: 70, w: 30, h: 30 }, { x: 10, y: 56, w: 40, h: 44 }],
+    ['nowhere when neither fits', { x: 20, y: 0, w: 60, h: 30 }, undefined],
+  ])('%s', (_name, next, expected) => expect(besideRect(next, { w: 40, h: 44 })).toEqual(expected))
 })
 
 describe('rects', () => {

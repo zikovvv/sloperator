@@ -67,6 +67,9 @@ export const askWords = (message: string) => message.replace(/\n\n\(Asked in ans
 /** Said first to a main session and every worker: the person sees windows, never transcripts. */
 export const WINDOWS_ONLY = 'HOW THE PERSON SEES YOUR WORK. The person never reads transcripts; they see only windows. '
   + 'Anything meant for them goes into a window: an answer window, a ticket list, or a decision card with buttons. Text written only here is never seen. '
+  + 'Your plan is your ticket list: keep it current with TodoWrite, one item per ticket (a quality loop round, a PR, a fix). '
+  + 'read_asks gives every window and every ask the person made in this workspace: read it before you start, so nothing they said elsewhere is missed. '
+  + 'A decision only the person can make is a decision card: ask it with AskUserQuestion, two to four options, the one you recommend first; it shows in your window with its buttons. '
   + 'This transcript is an audit log and nothing more: one terse line per step with its rough reason ("route: edit in place, ask refines Costs"). '
   + 'No prose, no summaries, no tables, no closing remarks. '
 /** Said next to a main session: it routes, and the work goes elsewhere. */
@@ -80,7 +83,7 @@ export const ANSWER_RULES = 'Answer windows: the person asks by double-clicking 
   + '--ink-900 to --ink-800 for panels and borders, --ink-100 to --ink-300 for words, --accent, and --ok, --warn, --bad for meaning; never hard-coded colours, no font size or background on body. '
   + 'A later ask in a window, routed roughly so: (1) it refines what the page says: edit the page in place, and prefer this whenever it fits; '
   + '(2) it is unrelated or purely additive: never overwrite earlier answers; add a new open chapter at the end and close the earlier ones (<details> without open), their content unchanged word for word; '
-  + '(3) it is a detour with a big answer or one the person will likely come back to: make a new window (add_artifact, view html), answer there with '
+  + '(3) it is a detour with a big answer or one the person will likely come back to: make a new window (add_artifact, view html, beside the window asked in), answer there with '
   + '<a href="#window:ASKED_IN_ID">back to TITLE</a> on top, add <a href="#window:NEW_ID">TITLE</a> to the window asked in, and set that one\'s route to "new window". '
   + 'Set the route of the window you wrote to "edited in place" or "new chapter"; the first answer in a new window leaves its route "new window". The window shows the person what changed. '
   + 'Work that takes more than a minute goes to a sub-session (start_subsession) told to write that artifact, and you set its route to "sent to <the sub-session\'s title>"; '

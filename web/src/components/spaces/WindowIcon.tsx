@@ -25,6 +25,7 @@ const KINDS: Record<WindowKind | 'worker' | 'manager' | 'watcher' | 'git' | 'set
   git: { color: '#56b6c2', name: 'Git', draw: <><circle cx="6" cy="5" r="2.300" /><circle cx="6" cy="19" r="2.300" /><circle cx="18" cy="19" r="2.300" /><path d="M6 7.300v9.400M18 16.700V10a4 4 0 0 0-4-4h-3l2.500-2.500M11 6l2.500 2.500" /></> },
   settings: { color: '#9aa7b8', name: 'Settings', draw: <><circle cx="12" cy="12" r="3" /><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3M5.300 5.300l2.100 2.100M16.600 16.600l2.100 2.100M5.300 18.700l2.100-2.100M16.600 7.400l2.100-2.100" /></> },
   tasks: { color: '#9aa7b8', name: 'Tasks', draw: <path d="M3.500 6l1.500 1.500L8 4.500M3.500 12.500L5 14l3-3M3.500 19L5 20.500l3-3M11 6h10M11 12.500h10M11 19h10" /> },
+  tickets: { color: '#d4a85a', name: 'Tickets', draw: <path d="M4 5h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4zM9 9h6M9 13h4" /> },
 }
 
 export const WindowIcon = memo(function WindowIcon({ kind, status = 'idle', size = 16 }: { kind: string; status?: WindowStatus; size?: number }) {

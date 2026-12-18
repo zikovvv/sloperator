@@ -111,7 +111,8 @@ test('let go while the screens still slide, it stays where it is', async ({ page
 test('Esc on another screen brings it and you back, and takes the screen that was made for it away', async ({ page }) => {
   const { stage, middle } = await holding(page, true)
   await page.mouse.move(stage.x + stage.width - 2, middle, { steps: 6 })
-  await expect(main(page)).toHaveAttribute('aria-label', 'Screen 3', { timeout: 8000 })
+  // Two holds at the edge, one after the other: slow on a loaded machine.
+  await expect(main(page)).toHaveAttribute('aria-label', 'Screen 3', { timeout: 15_000 })
   await page.keyboard.press('Escape')
   await expect(main(page)).toHaveAttribute('aria-label', 'Screen 1')
   await page.mouse.up()

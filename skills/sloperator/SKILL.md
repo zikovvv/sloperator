@@ -53,6 +53,7 @@ test copy instead. Never start, restart, rebuild or reinstall the app yourself.
 | `read_window` | What any window shows: the end of a chat, the board, an artifact, the files a review has; a terminal's output asks the person first |
 | `create_workspace`, `place_window` | A new workspace, with its manager session; put a session, artifact, board, review, terminal, markdown document or tab on a screen (or a new screen). A document follows its file, so write the file and it updates |
 | `add_artifact`, `update_artifact`, `remove_artifact` | Live artifacts: a shell command the app re-runs while it is on screen, or content an agent keeps written; `route` on an answer window says where its last ask went |
+| `read_asks` | Every window asked in and every ask the person made in a workspace, in order: read it before working on any window |
 | `start_subsession` | A worker session in the workspace, on a card, in a checkout or a new worktree |
 | `get_settings`, `update_settings` | Read the settings; switch Classic, Map or Spaces, turn visual answers on or off |
 | `notify` | Tell the person something now: a toast, a dot on your window, a line in their notifications that leads to you. The end of your turn and your questions do that by themselves |

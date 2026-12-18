@@ -90,6 +90,9 @@ describe('asking from the screen', () => {
     const after = await spaces(workspace.projectID)
     expect(after.workspaces[0].screens[0].windows.find((window) => window.ref === answer.id)).toMatchObject({ kind: 'artifact', x: 30, y: 84, w: 26, h: 16 })
     expect((await transcript(workspace.managerID!)).some((item) => item.role === 'user' && item.text.startsWith(`Why does the switcher lag?\n\n(Asked in answer window ${answer.id}`))).toBe(true)
+    // A detour made beside it lands beside it, on its screen.
+    const detour = await run('add_artifact', { title: 'Detour', view: 'html', content: '<p>Elsewhere.</p>', beside: answer.id }) as { id: string }
+    expect((await spaces(workspace.projectID)).workspaces[0].screens[0].windows.find((window) => window.ref === detour.id)).toMatchObject({ x: 56, y: 56, w: 40, h: 44 })
 
     // Its first answer made it: "edited in place" there keeps "new window".
     await run('update_artifact', { artifact: answer.id, route: 'edited in place' })
@@ -103,6 +106,16 @@ describe('asking from the screen', () => {
     // Asked again in it: edited in place, nothing new on the screen.
     const again = (await json(await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'how slow?', quote: ' The reload. ', artifactID: answer.id }))).artifact
     expect(again).toMatchObject({ route: 'edited in place', asks: [{ text: 'Why does the switcher lag?' }, { text: 'how slow?', quote: 'The reload.' }] })
+    // R in the window: the last ask again, told how the person wants it routed instead.
+    await run('update_artifact', { artifact: answer.id, content: '<p>The reload, 41 ms.</p>' })
+    const rerouted = (await json(await h.post(`/api/workspace/${workspace.id}/answer`, { reroute: 'new window', artifactID: answer.id }))).artifact as Artifact
+    expect(rerouted.asks!.at(-1)).toMatchObject({ text: 'how slow?', quote: 'The reload.' })
+    expect((await transcript(workspace.managerID!)).findLast((item) => item.role === 'user')!.text).toMatch(/^> The reload\.\n\nhow slow\?[\s\S]*\(Re-routed by the person: answer it as "new window" instead of "edited in place", and set the route to match\.\)$/)
+    // Every worker can read what the person asked, everywhere in the workspace, and the windows asked in.
+    const index = await run('read_asks', {}) as { asks: Array<{ window: string; said: string; quoted?: string }>; windows: Array<{ id: string; route?: string; versions: number }> }
+    expect(index.asks.filter((ask) => ask.window === answer.id)).toMatchObject([{ said: 'Why does the switcher lag?' }, { said: 'how slow?', quoted: 'The reload.' }])
+    expect(index.windows.find((window) => window.id === answer.id)).toMatchObject({ route: 'edited in place', versions: 2 })
+    expect(index.windows.find((window) => window.id === detour.id)).toEqual({ id: detour.id, title: 'Detour', versions: 0 })
     expect(again.asks[0].quote).toBeUndefined()
     expect((await transcript(workspace.managerID!)).some((item) => item.text.startsWith('> The reload.\n\nhow slow?'))).toBe(true)
     expect((await spaces(workspace.projectID)).workspaces[0].screens[0].windows.filter((window) => window.ref === answer.id)).toHaveLength(1)

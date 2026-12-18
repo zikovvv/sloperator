@@ -782,9 +782,9 @@ describe('Spaces', () => {
     const { calls, handlers, view, props, SpacesView } = await mount({ storeWorkspaces: [one(win('b', 'board', 'ws')), second] })
     expect(dock().getByRole('button', { name: 'Board' }).dataset.open).toBe('true')
     expect(dock().getByRole('button', { name: 'Usage' }).dataset.open).toBeUndefined()
-    for (const name of ['Board', 'Sessions', 'Worktrees', 'Artifacts', 'Git', 'Usage', 'Tasks', 'Terminal', 'Files']) tap(name)
+    for (const name of ['Board', 'Sessions', 'Worktrees', 'Artifacts', 'Git', 'Usage', 'Tasks', 'Tickets', 'Terminal', 'Files']) tap(name)
     expect(ops(calls)).toEqual([
-      ['board', 'ws'], ['sessions', null], ['worktrees', null], ['artifacts', null], ['prs', null], ['usage', null], ['tasks', null], ['terminal', 'w'], ['files', 'w'],
+      ['board', 'ws'], ['sessions', null], ['worktrees', null], ['artifacts', null], ['prs', null], ['usage', null], ['tasks', null], ['tickets', null], ['terminal', 'w'], ['files', 'w'],
     ].map(([kind, ref]) => ({ op: 'place', kind, ref, screenID: 'sc1' })))
     tap('Settings')
     expect(handlers.onSettings).toHaveBeenCalled()
@@ -817,9 +817,14 @@ describe('Spaces', () => {
   it('a session the main one started is a small status window: its state, its plan, an ask to it; transcripts only in the Sessions panel', async () => {
     const plan = { id: 'td', role: 'tool', text: '', toolName: 'TodoWrite', timestamp: 2, toolInput: { todos: [{ content: 'Read the logs', status: 'completed' }, { content: 'Sweep', status: 'in_progress' }, { content: 'Report' }, { status: 'odd' }] } }
     const own = workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('wk', 'session', 's1'), win('wk2', 'session', 's2'), win('wk3', 'session', 's3')] }] })
+    const question = (id: string, status: string) => ({ id, role: 'system', text: '', timestamp: 3, permission: { id: `p-${id}`, toolName: 'AskUserQuestion', status,
+      input: { questions: [{ question: 'Ship it now or after the review?', options: [{ label: 'Now' }, { label: 'After the review' }] }] } } })
+    const decided = question('q0', 'allowed'), deciding = question('q1', 'pending')
     const { calls } = await mount({ asking: new Set(['s3']) }, {
       spaces: async () => ({ workspaces: [own, second], artifacts: [] }),
-      transcriptEnd: async (id: string) => (id === 's1' ? [{ id: 'a', role: 'assistant', text: 'Starting.', timestamp: 1 }, plan] : id === 's2' ? [{ id: 'b', role: 'assistant', text: 'All swept.\nMore detail', timestamp: 1 }] : []),
+      transcriptEnd: async (id: string) => (id === 's1' ? [{ id: 'a', role: 'assistant', text: 'Starting.', timestamp: 1 }, plan] : id === 's2' ? [{ id: 'b', role: 'assistant', text: 'All swept.\nMore detail', timestamp: 1 }]
+        : id === 's3' ? [decided, deciding] : []),
+      answerPermission: async () => ({}),
       live: async () => ({ sessions: { s1: { running: true, background: [], tool: null, subagents: [{ id: 'g1', description: 'Scan the logs', startedAt: 1 }] } } }),
     })
     const status = (id: string) => within(screen.getAllByTestId('window').find((element) => element.dataset.id === id)!)
@@ -828,6 +833,12 @@ describe('Spaces', () => {
     expect([status('wk').getByRole('status').textContent, status('wk2').getByRole('status').textContent, status('wk3').getByRole('status').textContent]).toEqual(['done', 'working', 'waiting for you'])
     await waitFor(() => expect(status('wk2').getByText('All swept.')).toBeTruthy())
     expect(status('wk3').getByText('No plan yet.')).toBeTruthy()
+    // What it waits on is a decision card with its buttons, in its own window; answered ones are not shown.
+    await waitFor(() => expect(status('wk3').getAllByTestId('permission-card')).toHaveLength(1))
+    fireEvent.click(status('wk3').getByRole('button', { name: 'After the review' }))
+    fireEvent.click(status('wk3').getByRole('button', { name: 'Answer' }))
+    await waitFor(() => expect(calls.find(([name]) => name === 'answerPermission')![1]).toEqual(['p-q1', { behavior: 'allow', answers: { 'Ship it now or after the review?': 'After the review' } }]))
+    expect(status('wk').queryByTestId('permission-card')).toBeNull()
     expect(screen.queryByTestId('chat')).toBeNull()   // no transcript on the screens
     const ask = status('wk').getByPlaceholderText('Ask Sweeper…')
     fireEvent.change(ask, { target: { value: 'how far?' } })
@@ -847,6 +858,21 @@ describe('Spaces', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Sessions · / }))
     expect(within(screen.getByTestId('sessions-panel')).getByText('Pick a session to read it.')).toBeTruthy()
     fireEvent.click(within(screen.getByTestId('sessions-panel')).getByRole('button', { name: /Loose/ }))
+    expect(within(screen.getByTestId('sessions-panel')).getByTestId('chat').textContent).toContain('Loose')
+  })
+
+  it('the Tickets window: every session\'s plan in the project, by workspace', async () => {
+    const plan = { id: 'td', role: 'tool', text: '', toolName: 'TodoWrite', timestamp: 2, toolInput: { todos: [{ content: 'Read the logs', status: 'completed' }, { content: 'Sweep', status: 'in_progress' }, { content: 'Report' }, { status: 'odd' }] } }
+    // Every session's tickets in one window, by workspace; one without a plan is left out; a title opens its transcript.
+    await mount({}, {
+      spaces: async () => ({ workspaces: [workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('tk', 'tickets', null)] }] }), second], artifacts: [] }),
+      transcriptEnd: async (id: string) => (id === 's1' || id === 's3' ? [plan] : []), live: async () => ({ sessions: {} }),
+    })
+    const tickets = within(await screen.findByTestId('tickets'))
+    await waitFor(() => expect(tickets.getAllByRole('region').map((row) => row.getAttribute('aria-label'))).toEqual(['Sweeper', 'Loose']))
+    expect(tickets.getAllByRole('heading').map((heading) => heading.textContent)).toEqual(['Main', 'Infra', 'Not in a workspace'])
+    expect(tickets.getByRole('button', { name: /Sweeper/ }).textContent).toBe('Sweeper1/4')
+    fireEvent.click(tickets.getByRole('button', { name: /Loose/ }))
     expect(within(screen.getByTestId('sessions-panel')).getByTestId('chat').textContent).toContain('Loose')
   })
 

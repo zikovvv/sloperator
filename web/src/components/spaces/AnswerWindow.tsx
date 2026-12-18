@@ -50,7 +50,7 @@ document.addEventListener('contextmenu', (event) => {
   parent.postMessage({ sloperator: 'menu', x: event.clientX, y: event.clientY, text: selected || (block ? block.textContent.replace(/\\s+/g, ' ').trim() : '') }, '*')
 })
 document.addEventListener('keydown', (event) => {
-  if (['[', ']', 'Escape'].includes(event.key) && !event.altKey && !event.metaKey) parent.postMessage({ sloperator: 'key', key: event.key }, '*')
+  if (['[', ']', 'Escape', 'r', 'R'].includes(event.key) && !event.altKey && !event.metaKey && !event.ctrlKey && !event.target.closest('input,textarea,[contenteditable]')) parent.postMessage({ sloperator: 'key', key: event.key }, '*')
   if ((event.key === 'n' || event.key === 'N') && !event.altKey && !event.metaKey && !event.ctrlKey && !event.target.closest('input,textarea,[contenteditable]')) go(event.shiftKey ? -1 : 1)
 })
 // What changed, down the right edge: a map of the page with green and red ticks, the part on screen as a box to drag.
@@ -152,6 +152,9 @@ export function AskBox({ x, y, quote, onSend, onClose }: { x: number; y: number;
 
 type Asked = { text: string; quote?: string }
 
+/** Where the last ask can be sent again, by R. */
+export const REROUTES = ['edited in place', 'new chapter', 'new window', 'sent to a sub-session']
+
 const QUOTE_BOX = 300
 /** Under the selection, kept inside the window. */
 function quoteBoxAt(picked: { x: number; y: number }, frame: HTMLIFrameElement) {
@@ -175,6 +178,7 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen }: {
   const [queued, setQueued] = useState<Asked[]>([])
   const [timeline, setTimeline] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number; text: string } | null>(null)
+  const [rerouting, setRerouting] = useState(false)
   const frame = useRef<HTMLIFrameElement>(null)
   // What the person had seen when they came: the diff is against that until they ask again.
   const base = useRef(seenVersions(artifact.id) ?? count)
@@ -223,6 +227,7 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen }: {
   }
   const key = (name: string) => {
     if (name === '[' || name === ']') step(name === ']' ? 1 : -1)
+    else if (name === 'r' || name === 'R') { if (count && !busy) setRerouting(true) }
     else if (picked) setPicked(null)
     else onArchive()
   }
@@ -249,7 +254,7 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen }: {
   }
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if ((event.target as HTMLElement).closest('textarea')) return
-    if (!['[', ']', 'Escape'].includes(event.key)) return
+    if (!['[', ']', 'Escape', 'r', 'R'].includes(event.key) || event.metaKey || event.ctrlKey || event.altKey) return
     event.preventDefault()
     event.stopPropagation()
     key(event.key)
@@ -308,6 +313,11 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen }: {
           </div>)}
       </div>
       <AskField placeholder="Ask about this… Enter sends, ⌘Enter queues" onQueue={(text) => setQueued((list) => [...list, { text }])} onSend={(text) => send({ text })} />
+      {rerouting && (() => {
+        const box = frame.current!.getBoundingClientRect()
+        const reroute = (route: string) => void api.answer(artifact.workspaceID, { artifactID: artifact.id, reroute: route }).catch(reportError)
+        return <ContextMenu x={box.left + 24} y={box.top + 24} onClose={() => setRerouting(false)} items={REROUTES.filter((route) => route !== artifact.route).map((route) => ({ label: `Re-route: ${route}`, run: () => reroute(route) }))} />
+      })()}
       {menu && (() => {
         const box = frame.current!.getBoundingClientRect()
         const items: MenuItem[] = [

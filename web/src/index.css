@@ -561,6 +561,12 @@ em[data-status] { color: var(--status); }
 .sessions-agent { @apply truncate py-0.5 pr-2 text-[11px] text-ink-400; }
 .sessions-transcript { @apply min-w-0 flex-1; }
 .worker-window { @apply flex h-full flex-col text-[13px]; }
+.tickets { @apply h-full overflow-auto p-2 text-[12px]; }
+.tickets h3 { @apply px-1 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-ink-400; }
+.tickets-session { @apply mb-2 rounded-lg border border-lift/10 bg-ink-900/60; }
+.tickets-head { @apply flex w-full items-center gap-2 px-2 pt-1.5 text-left text-ink-100 hover:text-accent; }
+.tickets-head small { @apply text-[10px] text-ink-400; }
+.worker-decision { @apply mx-2 mb-2 max-h-[60%] overflow-auto; }
 .worker-head { @apply flex items-center gap-2 px-2.5 pt-2; }
 .worker-status { @apply rounded-full border border-lift/10 px-2 py-0.5 text-[11px] text-ink-300; }
 .worker-status[data-status="working"] { @apply text-accent; animation: pulse-dot 1.6s ease-in-out infinite; }
