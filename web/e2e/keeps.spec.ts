@@ -74,8 +74,9 @@ test('the global manager opens from ⌘K in Spaces and in one click from Classic
   await full.getByPlaceholder(/Message the agent/).fill('hello'); await full.getByPlaceholder(/Message the agent/).press('Enter')
   await expect(full.locator('p').filter({ hasText: /^FAKE-REPLY/ })).toBeVisible()
   await page.getByRole('button', { name: 'Back to the workspace' }).click()
-  await page.getByRole('button', { name: 'Projects' }).click()
-  await expect(page.getByRole('menuitemradio')).toHaveCount(1)
+  await page.getByRole('button', { name: /^Project / }).click()
+  await expect(page.getByTestId('all-screens').locator('.switch-project')).toHaveCount(1)   // the app's own folder is not one of them
+  await page.keyboard.press('Escape')
   await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ spacesMode: false }) }) })
   await page.reload()
   await expect(page.getByTestId('titlebar')).toBeVisible()
@@ -112,7 +113,7 @@ test('Claude Code conversations of the project come into the workspace from the 
 
 test('Spaces after a reload: the screen, the overview, a half-typed question, and the full view that was open', async ({ page }) => {
   await intoSpaces(page)
-  await page.getByRole('button', { name: 'Screens' }).click()
+  await page.getByRole('button', { name: /^Screen / }).click()
   await page.getByTestId('all-screens').getByRole('button', { name: '+ New screen' }).click()
   await expect(page.getByTestId('screen-thumb')).toHaveCount(2)
   await page.reload()

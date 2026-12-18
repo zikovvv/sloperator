@@ -347,23 +347,24 @@ describe('the artifact dialog', () => {
 })
 
 describe('overviews', () => {
-  it('all screens: go to one, move a window, reorder and rename screens, add one, remove one', async () => {
+  it('the screens of the workspace in view: go to one, move a window, reorder and rename screens, add one, remove one', async () => {
     mockAPI()
-    const { AllScreens } = await import('../../src/components/spaces/Overviews.tsx')
+    const { ScreenRow } = await import('../../src/components/spaces/Overviews.tsx')
     const workspace = workspaceOf({ screens: [
       { id: 'sc1', title: 'Screen 1', windows: [{ id: 'win', kind: 'board', ref: 'ws', x: 1, y: 1, w: 50, h: 50 }] },
       { id: 'sc2', title: 'Runs', windows: [{ id: 'big', kind: 'usage', ref: null, x: 1, y: 1, w: 50, h: 50, full: true }] },
     ] })
-    const handlers = { kindOf: () => 'board', leaving: false, onGone: vi.fn(), onGo: vi.fn(), onMoveWindow: vi.fn(), onAddScreen: vi.fn(), onRename: vi.fn(), onRemove: vi.fn(), onMoveScreen: vi.fn() }
+    const handlers = { kindOf: () => 'board', picked: 1, onGo: vi.fn(), onMoveWindow: vi.fn(), onAddScreen: vi.fn(), onRename: vi.fn(), onRemove: vi.fn(), onMoveScreen: vi.fn() }
     const stage = document.body.appendChild(Object.assign(document.createElement('div'), { }))
     stage.dataset.testid = 'screen'
     Object.defineProperties(stage, { clientWidth: { value: 1000 }, clientHeight: { value: 500 } })
-    const { rerender } = render(<AllScreens workspace={workspace} current={0} titleOf={() => 'Board'} statusOf={() => 'asks'} liveOf={() => null} {...handlers} />)
+    const { rerender } = render(<ScreenRow workspace={workspace} current={0} titleOf={() => 'Board'} statusOf={() => 'asks'} liveOf={() => null} {...handlers} />)
     expect(screen.getAllByTitle('Board, needs you')).toHaveLength(2)
     const [first, second] = screen.getAllByTestId('screen-thumb')
     expect(first.parentElement!.style.getPropertyValue('--screen-shape')).toBe('2')   // a thumbnail has the screen's own shape
     stage.remove()
     expect(first.className).toContain('spaces-thumb-current')
+    expect(second.dataset.picked).toBe('true')   // where the keys are
     expect(within(first).getByText('1 window')).toBeTruthy()
     expect(within(second).getByText('1 window')).toBeTruthy()
     expect((within(second).getByTestId('window-chip') as HTMLElement).style.inset).toBe('0px')   // one that fills its screen fills its picture
@@ -410,7 +411,7 @@ describe('overviews', () => {
     expect(handlers.onRemove).toHaveBeenCalledWith(workspace.screens[1])
     fireEvent.click(screen.getByRole('button', { name: 'Remove Screen 1' }))
     expect(handlers.onRemove).toHaveBeenLastCalledWith(workspace.screens[0])
-    rerender(<AllScreens workspace={{ ...workspace, screens: [workspace.screens[0]] }} current={0} titleOf={() => 'Board'} statusOf={() => 'idle'} liveOf={() => null} {...handlers} />)
+    rerender(<ScreenRow workspace={{ ...workspace, screens: [workspace.screens[0]] }} current={0} titleOf={() => 'Board'} statusOf={() => 'idle'} liveOf={() => null} {...handlers} />)
     expect(screen.queryByRole('button', { name: 'Remove Screen 1' })).toBeNull()   // never the last
   })
 
@@ -421,10 +422,10 @@ describe('overviews', () => {
       const stage = document.body.appendChild(document.createElement('div'))
       stage.dataset.testid = 'screen'
       Object.defineProperties(stage, { clientWidth: { value: 1000 }, clientHeight: { value: 500 } })
-      const { AllScreens } = await import('../../src/components/spaces/Overviews.tsx')
+      const { ScreenRow } = await import('../../src/components/spaces/Overviews.tsx')
       const noop = () => {}
-      const { container, unmount } = render(<AllScreens workspace={{ id: 'ws', title: 'Main', screens } as any} current={1} titleOf={() => ''} kindOf={() => 'usage'} statusOf={() => 'idle'} liveOf={(window) => <i data-testid="live">{window.id}</i>} leaving={false}
-        onGone={noop} onGo={noop} onMoveWindow={noop} onAddScreen={noop} onRename={noop} onRemove={noop} onMoveScreen={noop} />)
+      const { container, unmount } = render(<ScreenRow workspace={{ id: 'ws', title: 'Main', screens } as any} current={1} titleOf={() => ''} kindOf={() => 'usage'} statusOf={() => 'idle'} liveOf={(window) => <i data-testid="live">{window.id}</i>} picked={null}
+        onGo={noop} onMoveWindow={noop} onAddScreen={noop} onRename={noop} onRemove={noop} onMoveScreen={noop} />)
       const live = () => screen.getAllByTestId('live').map((element) => element.textContent)
       expect(live()).toEqual(['wb'])
       act(() => { vi.advanceTimersByTime(30) })

@@ -33,7 +33,7 @@ async function holding(page: Page, filled = false) {
   }, filled)
   await page.reload()
   await expect(board(page)).toBeVisible()
-  await expect(page.locator('.spaces-dots button')).toHaveCount(2)
+  await expect(page.getByRole('button', { name: 'Screen Screen 1' })).toBeVisible()
   const bar = (await board(page).locator('.spaces-titlebar').boundingBox())!
   const stage = (await main(page).boundingBox())!
   await page.mouse.move(bar.x + 150, bar.y + 15)

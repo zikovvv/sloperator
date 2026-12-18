@@ -133,9 +133,10 @@ test('a window fills the screen on a double click of its title bar, through a re
 
 test('with one menu open a single click opens another, and a click elsewhere closes it', async ({ page }) => {
   await intoSpaces(page)
-  await page.getByRole('button', { name: 'Projects' }).click()
-  await page.getByRole('button', { name: /^Main/ }).click()
+  await page.getByRole('button', { name: 'Workspace Main' }).click({ button: 'right' })
   await expect(page.getByTestId('workspace-menu')).toBeVisible()
+  await page.getByRole('menuitem', { name: 'All workspaces…' }).click()
+  await expect(page.getByTestId('workspace-list')).toBeVisible()
   await expect(page.getByRole('menu')).toHaveCount(1)
   await page.getByTestId('screen').click({ position: { x: 5, y: 300 } })
   await expect(page.getByRole('menu')).toHaveCount(0)

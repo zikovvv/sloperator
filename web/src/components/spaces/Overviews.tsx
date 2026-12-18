@@ -1,11 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { Screen, SpaceWindow, Workspace } from '../../../shared/spaces.ts'
 import { calls, worst } from '../../../shared/notices.ts'
-import { OverviewFrame } from './OverviewFrame.tsx'
 import { WindowIcon, type WindowStatus } from './WindowIcon.tsx'
-
-/** How an overview comes and goes. */
-interface Shown { leaving: boolean; onGone: () => void }
 
 /** Counts up to `count`, one a moment: many screens are filled one after another, so the page answers in between. */
 function useSteps(count: number): number {
@@ -18,10 +14,12 @@ function useSteps(count: number): number {
   return at
 }
 
-/** Every screen of the workspace as a thumbnail with its windows live in it: go to one, drag a window onto another, add, rename, reorder or remove screens. */
-export function AllScreens({ workspace, current, titleOf, kindOf, statusOf, liveOf, carried, leaving, onGone, onGo, onMoveWindow, onAddScreen, onRename, onRemove, onMoveScreen }: Shown & {
+/** The workspace in view, one row of its screens with their windows live: go to one, drag a window onto another, add, rename, reorder or remove screens. */
+export function ScreenRow({ workspace, current, picked, titleOf, kindOf, statusOf, liveOf, carried, onGo, onMoveWindow, onAddScreen, onRename, onRemove, onMoveScreen }: {
   workspace: Workspace
   current: number
+  /** The one the keys are on. */
+  picked: number | null
   titleOf: (window: SpaceWindow) => string
   kindOf: (window: SpaceWindow) => string
   statusOf: (window: SpaceWindow) => WindowStatus
@@ -59,11 +57,10 @@ export function AllScreens({ workspace, current, titleOf, kindOf, statusOf, live
     setDragging(null)
   }
   return (
-    <OverviewFrame label="All screens" testID="all-screens" leaving={leaving} onGone={onGone} title={`All screens · ${workspace.title}`}
-                   hint={carried ? 'Let go over a screen to put the window there. Esc puts it back.' : "Click a screen to go there. Drag a window onto another screen to move it, or a screen to reorder. ⌥←/→ past the ends adds a screen, ⌥⌫ removes the one outlined, ⌥↑ or Esc closes this."}>
-      <div className="spaces-thumbs" ref={thumbs} style={{ gridTemplateColumns: `repeat(${Math.max(3, Math.ceil(Math.sqrt(workspace.screens.length + 1)))}, minmax(0, 1fr))` }}>
+    <>
+      <div className="spaces-thumbs" ref={thumbs}>
         {workspace.screens.map((screen, index) => (
-          <div key={screen.id} className={`spaces-thumb ${index === current ? 'spaces-thumb-current' : ''} ${(carried?.over ?? over) === screen.id ? 'spaces-thumb-over' : ''}`} data-testid="screen-thumb" data-drop={screen.id} data-alert={calls(worst(screen.windows.map(statusOf))) || undefined} data-status={worst(screen.windows.map(statusOf))}
+          <div key={screen.id} data-picked={index === picked || undefined} className={`spaces-thumb ${index === current ? 'spaces-thumb-current' : ''} ${(carried?.over ?? over) === screen.id ? 'spaces-thumb-over' : ''}`} data-testid="screen-thumb" data-drop={screen.id} data-alert={calls(worst(screen.windows.map(statusOf))) || undefined} data-status={worst(screen.windows.map(statusOf))}
                onDragOver={(event) => { event.preventDefault(); setOver(screen.id) }} onDragLeave={() => setOver(null)} onDrop={() => drop(screen, index)}>
             {/* Not a button element: a live board in it has buttons of its own. */}
             <div className="spaces-mini" role="button" tabIndex={0} data-zoom={index === current ? 'here' : undefined} aria-label={`Go to ${screen.title}`} draggable onDragStart={() => setDragging({ kind: 'screen', id: screen.id })} onClick={() => onGo(index)}
@@ -86,5 +83,5 @@ export function AllScreens({ workspace, current, titleOf, kindOf, statusOf, live
           </div>))}
         <button className={`spaces-thumb spaces-thumb-add ${carried?.over === 'new' ? 'spaces-thumb-over' : ''}`} data-drop="new" onClick={onAddScreen}>+ New screen</button>
       </div>
-    </OverviewFrame>)
+    </>)
 }

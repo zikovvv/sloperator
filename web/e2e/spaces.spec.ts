@@ -26,7 +26,7 @@ async function intoSpaces(page: Page) {
 
 test('Spaces: the board is the workspace memory; cards are added, moved and kept across a reload', async ({ page }) => {
   await intoSpaces(page)
-  await expect(page.getByRole('button', { name: /^Main/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Workspace Main' })).toBeVisible()
   const board = windowOf(page, 'Board')
   await expect(board).toBeVisible()
   const added = page.waitForResponse((response) => /\/op$/.test(response.url()) && response.request().postDataJSON().op === 'set_card')
@@ -83,7 +83,7 @@ test('Spaces: a command artifact from a preset, tried, made, shown live, edited 
 
 test('Spaces: screens by keys and by the overview; a window moved to another screen and dragged into place', async ({ page }) => {
   await intoSpaces(page)
-  await page.getByRole('button', { name: 'Screens' }).click()
+  await page.getByRole('button', { name: /^Screen / }).click()
   const overview = page.getByTestId('all-screens')
   await overview.getByRole('button', { name: '+ New screen' }).click()
   await expect(page.getByTestId('screen-thumb')).toHaveCount(2)
@@ -104,8 +104,10 @@ test('Spaces: screens by keys and by the overview; a window moved to another scr
   await expect(page.getByRole('main')).toHaveAttribute('aria-label', 'Runs')
   await page.keyboard.press('Alt+ArrowLeft')
   await expect(page.getByRole('main')).toHaveAttribute('aria-label', 'Screen 1')
-  await page.getByRole('button', { name: 'Runs (⌥2)' }).click()
-  await expect(page.getByTestId('pane')).toHaveCount(1)   // the slide is over
+  await page.getByRole('button', { name: /^Screen / }).click()
+  await overview.getByRole('button', { name: 'Go to Runs' }).click()
+  await expect(page.getByRole('main')).toHaveAttribute('aria-label', 'Runs')
+  await expect(page.getByTestId('pane')).toHaveCount(1)   // the zoom is over
   // Dragged by its title bar: saved once, where it is let go.
   const bar = windowOf(page, 'Board').locator('.spaces-titlebar')
   const box = (await bar.boundingBox())!
@@ -134,7 +136,10 @@ test('Spaces: screens slide left to a higher one and right to a lower one, by ke
     const { screens } = await op(main.id, { op: 'add_screen' })
     await op(main.id, { op: 'place', kind: 'session', ref: main.managerID, screenID: screens[1].id })
   })
-  await expect(page.locator('.spaces-dots button')).toHaveCount(3)
+  await page.getByRole('button', { name: /^Screen / }).click()
+  await expect(page.getByTestId('screen-thumb')).toHaveCount(3)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('all-screens')).toHaveCount(0)
   const main = page.getByRole('main')
   const manager = (at: number) => page.getByTestId('pane').filter({ has: page.locator('textarea') }).nth(at)
   await manager(0).getByLabel('Message').fill('stop the idle')
@@ -161,15 +166,16 @@ test('Spaces: screens slide left to a higher one and right to a lower one, by ke
   }
   const left = (xs: number[]) => { expect(xs.length).toBeGreaterThan(2); expect(xs.every((x, at) => x > 0 && (!at || x <= xs[at - 1]))).toBe(true) }
   const right = (xs: number[]) => { expect(xs.length).toBeGreaterThan(2); expect(xs.every((x, at) => x < 0 && (!at || x >= xs[at - 1]))).toBe(true) }
-  // The pill, with words just typed: the same session on the next screen has them.
-  left(await slid(() => page.getByRole('button', { name: 'Screen 2 (⌥2)' }).click(), 'Screen 2'))
+  // A key, with words just typed: the same session on the next screen has them.
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+  left(await slid(() => page.keyboard.press('Alt+Digit2'), 'Screen 2'))
   await expect(manager(0).getByLabel('Message')).toHaveValue('stop the idle')
   left(await slid(() => page.keyboard.press('Alt+ArrowRight'), 'Screen 3'))
   right(await slid(() => page.keyboard.press('Alt+Digit1'), 'Screen 1'))
   await expect(manager(0).getByLabel('Message')).toHaveValue('stop the idle')
   left(await slid(() => page.keyboard.press('Alt+Digit3'), 'Screen 3'))
   right(await slid(() => page.keyboard.press('Alt+ArrowLeft'), 'Screen 2'))
-  await page.getByRole('button', { name: 'Screens' }).click()
+  await page.getByRole('button', { name: /^Screen / }).click()
   // From the overview nothing slides: it zooms into the one chosen.
   expect(await slid(() => page.getByRole('button', { name: 'Go to Screen 1' }).click(), 'Screen 1')).toEqual([])
   await expect(page.getByTestId('all-screens')).toHaveCount(0)
@@ -225,12 +231,13 @@ test('Spaces: a second workspace with its own board and screens; the interface s
   const created = page.waitForResponse((response) => /\/api\/project\/[^/]+\/workspace$/.test(response.url()))
   await newWorkspace(page, 'Infra')
   await (await created).json()
-  await expect(page.getByRole('button', { name: /^Infra/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Workspace Infra' })).toBeVisible()
   await expect.poll(async () => (await spacesOf(page)).workspaces.map((workspace: any) => workspace.title)).toEqual(['Main', 'Infra'])
-  await page.getByRole('button', { name: /^Main/ }).click()
-  await expect(page.getByRole('button', { name: /^Main/ })).toHaveAttribute('aria-pressed', 'true')
-  // The current workspace's menu opens under its pill, inside the window, and its items work.
-  await page.getByRole('button', { name: /^Main/ }).click()
+  await page.getByRole('button', { name: 'Workspace Infra' }).click()
+  await page.getByTestId('switch-row').filter({ hasText: 'Main' }).getByRole('button', { name: 'Main', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Workspace Main' })).toBeVisible()
+  // The current workspace's menu opens under where you are, inside the window, and its items work.
+  await page.getByRole('button', { name: 'Workspace Main' }).click({ button: 'right' })
   const menu = page.getByTestId('workspace-menu')
   await expect(menu).toBeInViewport()
   const recolour = page.waitForResponse((response) => /\/api\/workspace\/[^/]+$/.test(response.url()) && response.request().method() === 'PATCH')
@@ -248,7 +255,7 @@ test('Workspaces: "+" lands in its master\'s composer and the first message name
   const created = page.waitForResponse((response) => /\/api\/project\/[^/]+\/workspace$/.test(response.url()))
   await page.getByRole('button', { name: 'New workspace', exact: true }).click()
   expect((await created).request().postDataJSON().title).toBeUndefined()
-  const pill = page.locator('.spaces-ws[aria-pressed="true"]')
+  const pill = page.locator('.spaces-crumb-ws')
   await expect(pill).toContainText('New workspace')
   const composer = page.locator(':focus')
   await expect(composer).toHaveAttribute('placeholder', /.+/)
@@ -257,25 +264,29 @@ test('Workspaces: "+" lands in its master\'s composer and the first message name
   await expect(pill).toContainText('Named: fix the upload test')
   await expect(windowOf(page, 'Named: fix the upload test')).toBeVisible()
   // Listed like sessions: newest first, with what its master said last.
-  await page.getByRole('button', { name: 'All workspaces' }).click()
+  const list = async () => { await pill.click({ button: 'right' }); await page.getByRole('menuitem', { name: 'All workspaces…' }).click() }
+  await list()
   const rows = page.getByTestId('workspace-list').getByTestId('workspace-row')
   await expect(rows.first()).toContainText('Named: fix the upload test')
   await expect(rows.nth(1)).toContainText('Main')
-  await page.getByRole('button', { name: 'All workspaces' }).click()
-  // One right-click away: Archive keeps everything and leaves the pills.
-  await pill.click({ button: 'right' })
+  await page.keyboard.press('Escape')
+  // One right-click on its row in the switcher: Archive keeps everything and takes it out of the switcher.
+  await pill.click()
+  const row = page.getByTestId('switch-row').filter({ hasText: 'Named: fix the upload test' })
+  await row.click({ button: 'right' })
   const archived = page.waitForResponse((response) => /\/api\/workspace\/[^/]+$/.test(response.url()) && response.request().method() === 'PATCH')
   await page.getByRole('menuitem', { name: 'Archive' }).click()
   expect((await archived).request().postDataJSON()).toEqual({ archived: true })
-  await expect(page.getByRole('button', { name: /^Named: fix/ })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: /^Main/ })).toHaveAttribute('aria-pressed', 'true')
-  await page.getByRole('button', { name: 'All workspaces' }).click()
+  await expect(row).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(pill).toContainText('Main')
+  await list()
   await page.getByRole('group', { name: 'Archived' }).getByText('Named: fix the upload test').click()
-  await expect(page.locator('.spaces-ws[aria-pressed="true"]')).toContainText('Named: fix the upload test')
+  await expect(pill).toContainText('Named: fix the upload test')
   expect((await spacesOf(page)).workspaces.map((entry: any) => [entry.title, !!entry.archived])).toEqual([['Main', false], ['Named: fix the upload test', false]])
   // Delete asks first.
-  await page.locator('.spaces-ws[aria-pressed="true"]').click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Delete…' }).click()
+  await pill.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Delete workspace…' }).click()
   await page.getByRole('button', { name: 'Delete workspace' }).click()
   await expect.poll(async () => (await spacesOf(page)).workspaces.map((entry: any) => entry.title)).toEqual(['Main'])
 })

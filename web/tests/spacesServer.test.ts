@@ -55,6 +55,13 @@ describe('a project\'s workspaces', () => {
     expect(artifacts).toEqual([])
     expect((await spaces()).workspaces[0].id).toBe(workspaces[0].id)
     expect((await h.get('/api/project/nope/spaces')).status).toBe(404)
+    // The switcher reads every project's without making any for a project that has none.
+    const other = makeRepo()
+    await h.post('/api/project', { path: other })
+    const listed = await json(await h.get('/api/workspaces'))
+    expect(listed.workspaces.map((entry: Workspace) => entry.id)).toEqual([workspaces[0].id])
+    const otherID = (await appState()).projects.find((entry: { path: string }) => realpathSync(entry.path) === realpathSync(other)).id
+    await h.del(`/api/project/${otherID}`)
   })
 
   it('are made, renamed, recoloured and removed, never the last one', async () => {

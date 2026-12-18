@@ -34,9 +34,15 @@ Classic and Map; the first use makes it.
   composer; the master's first messages name it, as Claude Code names a session, until the person
   renames it. No workspace is made ahead of time as a topic. Its sub-sessions fold under the master
   in every list (a count and how each is doing); the workspace, not the session, is what you move between.
-- "≡" lists a project's workspaces newest first, with how each is doing and its master's last line.
-  A right-click on a pill gives Rename, Fresh main session, Archive and Delete. Archive keeps everything
-  and the list brings it back; the last open workspace cannot be archived.
+- The top bar shows only where you are: project › workspace › screen, each with its status dot. A click on
+  a part opens the switcher at that level, growing out of the part; a right-click on the workspace gives
+  Rename, colour, Fresh main session, All workspaces…, Archive and Delete.
+- The switcher (⌥↑) holds every project, a heading and then its open workspaces in the person's order, never
+  interleaved. Each row is the workspace's screens as thumbnails in one line; the one in view is live and keeps
+  the old all-screens actions (drag a window onto a screen, reorder, rename, add, remove). A right-click on a row
+  gives Rename, Fresh main session, Archive and Delete.
+- "All workspaces…" lists a project's workspaces newest first, with how each is doing and its master's last line.
+  Archive keeps everything and the list brings it back; the last open workspace cannot be archived.
 
 - A workspace never lacks a manager: one is made with it, and again if that session is archived or
   moved away. Being made starts no turn. Managers start at Auto edits whatever came before them.
@@ -78,14 +84,16 @@ good; `useKeptValue` for what only a reload should bring back. After a server re
 | ⌥← / ⌥→ | previous / next screen; past the first or last one, a new screen there (not while the key is held down) |
 | ⌥⌫ | remove this screen: its windows go to the one on its left, or on its right if it was the first |
 | ⌥1..9 | screen N |
-| ⌥↑ | all screens, again to close; drag a window onto another screen, or a screen to another place |
+| ⌥↑ | the switcher, again or Esc to close: ↑↓ workspaces (on into the next project), ⇧↑↓ the next project's first, ←→ screens, Enter goes there with the keys in the main session, 1–9 a workspace, Tab names only, typing finds a project, workspace, session or window |
+| ⌥\` | back to the workspace before, in any project; held ⌥ with \` again walks further back |
+| ? | every key |
 | ⌥↓ | this screen's windows side by side, again to put them back |
 | ⌥D | the dock, with the keys in it: Tab walks, Enter opens, Esc puts it away |
 | ⌘⇧A | to the latest thing that happened and was not looked at, else the latest one; in Classic and the map too |
 | ⌘⇧L | everything that happened lately, with where; ↑↓ and Enter go there |
 | Esc | close an overview, or a list to pick from (sessions, worktrees, artifacts) that is in front |
 
-The same keys work in the all-screens view. The `+` at the left and right edge of a screen adds one there.
+In the switcher, with its search box empty, the ⌥ keys still move the screens. The `+` at the left and right edge of a screen adds one there.
 
 A window can be dragged on (`carry.ts`): held at the left or right edge for 0.6 s it goes to the screen beside this
 one in the person's hand, and on while it is held there, past the last one to a new one. Held above the top, all
@@ -156,7 +164,7 @@ markdown file in a review and in Files.
 new one to its channels: the open pages, the desktop app. Telegram or a phone is one more `addChannel`. A notice is
 raised by the end of a turn (called long from five minutes on), a failure, a question, a comment on a pull request, or
 a session's own `notify`. It stays unread until its session is in front of the person, it is opened or marked; until
-then its colour is on the window, the screen's pill, the workspace's and the project's. Looked at while it happens it
+then its colour is on the window, its screen, its workspace and its project, in the top bar and the switcher. Looked at while it happens it
 is only kept in the list. With the app in front the rest is a toast (none for the screen in view, whose window shows
 it); with the app behind, a system notification as well.
 

@@ -604,7 +604,7 @@ export default function App() {
           <SpacesView key={mapProject.id} project={mapProject} projects={byRecency} worktrees={store.worktrees} sessions={listed}
                       running={store.running} asking={store.asking} connected={store.connected} skills={skills} density={density} catalog={catalog}
                       storeWorkspaces={store.workspaces[mapProject.id]} storeArtifacts={store.artifacts}
-                      unread={attention} goingTo={goingTo} onArrived={() => setGoingTo(null)} bell={bell('spaces-pill')}
+                      unread={attention} goingTo={goingTo} onArrived={() => setGoingTo(null)} bell={bell('spaces-pill')} allWorkspaces={store.workspaces}
                       generation={generation} covered={!!mapWindow} fullSessionID={tab === 'sessions' ? session?.id ?? null : null}
                       onSwitchProject={(id) => { setMapProjectID(id); closeWindow() }} onAddProject={() => setAddingProject(true)}
                       onOpenSession={openSession}

@@ -129,6 +129,7 @@ export const api = {
   live: (projectID: string) => json<LiveMap>(`/api/project/${projectID}/live`),
   // ---- Spaces ----
   spaces: (projectID: string) => json<{ workspaces: Workspace[]; artifacts: Artifact[] }>(`/api/project/${projectID}/spaces`),
+  allWorkspaces: () => json<{ workspaces: Workspace[] }>('/api/workspaces'),
   createWorkspace: (projectID: string, title?: string) => post(`/api/project/${projectID}/workspace`, { title }) as Promise<{ workspace: Workspace }>,
   patchWorkspace: (id: string, patch: { title?: string; color?: string; archived?: boolean }) =>
     json<{ workspace: Workspace }>(`/api/workspace/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) }),

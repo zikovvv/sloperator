@@ -36,8 +36,8 @@ test('an approval is answered from inside a Spaces window: it stands out, reads 
   expect(await card.evaluate((element) => [element, ...element.querySelectorAll('*')].every((entry) => entry.scrollWidth <= entry.clientWidth + 1 || getComputedStyle(entry).display === 'inline'))).toBe(true)
   for (const name of ['Allow', 'Always', 'Deny…']) await expect(card.getByRole('button', { name, exact: true })).toBeVisible()
   await expect(manager).toHaveAttribute('data-status', 'asks')
-  await expect(page.locator('.spaces-dots button[data-status="asks"]')).toHaveCount(1)
-  await expect(page.locator('.spaces-ws-current').getByTitle('Here: needs you')).toBeVisible()
+  await expect(page.locator('.spaces-crumb[data-status="asks"]')).toHaveCount(2)   // the workspace and the screen
+  await expect(page.locator('.spaces-crumb-ws').getByTitle('Here: needs you')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Needs you', exact: true })).toBeVisible()
   expect(await artifacts(page)).not.toContain('Pods')
   const answered = page.waitForRequest((request) => /\/api\/permission\/[^/]+$/.test(request.url()))
@@ -46,7 +46,7 @@ test('an approval is answered from inside a Spaces window: it stands out, reads 
   await expect(card).toContainText('Allowed')
   await expect.poll(() => artifacts(page)).toContain('Pods')
   await expect(manager).not.toHaveAttribute('data-status', 'asks')
-  await expect(page.locator('.spaces-dots button[data-status="asks"]')).toHaveCount(0)
+  await expect(page.locator('.spaces-crumb[data-status="asks"]')).toHaveCount(0)
 
   // Always, from the strip above the composer: the same command is not asked about again.
   await expect.poll(async () => page.evaluate(async () => (await (await fetch('/api/tasks')).json()).tasks.length)).toBe(0)

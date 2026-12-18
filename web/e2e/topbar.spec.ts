@@ -37,13 +37,15 @@ for (const width of [900, 1280, 1920]) {
     const direct = await parts(page, ':scope > *')
     for (const [at, part] of direct.entries()) if (at) expect(part.left).toBeGreaterThanOrEqual(direct[at - 1].right - 0.5)
     expect(direct.at(-1)!.right).toBeLessThanOrEqual(width)
-    await expect(page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: /Release checklist/ })).toHaveText(/^Release checklist/)
+    // Where you are, each part whole; the other workspaces are in the switcher, not the bar.
+    const where = page.getByRole('navigation', { name: 'Where you are' })
+    await expect(where.getByRole('button', { name: 'Workspace Main' })).toHaveText(/^Main/)
+    await expect(where.getByRole('button', { name: /Release checklist/ })).toHaveCount(0)
     // Short of room the long words go, the names stay.
     const shown = (name: string) => page.getByRole('button', { name, exact: true }).evaluate((element) => (element as HTMLElement).innerText.replace(/\s+/g, ' '))
     await expect(top.getByRole('button', { name: 'Global manager' })).toHaveCount(0)   // ⌘K reaches it
     expect(await shown('Stop all')).toBe(width < 1200 ? '■' : '■ Stop all')
     await expect(page.getByLabel('Ask the manager')).toHaveCount(0)
-    await expect(top.getByRole('button', { name: 'All workspaces' })).toBeVisible({ visible: width > 1000 })   // narrower, the workspace menu has it
     expect(await shown('Windows')).toBe(width > 1000 ? 'Windows' : '▦')
   })
 }

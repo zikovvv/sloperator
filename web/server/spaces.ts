@@ -209,6 +209,9 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     response.json({ workspaces, artifacts: state.artifacts.filter((artifact) => ids.has(artifact.workspaceID)) })
   }))
 
+  // Every project's open workspaces as they are, for the switcher: reading makes none.
+  app.get('/api/workspaces', (_request, response) => { response.json({ workspaces: state.workspaces.filter((entry) => !entry.archived) }) })
+
   app.post('/api/project/:id/workspace', guarded(async (request, response) => {
     const projectID = request.params.id
     if (!state.projects.some((project) => project.id === projectID)) return fail(response, 404, 'No such project')

@@ -56,6 +56,17 @@ describe('an overview', () => {
     expect(runs[2].currentTime).toBe(0)
   })
 
+  it('grows out of the part of the top bar it was opened from', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 10, top: 100, width: 1000, height: 400 } as DOMRect)
+    const from = { left: 210, top: 20, width: 100, height: 20 } as DOMRect
+    render(<OverviewFrame label="All" testID="overview" leaving={false} onGone={() => {}} title="t" hint="h" from={from}><i /></OverviewFrame>)
+    expect(runs[1].frames[0].transform).toBe('translate(200px, -80px) scale(0.1)')
+    cleanup()
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 0, height: 0 } as DOMRect)
+    render(<OverviewFrame label="All" testID="overview" leaving={false} onGone={() => {}} title="t" hint="h" from={from}><i /></OverviewFrame>)
+    expect(runs.at(-1).frames[0].transform).toBe('translate(210px, 20px) scale(1)')   // not laid out: no division by nothing
+  })
+
   it('one that comes while leaving goes from fully open', () => {
     render(<OverviewFrame label="All" testID="overview" leaving onGone={() => {}} title="t" hint="h"><i /></OverviewFrame>)
     expect(runs[0]).toMatchObject({ currentTime: 0, how: { direction: 'reverse' } })

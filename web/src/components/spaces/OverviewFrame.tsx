@@ -21,9 +21,19 @@ function overScreen(board: HTMLElement): string {
   return `translate(${stage.left - at.left - (thumb.left - at.left) * kx}px, ${stage.top - at.top - (thumb.top - at.top) * ky}px) scale(${kx}, ${ky})`
 }
 
+/** Small, where it was opened from. */
+function outOf(board: HTMLElement, from: DOMRect): string {
+  const at = board.getBoundingClientRect()
+  const scale = Math.max(0.05, Math.min(1, from.width / (at.width || 1)))
+  return `translate(${from.left - at.left}px, ${from.top - at.top}px) scale(${scale})`
+}
+
 /** An overview over the screen: zooms out of the screen it was opened on and into the one that is chosen. */
-export function OverviewFrame({ label, testID, leaving, onGone, title, hint, children }: {
-  label: string; testID: string; leaving: boolean; onGone: () => void; title: string; hint: string; children: ReactNode
+export function OverviewFrame({ label, testID, leaving, onGone, title, hint, from, children }: {
+  label: string; testID: string; leaving: boolean; onGone: () => void; title: string; hint: string
+  /** Where it was opened from: it grows out of there instead of out of the screen. */
+  from?: DOMRect | null
+  children: ReactNode
 }) {
   const root = useRef<HTMLDivElement>(null)
   const board = useRef<HTMLDivElement>(null)
@@ -36,7 +46,7 @@ export function OverviewFrame({ label, testID, leaving, onGone, title, hint, chi
     const open = before && run.current!.leaving ? 1 - passed : passed
     for (const animation of run.current?.animations ?? []) animation.cancel()
     const how: KeyframeAnimationOptions = { duration: ZOOM_MS, easing: 'cubic-bezier(0.25, 0.8, 0.25, 1)', direction: leaving ? 'reverse' : 'normal', fill: leaving ? 'forwards' : 'none' }
-    const animations = [root.current!.animate([{ opacity: 0 }, { opacity: 1 }], how), board.current!.animate([{ transform: overScreen(board.current!), transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], how)]
+    const animations = [root.current!.animate([{ opacity: 0 }, { opacity: 1 }], how), board.current!.animate([{ transform: from ? outOf(board.current!, from) : overScreen(board.current!), transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], how)]
     for (const animation of animations) animation.currentTime = (leaving ? 1 - open : open) * ZOOM_MS
     if (leaving) animations[0].onfinish = onGone
     run.current = { animations, leaving }

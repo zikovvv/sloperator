@@ -253,20 +253,11 @@ html[data-shell='mac']:not([data-fullscreen]) .titlebar-inset { padding-left: 84
 .spaces-top { @apply flex h-10 shrink-0 items-center gap-1 px-3 text-[13px]; container: top / inline-size; }
 .spaces-pill { @apply flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-ink-200 transition-colors hover:bg-lift/10 disabled:opacity-50 disabled:hover:bg-transparent; }
 .spaces-pill[aria-pressed="true"] { @apply bg-lift/10 text-lift; }
-.spaces-ws { @apply flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-ink-300 transition-colors hover:bg-lift/10; }
-.spaces-ws i { width: 8px; height: 8px; border-radius: 9999px; background: var(--ws); }
-.spaces-ws-current { @apply text-lift; background: color-mix(in srgb, var(--ws) 22%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ws) 55%, transparent); }
-.spaces-dots { @apply flex shrink-0 items-center gap-1 px-1; }
-.spaces-dots button { @apply flex h-6 min-w-6 items-center justify-center gap-1.5 rounded-full bg-lift/5 px-2 text-[11px] font-semibold text-ink-300 transition-colors hover:bg-lift/15 hover:text-lift; }
-.spaces-dots .spaces-dot-current { color: rgb(var(--lift)); background: color-mix(in srgb, var(--space-color) 45%, transparent); }
-.spaces-dots .spaces-dot-current span { @apply max-w-[240px] truncate font-normal; }
-.spaces-dots button[data-alert] { box-shadow: 0 0 0 2px var(--status); }
 /* A narrow window keeps every pill whole: the long words go first, then the ask box gives way. */
 @container top (max-width: 1180px) { .spaces-top .pill-wide { display: none; } }
 .spaces-top .pill-short { display: none; }
 @container top (max-width: 1000px) {
   .spaces-top .pill-long { display: none; } .spaces-top .pill-short { display: inline; }
-  .spaces-top .spaces-all { display: none; }
 }
 .spaces-menu { @apply absolute top-full z-40 mt-1 flex min-w-[200px] flex-col rounded-xl border border-lift/10 bg-ink-900/95 p-1 text-[13px] shadow-2xl backdrop-blur; }
 .spaces-menu > button { @apply rounded-lg px-2.5 py-1.5 text-left hover:bg-lift/10; }
@@ -496,3 +487,40 @@ em[data-status] { color: var(--status); }
 .selection-quote b { @apply font-semibold text-ink-200; }
 .quote-chip { @apply flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-ink-700 bg-ink-850 py-0.5 pl-2 pr-0.5 text-[11px]; }
 .side-chat { @apply fixed bottom-4 right-4 z-50 flex flex-col overflow-hidden rounded-xl border border-ink-600 bg-ink-900 shadow-2xl; width: min(440px, calc(100vw - 32px)); height: min(620px, 72vh); }
+
+/* Where you are: project > workspace > screen; each part opens the switcher at its level. */
+.spaces-crumbs { @apply relative flex min-w-0 items-center gap-0.5; }
+.spaces-crumb { @apply flex min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[13px] text-ink-200; transition: transform 140ms ease, background-color 140ms ease, box-shadow 140ms ease; }
+.spaces-crumb:hover { transform: translateY(-1px); background: rgb(var(--lift) / 0.08); box-shadow: 0 2px 8px rgb(0 0 0 / 0.3); }
+.spaces-crumb[data-status]:not([data-status="idle"]) { box-shadow: inset 0 0 0 1px var(--status); }
+.spaces-crumb-ws { color: rgb(var(--lift)); background: color-mix(in srgb, var(--ws) 22%, transparent); }
+.spaces-crumb-ws i { width: 8px; height: 8px; flex-shrink: 0; border-radius: 9999px; background: var(--ws); }
+.spaces-crumb-name { @apply block max-w-[240px] truncate; animation: crumb-in 220ms cubic-bezier(0.25, 0.8, 0.25, 1); }
+.spaces-crumb-sep { @apply px-0.5 text-ink-500; }
+@keyframes crumb-in { from { opacity: 0; transform: translateY(7px); } }
+@media (prefers-reduced-motion: reduce) { .spaces-crumb-name { animation: none; } .spaces-crumb:hover { transform: none; } }
+
+/* The switcher: every project, its workspaces as rows of their screens. */
+.switcher { @apply flex flex-col gap-4; --screen-shape: 1.6; }
+.switch-find { @apply max-w-[440px]; }
+.switch-project { @apply flex flex-col gap-1; }
+.switch-project h3 > button { @apply flex items-center gap-2 rounded-lg px-2 py-1 text-[14px] font-semibold text-ink-400 hover:text-lift; }
+.switch-project h3 > button[aria-current] { @apply text-lift; }
+.switch-project h3 > button[data-picked] { outline: 2px solid rgb(var(--accent)); }
+.switch-row { @apply flex items-start gap-3 rounded-xl p-2; }
+.switch-row[data-picked] { background: rgb(var(--lift) / 0.05); box-shadow: inset 0 0 0 1px rgb(var(--accent) / 0.6); }
+.switch-name { @apply flex w-[180px] shrink-0 items-center gap-2 truncate pt-1 text-left text-[13px] text-ink-200 hover:text-lift; }
+.switch-name i { width: 8px; height: 8px; flex-shrink: 0; border-radius: 9999px; background: var(--ws); }
+.switch-row .spaces-thumbs { @apply flex min-w-0 flex-1 gap-3 overflow-hidden; }
+.switch-row .spaces-thumb { @apply min-w-0 flex-1 basis-0; max-width: 200px; }
+.switch-row .spaces-thumb-add { min-height: 0; }
+.spaces-thumb[data-picked] .spaces-mini { box-shadow: 0 0 0 2px rgb(var(--accent)); }
+.switch-blocks { @apply flex min-w-0 flex-1 gap-1.5 overflow-hidden; }
+.switch-block { @apply shrink-0 rounded-md bg-lift/5 px-2 py-1 text-[12px] text-ink-300 hover:bg-lift/10; }
+.switch-block[data-picked] { outline: 2px solid rgb(var(--accent)); }
+.switch-add, .switch-wait { @apply self-start px-2 text-[12px] text-ink-400 hover:text-lift; }
+.spaces-keys { @apply w-[560px] max-w-[94vw] rounded-xl border border-ink-700 bg-ink-900 p-4 text-ink-200 shadow-2xl; }
+.spaces-keys h2 { @apply mb-2 text-[15px] font-semibold text-lift; }
+.spaces-keys dl > div { @apply flex gap-3 py-0.5 text-[13px]; }
+.spaces-keys dt { @apply w-[96px] shrink-0 font-mono text-lift; }
+.spaces-keys dd { @apply text-ink-300; }

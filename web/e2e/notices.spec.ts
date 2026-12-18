@@ -16,7 +16,7 @@ test('what happens on another screen: a toast top right, its colour on the pills
   const manager = page.getByTestId('window').filter({ has: page.locator('.spaces-titlebar', { hasText: 'Main' }) })
   await expect(manager).toBeVisible()
   const { id } = (await state(page)).sessions.find((session: any) => session.role === 'manager')
-  const pills = page.getByRole('navigation', { name: 'Screens' }).getByRole('button')
+  const here = page.locator('.spaces-crumb-ws')
   const bell = page.getByRole('button', { name: /^Notifications/ })
   const toast = page.getByRole('status').locator('.toast')
   const away = async () => { await page.locator('body').click({ position: { x: 3, y: 300 } }); await page.keyboard.press('Alt+ArrowRight'); await expect(manager).toHaveCount(0) }
@@ -28,22 +28,22 @@ test('what happens on another screen: a toast top right, its colour on the pills
   const box = (await toast.boundingBox())!
   expect(box.x + box.width).toBeGreaterThan(page.viewportSize()!.width - 40)
   expect(box.y).toBeLessThan(90)
-  await expect(pills.first()).toHaveAttribute('data-status', 'done')
-  await expect(page.locator('.spaces-ws-current').getByTitle('Here: answer ready')).toBeVisible()
+  await expect(here).toHaveAttribute('data-status', 'done')
+  await expect(here.getByTitle('Here: answer ready')).toBeVisible()
   await expect(bell).toHaveText(/1/)
   const read = page.waitForRequest((request) => request.url().endsWith('/api/notices/read'))
   await toast.getByText('Main finished').click()
   expect((await read).postDataJSON().ids).toHaveLength(1)
   await expect(manager).toBeVisible()
   await expect(toast).toHaveCount(0)
-  await expect(pills.first()).toHaveAttribute('data-status', 'idle')
+  await expect(here).toHaveAttribute('data-status', 'idle')
   await expect(bell).toHaveAccessibleName('Notifications')
   await idle(page)
 
   // A failure is another colour; the key for the latest leads to it.
   await away()
   await say(page, id, 'please FAIL')
-  await expect(pills.first()).toHaveAttribute('data-status', 'error')
+  await expect(here).toHaveAttribute('data-status', 'error')
   // Each kind has a colour of its own, and every one of them is a real one.
   const colours = await page.evaluate(() => ['working', 'asks', 'error', 'done', 'long', 'note'].map((status) => {
     const dot = Object.assign(document.createElement('span'), { className: 'alert-dot' })
@@ -56,7 +56,7 @@ test('what happens on another screen: a toast top right, its colour on the pills
   expect(colours).not.toContain('rgba(0, 0, 0, 0)')
   await page.keyboard.press('ControlOrMeta+Shift+a')
   await expect(manager).toBeVisible()
-  await expect(pills.first()).toHaveAttribute('data-status', 'idle')
+  await expect(here).toHaveAttribute('data-status', 'idle')
   await idle(page)
 
   // A session's own word in the middle of a turn, found in the list with the keyboard.

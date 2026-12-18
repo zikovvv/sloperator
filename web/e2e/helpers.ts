@@ -116,10 +116,11 @@ export async function fromDock(page: Page, name: string | RegExp, press: 'left' 
   else await button.click({ button: press })
 }
 
-/** "+" makes a workspace with no name yet; this names it by hand, as a double-click on its pill does. */
+/** "+" makes a workspace with no name yet; this names it by hand, from the right-click on where you are. */
 export async function newWorkspace(page: Page, name: string) {
   await page.getByRole('button', { name: 'New workspace', exact: true }).click()
-  await page.locator('.spaces-ws[aria-pressed="true"]', { hasText: 'New workspace' }).dblclick()
+  await page.locator('.spaces-crumb-ws', { hasText: 'New workspace' }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Rename' }).click()
   await page.getByLabel('Workspace name').fill(name)
   await page.getByLabel('Workspace name').press('Enter')
 }

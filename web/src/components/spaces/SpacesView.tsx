@@ -12,6 +12,8 @@ import { SessionControls } from '../SessionControls.tsx'
 import { useDock } from '../../lib/dock.ts'
 import { moves } from '../../lib/motion.ts'
 import { compose } from '../../lib/compose.ts'
+import { endWalk, stepBack, visited } from '../../lib/visits.ts'
+import { readStored, writeStored } from '../../lib/resizable.ts'
 import { setInView } from '../../lib/notice.ts'
 import { quiet } from '../../lib/quiet.ts'
 import { useKeptValue, useStoredValue } from '../../lib/resizable.ts'
@@ -33,7 +35,9 @@ import { BoardWindow } from './BoardWindow.tsx'
 import { Dock, type DockGroup } from './Dock.tsx'
 import { ImportDialog } from './ImportDialog.tsx'
 import { useOverview } from './OverviewFrame.tsx'
-import { AllScreens } from './Overviews.tsx'
+import { ScreenRow } from './Overviews.tsx'
+import { Shortcuts } from './Shortcuts.tsx'
+import { Switcher, type SwitchLevel } from './Switcher.tsx'
 import { ScreenSlide } from './ScreenSlide.tsx'
 import { SessionPicker } from './SessionPicker.tsx'
 import { WorkspaceList } from './WorkspaceList.tsx'
@@ -78,7 +82,7 @@ export interface GoTo { workspaceID: string | null; windowID: string | null; ses
  * Nothing is placed or ordered by the app; the manager session of a workspace may place things when asked.
  */
 export function SpacesView({ project, projects, worktrees, sessions, running, asking, connected, skills, density, catalog, storeWorkspaces, storeArtifacts,
-  generation, covered, fullSessionID, unread, goingTo, onArrived, bell, onSwitchProject, onAddProject, onOpenSession, onOpenFile, onOpenPath, onSettings, onChanged }: {
+  generation, covered, fullSessionID, unread, goingTo, onArrived, bell, allWorkspaces, onSwitchProject, onAddProject, onOpenSession, onOpenFile, onOpenPath, onSettings, onChanged }: {
   project: Project
   projects: Project[]
   worktrees: Worktree[]
@@ -101,7 +105,8 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   fullSessionID: string | null
   /** A session or a tab is open in full over it. */
   covered: boolean
-  /** The way to the app-wide manager. */
+  /** Every project's workspaces the socket has brought, for the switcher. */
+  allWorkspaces?: Record<string, Workspace[]>
   onSwitchProject: (id: string) => void
   onAddProject: () => void
   /** The session in the full window, with its review and terminal. */
@@ -118,7 +123,12 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const zoom = useOverview(overview === 'all' ? overview : null)
   const stage = useRef<HTMLElement>(null)
   // One menu at a time: opening another closes this one, with the same click.
-  const [menu, setMenu] = useState<'project' | 'workspace' | 'list' | null>(null)
+  const [menu, setMenu] = useState<'workspace' | 'list' | null>(null)
+  // The switcher: which part of where you are it opened from, and its look.
+  const [switching, setSwitching] = useState<{ level: SwitchLevel; from: DOMRect | null }>({ level: 'workspace', from: null })
+  const [compact, setCompact] = useStoredValue('orchestrator.switcherCompact', false)
+  const [fetchedAll, setFetchedAll] = useState<Workspace[] | null>(null)
+  const [keys, setKeys] = useState(false)
   const [pillMenu, setPillMenu] = useState<{ x: number; y: number; id: string } | null>(null)
   const dock = useDock()
   // Windows in the order they were last used here, for the dock's "the one before".
@@ -151,6 +161,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const all = storeWorkspaces ?? fetched?.workspaces ?? []
   const workspaces = all.filter((entry) => !entry.archived)
   const workspace = workspaces.find((entry) => entry.id === remembered.workspaceID) ?? workspaces[0]
+  const workspaceIDNow = workspace?.id
   const ids = new Set(workspaces.map((entry) => entry.id))
   const artifactsByID = new Map<string, Artifact & { removed?: boolean }>((fetched?.artifacts ?? []).map((artifact) => [artifact.id, artifact]))
   for (const artifact of Object.values(storeArtifacts)) if (ids.has(artifact.workspaceID)) artifactsByID.set(artifact.id, artifact)
@@ -163,6 +174,15 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   useEffect(() => { lastAt.current = index }, [index])
   const screen = workspace?.screens[index]
   const spread = useExpose(screen, overview === 'expose', stage)
+
+  useEffect(() => { if (workspaceIDNow) visited({ projectID: project.id, workspaceID: workspaceIDNow }) }, [workspaceIDNow])
+  // Every project's workspaces, for the switcher: fetched each time it opens; the socket's are fresher.
+  useEffect(() => {
+    if (overview !== 'all') return
+    let active = true
+    void api.allWorkspaces().then((reply) => { if (active) setFetchedAll(reply.workspaces) }).catch(quiet)
+    return () => { active = false }
+  }, [overview === 'all'])
 
   // Agents are told where the person is: "put it here" means this screen.
   const [workspaceID, screenID] = [workspace?.id, screen?.id]
@@ -235,13 +255,28 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     })
   }
   const choose = (workspaceID: string) => { setRemembered((current) => ({ ...current, workspaceID })); setOverview(null) }
+  /** To a workspace and a screen of it, in this project or another, the main session ready for the keys when it is there. */
+  const travel = (projectID: string, workspaceID: string | null, at: number) => {
+    setOverview(null)
+    const target = (projectID === project.id ? workspaces : workspacesIn(projectID)).find((entry) => entry.id === workspaceID)
+    const screenID = target?.screens[at]?.id
+    const master = target?.managerID
+    if (master && target!.screens[at]?.windows.some((window) => window.kind === 'session' && window.ref === master)) compose(master)
+    if (projectID === project.id) { if (target) setRemembered((current) => ({ workspaceID: target.id, screen: { ...current.screen, ...(screenID ? { [target.id]: screenID } : {}) } })); return }
+    const key = `orchestrator.spaces.${projectID}`
+    const there = readStored<Remembered>(key, { workspaceID: null, screen: {} })
+    if (workspaceID) writeStored(key, { workspaceID, screen: { ...there.screen, ...(screenID ? { [workspaceID]: screenID } : {}) } })
+    onSwitchProject(projectID)
+  }
+  const workspacesIn = (projectID: string): Workspace[] => (allWorkspaces?.[projectID] ?? fetchedAll?.filter((entry) => entry.projectID === projectID) ?? []).filter((entry) => !entry.archived)
+  const openSwitcher = (level: SwitchLevel, from: Element | null) => { setMenu(null); setSwitching({ level, from: from?.getBoundingClientRect() ?? null }); setOverview('all') }
   /** Archived it keeps everything and leaves the pills; brought back it is where it was. */
   const archive = (id: string, archived: boolean) => api.patchWorkspace(id, { archived }).then(() => true, (error) => { reportError(error); return false })
   const op = (change: Record<string, unknown>) => api.workspaceOp(workspace!.id, change).then(() => true, (error) => { reportError(error); return false })   // only reachable with a workspace on screen
   const ghost = useRef<HTMLDivElement>(null)
   const [root, setRoot] = useState<HTMLElement | null>(null)
   const [peeked, setPeeked] = useState<{ from: string; to: string } | null>(null)   // pulled in beside `from` while it is the one in view
-  const { carry, move: carryTo, drop: letGo, cancel: giveUp } = useCarry({ stage, ghost, screens: workspace?.screens ?? [], current: screen?.id, open: overview === 'all', look, addScreen, pick: (open) => setOverview(open ? 'all' : null), op })
+  const { carry, move: carryTo, drop: letGo, cancel: giveUp } = useCarry({ stage, ghost, screens: workspace?.screens ?? [], current: screen?.id, open: overview === 'all', look, addScreen, pick: (open) => (open ? openSwitcher('screen', null) : setOverview(null)), op })
   useSwipe({ root, on: dock.swipe && overview === null && zoom.shown === null && !carry && !covered, threshold: dock.swipePx, slide, peek: (to) => setPeeked(to && moves() ? { from: screen!.id, to } : null),
     go: (to, by) => to === NEW_SCREEN ? void addScreen(by < 0 ? 0 : index + 1) : look(to),
     neighbour: (by) => workspace?.screens[index + by]?.id ?? (growsPast(screen!) ? NEW_SCREEN : null) })
@@ -261,11 +296,21 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       // A list opened to pick from goes with Esc, when nothing else is open to take it.
       const front = screen?.windows.at(-1)
       if (event.key === 'Escape' && front && LAUNCHERS.includes(front.kind) && !fullSessionID && !editable(event.target) && !document.querySelector('[aria-modal="true"]')) { void op({ op: 'close_window', id: front.id }); return }
-      if (!workspace || !event.altKey || event.metaKey || event.ctrlKey || editable(event.target)) return
+      if (event.key === '?' && !event.altKey && !event.metaKey && !event.ctrlKey && !editable(event.target) && !overview && !document.querySelector('[aria-modal="true"]')) { event.preventDefault(); setKeys(true); return }
+      if (!workspace || !event.altKey || event.metaKey || event.ctrlKey) return
+      // Moving between pieces of work answers in a text box too, and ⌥ keys in the switcher's empty search box.
+      const searching = (event.target as HTMLInputElement).classList?.contains('switch-find') && !(event.target as HTMLInputElement).value && event.key !== 'Backspace'
+      if (editable(event.target) && !searching && !(event.code === 'Backquote' || event.key === 'ArrowUp')) return
+      if (event.code === 'Backquote') {
+        event.preventDefault()
+        const back = stepBack()
+        if (back) travel(back.projectID, back.workspaceID, -1)
+        return
+      }
       const digit = /^Digit([1-9])$/.exec(event.code)
       const action = event.key === 'ArrowLeft' ? () => step(-1, event.repeat)
         : event.key === 'ArrowRight' ? () => step(1, event.repeat)
-          : event.key === 'ArrowUp' ? () => setOverview((open) => (open === 'all' ? null : 'all'))
+          : event.key === 'ArrowUp' ? () => (overview === 'all' ? setOverview(null) : openSwitcher('workspace', null))
             : event.key === 'ArrowDown' ? () => setOverview((open) => (open === 'expose' ? null : 'expose'))
               : event.key === 'Backspace' ? () => { if (!event.repeat && screen) removeScreen(screen) }
               : digit ? () => { go(Number(digit[1]) - 1); setOverview(null) } : null
@@ -273,8 +318,11 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       event.preventDefault()
       action()
     }
+    const onUp = (event: KeyboardEvent) => { if (event.key === 'Alt') endWalk() }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keyup', onUp)
+    window.addEventListener('blur', endWalk)
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onUp); window.removeEventListener('blur', endWalk) }
   })
 
   // A click anywhere else closes an open menu and still does what it does.
@@ -408,6 +456,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     return alertOf(sessions.filter((session) => session.workspaceID === entry.id || shown.has(session.id)))
   }
   const elsewhere = worst(projects.map((candidate) => (candidate.id === project.id ? 'idle' : alertIn(candidate.id))))
+  const besides = worst(workspaces.filter((entry) => entry.id !== workspace?.id).map(alertInWorkspace))
   const statusOf = (window: SpaceWindow) => windowStatus(window, facts)
   const alertOn = (entry: Screen) => worst(entry.windows.map(statusOf).filter(calls))
   const liveOf = (window: SpaceWindow) => (
@@ -466,38 +515,31 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   return (
     <div ref={setRoot} className="spaces" data-testid="spaces" style={{ ['--space-color' as string]: workspace.color }}>
       <header className="spaces-top titlebar titlebar-inset">
-        <div className="relative" data-menus>
-          <button className="spaces-pill" aria-label="Projects" aria-expanded={menu === 'project'} onClick={() => setMenu(menu === 'project' ? null : 'project')}>
-            <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-ok' : 'bg-bad'}`} />{project.name}
-            <AlertDot status={elsewhere} where="In another project" />
-            <span className="text-ink-500">▾</span>
+        <nav className="spaces-crumbs" aria-label="Where you are" data-menus>
+          <button className="spaces-crumb" aria-label={`Project ${project.name}`} title="Every project: the switcher" onClick={(event) => openSwitcher('project', event.currentTarget)}>
+            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${connected ? 'bg-ok' : 'bg-bad'}`} /><span key={project.id} className="spaces-crumb-name">{project.name}</span>
+            <AlertDot status={besides} where="In another workspace" /><AlertDot status={elsewhere} where="In another project" />
           </button>
-          {menu === 'project' && (
-            <div className="spaces-menu left-0" role="menu">
-              {projects.map((candidate) => (
-                <button key={candidate.id} role="menuitemradio" aria-checked={candidate.id === project.id} onClick={() => { setMenu(null); onSwitchProject(candidate.id) }}>
-                  {candidate.name}<AlertDot status={alertIn(candidate.id)} where={candidate.name} />
-                </button>))}
-              <button role="menuitem" className="text-ink-400" onClick={() => { setMenu(null); onAddProject() }}>+ Add project…</button>
-            </div>)}
-        </div>
-        <nav className="relative flex shrink-0 items-center gap-1" aria-label="Workspaces" data-menus>
-          {workspaces.map((entry) => (
-            entry.id === workspace.id && renaming ? (
-              <input key={entry.id} autoFocus className="map-rename" aria-label="Workspace name" defaultValue={entry.title}
-                     onBlur={(event) => { setRenaming(false); if (event.target.value.trim() && event.target.value !== entry.title) void api.patchWorkspace(entry.id, { title: event.target.value }).catch(reportError) }}
-                     onKeyDown={(event) => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur(); if (event.key === 'Escape') setRenaming(false) }} />
-            ) : (
-              <button key={entry.id} className={`spaces-ws ${entry.id === workspace.id ? 'spaces-ws-current' : ''}`} style={{ ['--ws' as string]: entry.color }} aria-pressed={entry.id === workspace.id} aria-expanded={entry.id === workspace.id ? menu === 'workspace' : undefined}
-                      onClick={() => (entry.id === workspace.id ? setMenu(menu === 'workspace' ? null : 'workspace') : choose(entry.id))} onDoubleClick={() => setRenaming(true)}
-                      onContextMenu={(event) => { event.preventDefault(); setMenu(null); setPillMenu({ x: event.clientX, y: event.clientY, id: entry.id }) }}>
-                <i />{entry.title}
-                {sessions.some((session) => session.workspaceID === entry.id && running.has(session.id)) && <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />}
-                <AlertDot status={alertInWorkspace(entry)} where="Here" />
-              </button>)))}
-          <button className="spaces-ws text-ink-400" aria-label="New workspace" title="A new piece of work: its master is ready for your first message, which names it"
+          <span className="spaces-crumb-sep" aria-hidden>›</span>
+          {renaming ? (
+            <input autoFocus className="map-rename" aria-label="Workspace name" defaultValue={workspace.title}
+                   onBlur={(event) => { setRenaming(false); if (event.target.value.trim() && event.target.value !== workspace.title) void api.patchWorkspace(workspace.id, { title: event.target.value }).catch(reportError) }}
+                   onKeyDown={(event) => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur(); if (event.key === 'Escape') setRenaming(false) }} />
+          ) : (
+            <button className="spaces-crumb spaces-crumb-ws" style={{ ['--ws' as string]: workspace.color }} aria-label={`Workspace ${workspace.title}`} data-status={alertInWorkspace(workspace)}
+                    title="Every workspace: the switcher. Right-click to rename, recolour, archive or delete" onClick={(event) => openSwitcher('workspace', event.currentTarget)}
+                    onContextMenu={(event) => { event.preventDefault(); setMenu(menu === 'workspace' ? null : 'workspace') }}>
+              <i /><span key={workspace.id + workspace.title} className="spaces-crumb-name">{workspace.title}</span>
+              {busy.length > 0 && <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />}
+              <AlertDot status={alertInWorkspace(workspace)} where="Here" />
+            </button>)}
+          <span className="spaces-crumb-sep" aria-hidden>›</span>
+          <button className="spaces-crumb" aria-label={`Screen ${screen.title}`} title="This workspace's screens: the switcher (⌥↑)" onClick={(event) => openSwitcher('screen', event.currentTarget)}
+                  data-status={alertOn(screen)}>
+            <span key={screen.id + screen.title} className="spaces-crumb-name">{index + 1}. {screen.title}</span><AlertDot status={alertOn(screen)} where={screen.title} />
+          </button>
+          <button className="spaces-crumb text-ink-400" aria-label="New workspace" title="A new piece of work: its main session is ready for your first message, which names it"
                   onClick={() => void api.createWorkspace(project.id).then((reply) => { choose(reply.workspace.id); if (reply.workspace.managerID) compose(reply.workspace.managerID) }).catch(reportError)}>+</button>
-          <button className="spaces-ws spaces-all text-ink-400" aria-label="All workspaces" aria-expanded={menu === 'list'} title="Every workspace of this project, newest first, archived ones too" onClick={() => setMenu(menu === 'list' ? null : 'list')}>≡</button>
           {menu === 'list' && (
             <div className="spaces-menu w-[400px]" role="menu" data-testid="workspace-list">
               <WorkspaceList projectID={project.id} workspaces={all} sessions={projectSessions} current={workspace.id} stateOf={(session) => (asking.has(session.id) ? 'asks' : running.has(session.id) ? 'working' : 'idle')}
@@ -522,17 +564,11 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
               <button role="menuitem" onClick={() => { setMenu(null); void api.workspaceManager(workspace.id, true, screen.id).catch(reportError) }}
                       title="A new main session that starts from the board">Fresh main session</button>
               <button role="menuitem" onClick={() => setMenu('list')}>All workspaces…</button>
-              {workspaces.length > 1 && <button role="menuitem" onClick={() => { setMenu(null); void archive(workspace.id, true) }} title="Put it away with everything in it; the list (≡) brings it back">Archive</button>}
+              {workspaces.length > 1 && <button role="menuitem" onClick={() => { setMenu(null); void archive(workspace.id, true) }} title="Put it away with everything in it; All workspaces… brings it back">Archive</button>}
               {workspaces.length > 1 && <button role="menuitem" className="text-bad" onClick={() => { setMenu(null); setRemoving(true) }}>Delete workspace…</button>}
             </div>)}
         </nav>
-        <nav className="spaces-dots" aria-label="Screens">
-          {workspace.screens.map((entry, at) => (
-            <button key={entry.id} aria-label={`${entry.title} (⌥${at + 1})`} aria-current={at === index} title={`${entry.title} · ⌥${at + 1}`} onClick={() => go(at)}
-                    className={at === index ? 'spaces-dot-current' : ''} data-alert={alertOn(entry) !== 'idle' || undefined} data-status={alertOn(entry)}>{at + 1}{at === index && <span>{entry.title}</span>}<AlertDot status={alertOn(entry)} where={entry.title} /></button>))}
-        </nav>
         <button className="spaces-pill ml-auto" aria-pressed={overview === 'expose'} title="This screen's windows (⌥↓)" aria-label="Windows" onClick={() => setOverview(overview === 'expose' ? null : 'expose')}><span className="pill-short">▦</span><span className="pill-long">Windows</span></button>
-        <button className="spaces-pill" aria-pressed={overview === 'all'} title="All screens (⌥↑)" aria-label="Screens" onClick={() => setOverview(overview === 'all' ? null : 'all')}><span className="pill-short">▤</span><span className="pill-long">Screens</span></button>
         {waiting.length > 0 && (
           <button className="spaces-pill text-accent" title={`Waiting for you: ${waiting.map((session) => session.title).join(', ')}`} onClick={() => place('session', waiting[0].id)}>
             <span className="dot-running h-1.5 w-1.5 rounded-full bg-accent" />Needs you{waiting.length > 1 ? ` (${waiting.length})` : ''}
@@ -585,12 +621,21 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
             onApp={launch} onCreate={create} onCycle={cycleKind} onGo={goTo} />
       </div>
       {zoom.shown === 'all' && (
-        <AllScreens workspace={workspace} current={index} titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} liveOf={liveOf} carried={carry} leaving={zoom.leaving} onGone={zoom.gone} onGo={(at) => { go(at); setOverview(null) }}
-                    onMoveWindow={(id, screenID) => void op({ op: 'window_to_screen', id, screenID })}
-                    onAddScreen={() => void op({ op: 'add_screen' })}
-                    onRename={(id, title) => { if (title.trim()) void op({ op: 'rename_screen', id, title }) }}
-                    onRemove={removeScreen}
-                    onMoveScreen={(id, at) => void op({ op: 'move_screen', id, index: at })} />)}
+        <Switcher projects={projects} workspacesOf={(id) => (id === project.id ? workspaces : allWorkspaces?.[id] || fetchedAll ? workspacesIn(id) : null)} here={{ projectID: project.id, workspaceID: workspace.id }}
+                  screen={index} level={switching.level} from={switching.from} carrying={Boolean(carry)} leaving={zoom.leaving} onGone={zoom.gone} compact={compact} onCompact={() => setCompact(!compact)}
+                  alertOf={alertInWorkspace} projectAlert={alertIn} matches={(entry, needle) => entry.title.toLowerCase().includes(needle)
+                    || sessions.some((session) => session.workspaceID === entry.id && session.title.toLowerCase().includes(needle))
+                    || entry.screens.some((one) => one.title.toLowerCase().includes(needle) || one.windows.some((window) => titleOf(window).toLowerCase().includes(needle)))}
+                  titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} onGo={travel} onClose={() => setOverview(null)} onAddProject={() => { setOverview(null); onAddProject() }}
+                  onMenu={(entry, x, y) => { if (entry.projectID === project.id) setPillMenu({ x, y, id: entry.id }) }}
+                  row={(picked) => (
+                    <ScreenRow workspace={workspace} current={index} picked={picked} titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} liveOf={liveOf} carried={carry} onGo={(at) => { travel(project.id, workspace.id, at) }}
+                               onMoveWindow={(id, screenID) => void op({ op: 'window_to_screen', id, screenID })}
+                               onAddScreen={() => void op({ op: 'add_screen' })}
+                               onRename={(id, title) => { if (title.trim()) void op({ op: 'rename_screen', id, title }) }}
+                               onRemove={removeScreen}
+                               onMoveScreen={(id, at) => void op({ op: 'move_screen', id, index: at })} />)} />)}
+      {keys && <Shortcuts onClose={() => setKeys(false)} />}
       {carry && overview === 'all' && (() => {
         const window = workspace.screens.find((entry) => entry.id === carry.home)!.windows.find((entry) => entry.id === carry.id)!
         return <div ref={ghost} className="spaces-carry-ghost" data-testid="carry-ghost"><WindowIcon kind={kindOf(window)} status={statusOf(window)} size={14} /><span>{titleOf(window)}</span></div>

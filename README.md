@@ -116,14 +116,16 @@ Project  (git repo; git init happens automatically when you add a non-git folder
   spend, GPU use, a loss curve) drawn as a table, chart or number with its trend, or a page an
   agent keeps written. Make one from a preset, from a command you try first, or by describing it
   to the main session. ⌥←/→ switch screens and add one past the ends (not from an empty one), ⌥⌫ removes one
-  (its windows move next door), ⌥1–9 jump, ⌥↑ shows all screens, ⌥↓ spreads this screen's windows. Drag a window to the
+  (its windows move next door), ⌥1–9 jump, ⌥↓ spreads this screen's windows. ⌥↑ opens the switcher: every
+  project and workspace as rows of their screens, moved through with the arrows, Enter, 1–9 or by typing; ⌥\` goes
+  back to the workspace before, and ? lists every key. The top bar is only where you are, project › workspace › screen. Drag a window to the
   left or right edge and hold it there: it comes along to the next screen; above the top, pick one of all. Two fingers sideways on the
   trackpad switch screens, like Spaces on a Mac (on/off and distance in the dock settings). A dock behind the
   bottom edge opens every app (sessions, terminal, files, a browser…) and every open window. Windows size
   from every edge; a double click on a title bar fills the screen.
   Nothing is placed or reordered by itself; "Stop all" stops every turn in the workspace.
   Every workspace is born with its main session, and its sub-sessions fold under it. A right-click on a
-  workspace archives it ("≡" lists them all and brings it back), renames or deletes it. "+ From Claude Code…" in the Sessions app brings in
+  workspace archives it ("All workspaces…" lists them and brings it back), renames or deletes it. "+ From Claude Code…" in the Sessions app brings in
   conversations you already had in the project's folders. A reload puts back the screen, windows,
   open review line, terminal tab and half-typed text.
 - **Global manager** (⌘K in Spaces, one click in Classic and Map): a session for the app itself. It makes projects and
