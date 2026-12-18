@@ -204,6 +204,15 @@ socket that went quiet does not leave it thinking. The page wears the app's colo
 to --ink-100, --accent, --ok, --warn, --bad) and takes a new theme without reloading; the main session is told to
 colour pages only with them.
 
+What changed since the window last asked is diffed by words, not markup (`diffAnswer` in `src/lib/answerDiff.ts`): a
+block is new only if its words were nowhere on the old page, so a page rewrapped, retagged or regrouped around one
+changed sentence shows one green block. Everything removed folds into one closed block on top, "N lines removed",
+each piece struck through under the heading it was near. The main session routes a later ask (`ANSWER_RULES` in
+`shared/answers.ts`): a refinement is edited in place; an unrelated ask becomes a new open chapter, the earlier ones
+closed word for word, so they carry no mark; a detour goes to a new window, the two linked by `#window:<artifact id>`
+links that bring the other window to the front, or onto this screen. Every workspace session is first told that the
+person sees only windows, that its transcript is a terse audit log, and the main session that it only routes.
+
 ## Briefs
 
 A workspace's main session keeps its brief with `set_brief` at the end of every turn: goal, now, running, needs you,

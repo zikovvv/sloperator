@@ -496,6 +496,10 @@ describe('Spaces', () => {
     act(() => { window.dispatchEvent(new MessageEvent('message', { data: { sloperator: 'size', w: 300, h: 400 }, source: tall as Window })) })
     act(() => { window.dispatchEvent(new MessageEvent('message', { data: { sloperator: 'size', w: 300, h: 400 }, source: small_ as Window })) })
     await waitFor(() => expect(ops(calls).filter((change) => change.op === 'move_window')).toEqual([{ op: 'move_window', id: 'qs', x: 50, y: 10, w: 40, h: 49 }]))
+    // A link in a page leads to its window where it is, or puts it on this screen.
+    act(() => { window.dispatchEvent(new MessageEvent('message', { data: { sloperator: 'window', id: 'q1' }, source: small_ as Window })) })
+    act(() => { window.dispatchEvent(new MessageEvent('message', { data: { sloperator: 'window', id: 'q9' }, source: small_ as Window })) })
+    await waitFor(() => expect(ops(calls).filter((change) => ['raise_window', 'place'].includes(change.op))).toEqual([{ op: 'raise_window', id: 'qw' }, { op: 'place', kind: 'artifact', ref: 'q9', screenID: 'sc1' }]))
     fireEvent.doubleClick(screen.getAllByTestId('answer-window')[0])   // a window keeps its own double-click
     expect(screen.queryByTestId('ask-box')).toBeNull()
     fireEvent.doubleClick(stage, { clientX: 300, clientY: 400 })

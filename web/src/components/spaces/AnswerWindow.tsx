@@ -30,6 +30,10 @@ const look = () => setTimeout(() => {
 document.addEventListener('mouseup', look)
 document.addEventListener('dblclick', look)
 document.addEventListener('keyup', (event) => { if (event.shiftKey) look() })
+document.addEventListener('click', (event) => {
+  const link = event.target.closest && event.target.closest('a[href^="#window:"]')
+  if (link) { event.preventDefault(); parent.postMessage({ sloperator: 'window', id: link.getAttribute('href').slice(8) }, '*') }
+})
 document.addEventListener('keydown', (event) => {
   if (['[', ']', 'Escape'].includes(event.key) && !event.altKey && !event.metaKey) parent.postMessage({ sloperator: 'key', key: event.key }, '*')
 })
@@ -85,8 +89,8 @@ function quoteBoxAt(picked: { x: number; y: number }, frame: HTMLIFrameElement) 
 }
 
 /** An answer as a page edited in place: what changed since last seen is marked, [ and ] step through its versions, Esc archives it. */
-export function AnswerWindow({ artifact: given, onArchive, onGrow }: {
-  artifact: Artifact; onArchive: () => void; /** Still as small as the ask: its first answer's page size, to grow to. */ onGrow?: (page: { w: number; h: number }) => void
+export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen }: {
+  artifact: Artifact; onArchive: () => void; /** A link to another window, by its artifact's id. */ onOpen?: (artifactID: string) => void; /** Still as small as the ask: its first answer's page size, to grow to. */ onGrow?: (page: { w: number; h: number }) => void
 }) {
   // What the socket brings, or what the window fetched itself while it waited, whichever is newer.
   const [polled, setPolled] = useState<Artifact | null>(null)
@@ -146,6 +150,7 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow }: {
       if (event.source !== frame.current?.contentWindow || !event.data?.sloperator) return
       if (event.data.sloperator === 'key') key(event.data.key)
       else if (event.data.sloperator === 'size') grow(event.data)
+      else if (event.data.sloperator === 'window') onOpen?.(event.data.id)
       else setPicked(event.data.text ? { text: event.data.text, x: event.data.x, y: event.data.y } : null)
     }
     window.addEventListener('message', onMessage)

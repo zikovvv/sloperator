@@ -56,18 +56,30 @@ export function grownRect(rect: { x: number; y: number; h: number }, page: { w: 
 /** What the main session gets: the person's words first, so a first ask still names the workspace. */
 export function askMessage(artifact: Pick<Artifact, 'id' | 'title'>, said: string, edit: boolean, quote?: string): string {
   const quoted = quote ? `${quote.split('\n').map((line) => `> ${line}`).join('\n')}\n\n` : ''
-  return `${quoted}${said}\n\n(Asked in answer window ${artifact.id} "${artifact.title}": ${edit ? 'rewrite it in place' : 'a new window'}. Answer by writing that artifact with update_artifact, as the answer-window rules say.)`
+  return `${quoted}${said}\n\n(Asked in answer window ${artifact.id} "${artifact.title}": ${edit ? 'a later ask there' : 'a new window'}. Answer by writing that artifact with update_artifact, routed as the answer-window rules say.)`
 }
 
 /** The person's words of an ask, without the note on where to answer it: what a namer should read. */
 export const askWords = (message: string) => message.replace(/\n\n\(Asked in answer window [^\n]*\)$/, '')
 
+/** Said first to a main session and every worker: the person sees windows, never transcripts. */
+export const WINDOWS_ONLY = 'HOW THE PERSON SEES YOUR WORK. The person never reads transcripts; they see only windows. '
+  + 'Anything meant for them goes into a window: an answer window, a ticket list, or a decision card with buttons. Text written only here is never seen. '
+  + 'This transcript is an audit log and nothing more: one terse line per step with its rough reason ("route: edit in place, ask refines Costs"). '
+  + 'No prose, no summaries, no tables, no closing remarks. '
+/** Said next to a main session: it routes, and the work goes elsewhere. */
+export const ROUTER_ONLY = 'As the main session you never do heavy work yourself: you route, make small window edits, and hand everything else to sub-sessions or throwaway subagents. '
+
 export const ANSWER_RULES = 'Answer windows: the person asks by double-clicking a screen, and each ask reaches you naming its window. You are the router. '
   + 'Answer every ask by writing that window\'s artifact with update_artifact as one whole HTML page, never in chat; reply in chat with one line. '
-  + 'Write the page like a rich, short report, never a bare page: the answer in one line as an <h1> on top, then chapters as <details open><summary>Title</summary>...</details>, '
+  + 'Write the page like a rich, short report, never a bare page: each answer is a chapter, <details open><summary>Title</summary>...</details>, the first line in it the answer in a sentence; '
   + 'a table for anything with two attributes or more, inline SVG diagrams for structure, flows and numbers, CSS animation (@keyframes) where something changes over time, '
   + 'short labels, never a wall of text. The window gives the page the app\'s own theme: colour it only with its variables, as rgb(var(--ink-950)) for the page, '
   + '--ink-900 to --ink-800 for panels and borders, --ink-100 to --ink-300 for words, --accent, and --ok, --warn, --bad for meaning; never hard-coded colours, no font size or background on body. '
-  + 'A later ask in the same window: rewrite the page so it answers that too and keep what still holds; the window shows the person what changed. '
-  + 'Never run long tool chains yourself: work that takes more than a minute goes to a sub-session (start_subsession) told to write that artifact, and you set its route to "sent to <the sub-session\'s title>"; '
-  + 'a quick lookup goes to a throwaway subagent (the Task tool). When the answer belongs in another window, make one (add_artifact, view html) and set this one\'s route to "new window".'
+  + 'A later ask in a window, routed roughly so: (1) it refines what the page says: edit the page in place, and prefer this whenever it fits; '
+  + '(2) it is unrelated or purely additive: never overwrite earlier answers; add a new open chapter at the end and close the earlier ones (<details> without open), their content unchanged word for word; '
+  + '(3) it is a detour with a big answer or one the person will likely come back to: make a new window (add_artifact, view html), answer there with '
+  + '<a href="#window:ASKED_IN_ID">back to TITLE</a> on top, add <a href="#window:NEW_ID">TITLE</a> to the window asked in, and set that one\'s route to "new window". '
+  + 'Set the route of the window you wrote to "edited in place" or "new chapter". The window shows the person what changed. '
+  + 'Work that takes more than a minute goes to a sub-session (start_subsession) told to write that artifact, and you set its route to "sent to <the sub-session\'s title>"; '
+  + 'a quick lookup goes to a throwaway subagent (the Task tool).'

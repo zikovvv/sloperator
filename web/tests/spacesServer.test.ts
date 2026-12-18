@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { ROUTER_ONLY, WINDOWS_ONLY } from '../shared/answers.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -441,6 +442,16 @@ describe('what a workspace session is told', () => {
     expect(as('worker')).toContain('"Infra" (id w1)')
     expect(as('worker', 'gone')).toBe('')
     expect(as(null, null)).toBe('')
+  })
+
+  it('says first, to the main session and every worker, that the person sees only windows; the main session routes and works through others', () => {
+    expect(as('manager').startsWith(WINDOWS_ONLY + ROUTER_ONLY)).toBe(true)
+    expect(as('worker').startsWith(WINDOWS_ONLY)).toBe(true)
+    expect(WINDOWS_ONLY).toMatch(/^HOW THE PERSON SEES YOUR WORK\. The person never reads transcripts; they see only windows\./)
+    expect(WINDOWS_ONLY).toContain('an answer window, a ticket list, or a decision card with buttons. Text written only here is never seen.')
+    expect(WINDOWS_ONLY).toContain('an audit log and nothing more: one terse line per step with its rough reason')
+    expect(WINDOWS_ONLY).toContain('No prose, no summaries, no tables, no closing remarks.')
+    expect(ROUTER_ONLY).toContain('never do heavy work yourself: you route, make small window edits, and hand everything else to sub-sessions or throwaway subagents')
   })
 })
 

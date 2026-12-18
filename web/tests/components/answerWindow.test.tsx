@@ -134,6 +134,12 @@ describe('a window waiting for its answer', () => {
     render(<AnswerWindow artifact={made(['<p>a</p>'], 1)} onArchive={() => {}} />)
     fromPage({ sloperator: 'size', w: 2, h: 2 })
     expect(onGrow).toHaveBeenCalledTimes(2)
+    fromPage({ sloperator: 'window', id: 'a9' })   // a link to another window, with nowhere to lead: nothing
+    cleanup()
+    const onOpen = vi.fn()
+    render(<AnswerWindow artifact={made(['<p>a</p>'], 1)} onArchive={() => {}} onOpen={onOpen} />)
+    fromPage({ sloperator: 'window', id: 'a9' })
+    expect(onOpen).toHaveBeenCalledWith('a9')
   })
 
   it('wears the app\'s theme, and takes a new one without reloading the page', async () => {

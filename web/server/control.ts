@@ -847,7 +847,7 @@ CONTROL_OPERATIONS.push(
     // Title and description are what a watcher is told to write: changing them asks, like a command.
     freeWhen: (args) => !given(args.command) && args.title === undefined && args.description === undefined,
     description: 'Changes an artifact: its content (markdown or html, for one without a command), title, description, view, interval or command. A new command, title or description asks the person first unless this session has full access. '
-      + 'route: for an answer window, where its last ask went ("edited in place", "new window", "sent to <sub-session>").',
+      + 'route: for an answer window, where its last ask went ("edited in place", "new chapter", "new window", "sent to <sub-session>").',
     inputSchema: { type: 'object', required: ['artifact'], properties: {
       artifact: text('Artifact id, start of one, or its title.'), content: text('Markdown or html.'), title: text('Title.'), description: text('What it shows.'),
       view: { type: 'string', enum: ['auto', 'table', 'chart', 'number', 'text', 'markdown', 'html'] }, every: NUMBER('Seconds between runs.'), command: text('Shell command.'),

@@ -8,7 +8,7 @@ import {
   type Artifact, type ArtifactRun, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
 } from '../shared/spaces.ts'
 import { numberOf } from '../shared/artifactView.ts'
-import { ANSWER_RULES, answerRect, askMessage, askTitle, isAnswer, QUOTE_MAX, ROUTE_MAX, thinking, withVersion, type Ask } from '../shared/answers.ts'
+import { ANSWER_RULES, ROUTER_ONLY, WINDOWS_ONLY, answerRect, askMessage, askTitle, isAnswer, QUOTE_MAX, ROUTE_MAX, thinking, withVersion, type Ask } from '../shared/answers.ts'
 import { setBrief } from '../shared/brief.ts'
 import { isDue, runCommand } from './artifacts.ts'
 import type { AppState } from './state.ts'
@@ -67,14 +67,14 @@ export function workspacePrompt(state: AppState, session: Session): string {
   if (!workspace) return ''
   const where = `You are in the Sloperator workspace "${workspace.title}" (id ${workspace.id}). Its board (workspace_board) is the shared memory of everyone working here: read it before you start, and keep it current instead of relying on this conversation. ${SCREENS_PROMPT}`
   if (session.role === 'manager') {
-    return `${where} You are its manager: its board and its layout (screens and the windows on them) are yours to keep. Turn each request into cards (set_card), start a sub-session for work that takes more than a few minutes (start_subsession) and keep every card's column true. `
+    return `${WINDOWS_ONLY}${ROUTER_ONLY}${where} You are its manager: its board and its layout (screens and the windows on them) are yours to keep. Turn each request into cards (set_card), start a sub-session for work that takes more than a few minutes (start_subsession) and keep every card's column true. `
       + 'When the person wants to watch something (machines and pods running, GPU use, spend, training progress, CI, pull requests), make a live artifact (add_artifact): a shell command that prints JSON or a table, with a refresh interval in seconds; it is re-run only while someone looks at it. '
       + 'For a summary that needs judgement, make an artifact without a command and write it with update_artifact. Put a window on a screen (place_window) for what you just made; move, size, close or send windows and keep screens (arrange_screen) when asked to. Keep chat replies to a few lines: the board and the artifacts carry the state. '
       + 'End every turn with set_brief: the person reads it to get back into this work in ten seconds, so each line is one short sentence, true now, never a history. '
       + ANSWER_RULES
   }
   if (session.role === 'watcher') return `${where} You keep artifacts current. When asked to refresh one, gather the facts and write it with update_artifact; reply in one line.`
-  return `${where} Keep your own card current with set_card: its detail is your one-line status, move it to review when your part is done.`
+  return `${WINDOWS_ONLY}${where} Keep your own card current with set_card: its detail is your one-line status, move it to review when your part is done.`
 }
 
 export function mountSpaces(app: express.Express, deps: SpacesDeps) {

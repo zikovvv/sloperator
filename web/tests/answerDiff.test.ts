@@ -4,7 +4,8 @@ import { ANSWER_STYLE, DEFAULT_THEME, diffAnswer } from '../src/lib/answerDiff.t
 
 const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html')
 const marked = (html: string) => [...parse(html).querySelectorAll('.sl-new')].map((element) => element.textContent)
-const folds = (html: string) => [...parse(html).querySelectorAll('.sl-gone')].map((element) => [element.parentElement!.tagName, element.querySelector('summary')!.textContent, element.querySelector('div')!.textContent])
+const folds = (html: string) => [...parse(html).querySelectorAll('.sl-gone')].map((element) => [element.querySelector('summary')!.textContent,
+  ...[...element.querySelectorAll('div')].map((row) => [row.querySelector('small')?.textContent ?? '', row.querySelector('del')!.textContent])])
 
 describe('what an answer page changed', () => {
   it('styles the page and marks nothing when there is nothing to compare, or nothing changed', () => {
@@ -19,18 +20,30 @@ describe('what an answer page changed', () => {
     expect(parse(diffAnswer(null, page, 'parent.x = 1')).body.lastElementChild!.outerHTML).toBe('<script>parent.x = 1</script>')
   })
 
-  it('marks new blocks green and folds removed ones in red where they were, shaped as rows and items in tables and lists', () => {
-    const before = '<h2>Cause</h2><p>The reload.</p><p>Blur.</p><ul><li>a</li><li>b</li></ul><table><tr><td>x</td></tr><tr><td>y</td></tr></table><p>end</p>'
+  it('marks new blocks green and lists every removed one in a single fold on top, each with the heading it was under', () => {
+    const before = '<p>Intro gone.</p><h2>Cause</h2><p>The reload.</p><p>Blur.</p><ul><li>a</li><li>b</li></ul><table><tr><td>x</td></tr><tr><td>y</td></tr></table><p>end</p>'
     const after = '<h2>Cause</h2><p>The reload.</p><p>41 ms each.</p><ul><li>a</li></ul><table><tr><td>y</td></tr></table><p>end</p>'
     const html = diffAnswer(before, after)
     expect(marked(html)).toEqual(['41 ms each.'])
-    expect(folds(html)).toEqual([['BODY', '1 line removed', 'Blur.'], ['LI', '1 line removed', 'b'], ['TD', '1 line removed', 'x']])
-    // Removed at the very end: folded in after the last block; several at once are counted.
-    expect(folds(diffAnswer('<p>keep</p><p>gone</p><p>too</p>', '<p>keep</p>'))).toEqual([['BODY', '2 lines removed', 'gone\ntoo']])
-    // Everything removed: folded into the empty page. Removed first, before a block of its kind; else after the one before it.
-    expect(folds(diffAnswer('<p>gone</p>', '<div></div>'))).toEqual([['BODY', '1 line removed', 'gone']])
-    expect(parse(diffAnswer('<p>gone</p><p>kept</p>', '<p>kept</p>')).body.firstElementChild!.className).toBe('sl-gone')
-    expect(folds(diffAnswer('<p>a</p><li>gone</li><h2>b</h2>', '<p>a</p><h2>b</h2>'))).toEqual([['BODY', '1 line removed', 'gone']])
+    expect(folds(html)).toEqual([['4 lines removed', ['', 'Intro gone.'], ['near: Cause', 'Blur.'], ['near: Cause', 'b'], ['near: Cause', 'x']]])
+    expect(parse(html).body.firstElementChild!.className).toBe('sl-gone')   // on top, folded
+    expect(parse(html).body.firstElementChild!.hasAttribute('open')).toBe(false)
+    expect(folds(diffAnswer('<p>keep</p><p>gone</p>', '<p>keep</p>'))).toEqual([['1 line removed', ['', 'gone']]])
+  })
+
+  it('takes the same words rewrapped, retagged or regrouped as unchanged: one changed sentence is one add and one removal', () => {
+    const before = '<h1>Lag</h1><p>The switcher reloads state. It blurs the backdrop. Each frame takes 41 ms.</p><ul><li>Screens: 9</li><li>Windows: 30</li></ul>'
+    // The whole page rewritten: chapters around it, the paragraph split, the list as a table, one sentence changed.
+    const after = '<h1>Lag</h1><details open><summary>Cause</summary><p>The switcher reloads state.</p><p>It blurs the backdrop. Each frame takes 12 ms.</p></details>'
+      + '<table><tr><td>Screens: 9</td></tr><tr><td>Windows: 30</td></tr></table>'
+    const html = diffAnswer(before, after)
+    expect(marked(html)).toEqual(['Cause', 'It blurs the backdrop. Each frame takes 12 ms.'])
+    expect(folds(html)).toEqual([['1 line removed', ['near: Lag', 'The switcher reloads state. It blurs the backdrop. Each frame takes 41 ms.']]])
+    // An answer added as a chapter, the earlier one closed: the earlier one carries no mark at all.
+    const first = '<details open><summary>Why it lags</summary><p>The reload.</p></details>'
+    const second = '<details><summary>Why it lags</summary><p>The reload.</p></details><details open><summary>Who owns it</summary><p>The UI team.</p></details>'
+    expect(marked(diffAnswer(first, second))).toEqual(['Who owns it', 'The UI team.'])
+    expect(folds(diffAnswer(first, second))).toEqual([])
   })
 
   it('diffs only the innermost blocks, and swaps visuals whole', () => {

@@ -479,7 +479,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
             const box = stage.current!.getBoundingClientRect()
             void op({ op: 'move_window', id: window.id, ...grownRect(window, page, { w: box.width, h: box.height }) })
           }
-          return <AnswerWindow artifact={artifact} onArchive={() => void op({ op: 'close_window', id: window.id })} onGrow={compact ? grow : undefined} />
+          return <AnswerWindow artifact={artifact} onArchive={() => void op({ op: 'close_window', id: window.id })} onGrow={compact ? grow : undefined} onOpen={openArtifact} />
         }
         return artifact ? <ArtifactPane artifact={artifact} looking={!fullSessionID} onEdit={() => setDialog({ artifact })} onQuote={(at) => setQuoting({ artifact, ...at })} /> : <Gone what="This artifact" />
       }
@@ -563,6 +563,12 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     const home = workspace.screens.find((entry) => entry.windows.some((window) => window.id === windowID))!
     used(windowID); look(home.id); setOverview(null)
     if (home.windows.at(-1)!.id !== windowID) void op({ op: 'raise_window', id: windowID })
+  }
+  /** A window linked from a page: to it where it is, or onto this screen. */
+  const openArtifact = (artifactID: string) => {
+    const there = everyWindow.find((entry) => entry.window.kind === 'artifact' && entry.window.ref === artifactID)
+    if (there) goTo(there.window.id)
+    else void op({ op: 'place', kind: 'artifact', ref: artifactID, screenID: screen.id })
   }
   const cycleKind = (kind: string) => {
     const order = byUse(kind).map((entry) => entry.window.id)

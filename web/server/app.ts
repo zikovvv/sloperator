@@ -572,7 +572,7 @@ export async function startServer(options: ServerOptions) {
   }
 
   /** Visual answers, and for a workspace's session where it is and what it is for. */
-  const appendedPrompt = (session: Session) => [state.settings.visualAnswers ? VISUAL_ANSWERS_PROMPT : '', workspacePrompt(state, session)].filter(Boolean).join('\n\n')
+  const appendedPrompt = (session: Session) => [workspacePrompt(state, session), state.settings.visualAnswers ? VISUAL_ANSWERS_PROMPT : ''].filter(Boolean).join('\n\n')
   const settingsOf = (session: Session, worktreePath: string) => JSON.stringify([session.accessMode, session.model, session.effort, worktreePath, appendedPrompt(session)])
 
   /** The session's Claude process, started if there is none fit for its thread and settings. */

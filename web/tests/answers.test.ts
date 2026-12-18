@@ -16,9 +16,13 @@ describe('answer windows, the pure parts', () => {
     expect(answerRect(undefined, 3)).toBeUndefined()
     expect(answerRect(Number.NaN, 3)).toBeUndefined()
     expect(askMessage({ id: 'a1', title: 'Lag' }, 'why?', false)).toMatch(/^why\?\n\n\(Asked in answer window a1 "Lag": a new window\./)
-    expect(askMessage({ id: 'a1', title: 'Lag' }, 'and now?', true)).toContain(': rewrite it in place.')
+    expect(askMessage({ id: 'a1', title: 'Lag' }, 'and now?', true)).toContain(': a later ask there.')
     expect(askMessage({ id: 'a1', title: 'Lag' }, 'how many?', true, 'every screen\nhidden too')).toMatch(/^> every screen\n> hidden too\n\nhow many\?\n\n/)
     expect(ANSWER_RULES).toContain('<details open>')
+    // The routing policy: refine in place, add a chapter and close the old ones untouched, take a detour to a new window linked both ways.
+    expect(ANSWER_RULES).toContain('(1) it refines what the page says: edit the page in place, and prefer this whenever it fits')
+    expect(ANSWER_RULES).toContain('add a new open chapter at the end and close the earlier ones (<details> without open), their content unchanged word for word')
+    expect(ANSWER_RULES).toContain('<a href="#window:ASKED_IN_ID">back to TITLE</a> on top')
     expect(answeredBy({})).toEqual([])
     expect(answeredBy({ asks: [{ at: 1, text: 'a' }, { at: 3, text: 'b' }, { at: 9, text: 'c' }], versions: [{ at: 2, content: '' }, { at: 4, content: '' }, { at: 5, content: '' }] })).toEqual([0, 1, null])
     expect(answeredBy({ asks: [{ at: 1, text: 'a' }] })).toEqual([null])
@@ -134,7 +138,7 @@ describe('asking from the screen', () => {
     await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'FAIL again', artifactID: asked.id })
     await until(() => artifactNow(asked.id), (artifact) => (artifact.failed?.at ?? 0) > artifact.asks!.at(-1)!.at, 'the failure')
     await h.post(`/api/workspace/${workspace.id}/answer`, { retry: true, artifactID: asked.id })
-    expect((await transcript(workspace.managerID!)).filter((item) => item.text.startsWith('FAIL again') && item.text.includes('rewrite it in place'))).toHaveLength(2)
+    expect((await transcript(workspace.managerID!)).filter((item) => item.text.startsWith('FAIL again') && item.text.includes('a later ask there'))).toHaveLength(2)
     // A window that failed before is left as it was when another turn fails.
     const before = (await spaces(workspace.projectID)).artifacts.filter((artifact) => artifact.failed && artifact.id !== asked.id)
     await until(() => artifactNow(asked.id), (artifact) => (artifact.failed?.at ?? 0) > artifact.asks!.at(-1)!.at, 'the failure')

@@ -1,4 +1,4 @@
-/** What an answer page changed: new blocks marked green, removed ones folded in red, visuals swapped whole. */
+/** What an answer page changed: new blocks marked green, removed ones in one red fold on top, visuals swapped whole. */
 
 const BLOCKS = 'p,li,tr,h1,h2,h3,h4,h5,h6,pre,blockquote,dt,dd,summary,figcaption'
 const VISUAL = 'svg,img,canvas,video,iframe'
@@ -22,48 +22,36 @@ table{border-collapse:collapse;margin:8px 0}td,th{border:1px solid rgb(var(--ink
 th{background:rgb(var(--ink-850));color:rgb(var(--ink-100));font-weight:600}
 svg{max-width:100%}
 .sl-new{background:rgb(var(--ok) / .16);border-radius:3px;animation:sl-glow 1.2s ease-out}
-.sl-gone{color:rgb(var(--bad));border-color:rgb(var(--bad) / .4);background:rgb(var(--bad) / .08)}.sl-gone>summary{font-weight:400;font-size:12px;color:rgb(var(--bad))}
-.sl-gone div{text-decoration:line-through;white-space:pre-wrap}
+.sl-gone{border-color:rgb(var(--bad) / .35);background:rgb(var(--bad) / .06);padding:0 10px;margin:0 0 10px}
+.sl-gone>summary{font-weight:400;font-size:12px;color:rgb(var(--bad));padding:3px 0}
+.sl-gone>div{color:rgb(var(--ink-300));font-size:12.5px;margin:4px 0 6px}.sl-gone small{display:block;font-size:11px;opacity:.75}
+.sl-gone del{text-decoration-color:rgb(var(--bad) / .7);white-space:pre-wrap}
 @keyframes sl-in{from{opacity:0;transform:translateY(-4px)}}
 @keyframes sl-glow{from{background:rgb(var(--ok) / .45)}}
 `
 
-const keyOf = (element: Element) => element.textContent!.replace(/\s+/g, ' ').trim()
+const HEADINGS = 'h1,h2,h3,h4,h5,h6,summary'
+const said = (element: Element) => element.textContent!.replace(/\s+/g, ' ').trim()
+const keyOf = (element: Element) => said(element).toLowerCase()
 /** The innermost blocks of a page, in order; a visual is not text and is never diffed. */
 function blocksOf(root: Element): Element[] {
-  return [...root.querySelectorAll(BLOCKS)].filter((element) => !element.querySelector(BLOCKS) && !element.closest(VISUAL) && keyOf(element))
+  return [...root.querySelectorAll(BLOCKS)].filter((element) => !element.closest(VISUAL) && !element.querySelector(BLOCKS) && keyOf(element))
 }
+/** All of a page's words in one line: a block whose words are in it was there, however it was wrapped or tagged. */
+const wordsOf = (blocks: Element[]) => ` ${blocks.map(keyOf).join(' ')} `
 
-/** Which of `before` stay, as pairs of indexes: the longest common run of equal blocks. */
-function common(before: string[], after: string[]): Array<[number, number]> {
-  const rows = before.length, cols = after.length
-  const table = Array.from({ length: rows + 1 }, () => new Uint16Array(cols + 1))
-  for (let i = rows - 1; i >= 0; i--) for (let j = cols - 1; j >= 0; j--) {
-    table[i][j] = before[i] === after[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1])
-  }
-  const pairs: Array<[number, number]> = []
-  for (let i = 0, j = 0; i < rows && j < cols;) {
-    if (before[i] === after[j]) { pairs.push([i, j]); i++; j++ } else if (table[i + 1][j] >= table[i][j + 1]) i++; else j++
-  }
-  return pairs
-}
-
-/** A fold of what was removed, shaped to fit where it goes: a row in a table, an item in a list. */
-function fold(doc: Document, anchor: Element, gone: string[]): Element {
+/** Everything removed in one fold on top: each piece struck through, with the heading it was under. */
+function removed(doc: Document, gone: Array<{ text: string; near: string }>): Element {
   const details = doc.createElement('details')
   details.className = 'sl-gone'
   details.innerHTML = `<summary>${gone.length} ${gone.length === 1 ? 'line' : 'lines'} removed</summary>`
-  const body = doc.createElement('div')
-  body.textContent = gone.join('\n')
-  details.append(body)
-  if (anchor.tagName === 'TR') {
-    const row = doc.createElement('tr'), cell = doc.createElement('td')
-    cell.colSpan = 99
-    cell.append(details)
-    row.append(cell)
-    return row
+  for (const piece of gone) {
+    const row = doc.createElement('div'), text = doc.createElement('del')
+    if (piece.near) { const near = doc.createElement('small'); near.textContent = `near: ${piece.near}`; row.append(near) }
+    text.textContent = piece.text
+    row.append(text)
+    details.append(row)
   }
-  if (anchor.tagName === 'LI') { const item = doc.createElement('li'); item.append(details); return item }
   return details
 }
 
@@ -79,27 +67,15 @@ export function diffAnswer(before: string | null, after: string, script = '', th
   if (before !== null && before !== after) {
     const was = blocksOf(new DOMParser().parseFromString(before, 'text/html').body)
     const now = blocksOf(doc.body)
-    const pairs = common(was.map(keyOf), now.map(keyOf))
-    const kept = new Set(pairs.map(([, j]) => j))
-    now.forEach((element, j) => { if (!kept.has(j)) element.classList.add('sl-new') })
-    // Each run of removed blocks folds in beside a kept neighbour of its own kind: after the one before it, else before the one after it.
-    let from = 0, previous: Element | undefined
-    for (const [i, j] of [...pairs, [was.length, now.length] as [number, number]]) {
-      const run = was.slice(from, i)
-      from = i + 1
-      const next = now[j] as Element | undefined
-      // Blocks that shared a container fold together: the last items of a list apart from the first rows of a table.
-      const groups: Element[][] = []
-      for (const block of run) { if (groups.at(-1)?.[0].parentElement === block.parentElement) groups.at(-1)!.push(block); else groups.push([block]) }
-      let after = previous
-      for (const group of groups) {
-        const kind = group[0].tagName, gone = group.map(keyOf)
-        if (after && (after.tagName === kind || next?.tagName !== kind)) { const folded = fold(doc, after, gone); after.after(folded); after = folded }
-        else if (next) next.before(fold(doc, next, gone))
-        else doc.body.append(fold(doc, doc.body, gone))
-      }
-      previous = next
+    const then = wordsOf(was), still = wordsOf(now)
+    for (const block of now) if (!then.includes(` ${keyOf(block)} `)) block.classList.add('sl-new')
+    const gone: Array<{ text: string; near: string }> = []
+    let near = ''
+    for (const block of was) {
+      if (!still.includes(` ${keyOf(block)} `)) gone.push({ text: said(block), near })
+      if (block.matches(HEADINGS)) near = said(block)
     }
+    if (gone.length) doc.body.prepend(removed(doc, gone))
   }
   if (script) { const tag = doc.createElement('script'); tag.textContent = script; doc.body.append(tag) }
   return `<!DOCTYPE html>${doc.documentElement.outerHTML}`
