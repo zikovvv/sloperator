@@ -16,8 +16,8 @@ import { endWalk, left, leftAt, stepBack, visited } from '../../lib/visits.ts'
 import { BriefCard } from './Brief.tsx'
 import { SessionsPanel } from './SessionsPanel.tsx'
 import { WorkerWindow } from './WorkerWindow.tsx'
-import { AnswerWindow, AskBox, QUOTE_TYPE } from './AnswerWindow.tsx'
-import { ANSWER_SIZE, grownRect, isAnswer } from '../../../shared/answers.ts'
+import { AnswerWindow, AskBox, AskField, QUOTE_TYPE } from './AnswerWindow.tsx'
+import { ANSWER_SIZE, asksHere, grownRect } from '../../../shared/answers.ts'
 import { readStored, writeStored } from '../../lib/resizable.ts'
 import { setInView } from '../../lib/notice.ts'
 import { quiet } from '../../lib/quiet.ts'
@@ -483,7 +483,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       }
       case 'artifact': {
         const artifact = artifactOf(window.ref)
-        if (artifact && isAnswer(artifact)) {
+        if (artifact && asksHere(artifact)) {
           const compact = window.w <= ANSWER_SIZE.w && window.h <= ANSWER_SIZE.h
           const grow = (page: { w: number; h: number }) => {
             const box = stage.current!.getBoundingClientRect()
@@ -530,9 +530,16 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       case 'document': {
         const { worktreeID, path } = documentOf(window.ref)!
         const worktree = worktreeOf(worktreeID)
+        // An ask about it is answered in a new window beside it.
+        const ask = (text: string) => api.answer(workspace!.id, { text, quote: `About ${path}, in ${worktree!.name}`, screenID: screen.id, x: window.x + window.w, y: window.y })
         return worktree ? (
-          <Document key={window.ref} worktree={worktree} path={path} live={!away && !covered} onSource={() => onOpenPath(worktree.id, path)}
-                    onOpen={(to) => { if (isMarkdown(to)) place('document', documentRef(worktree.id, to)); else onOpenPath(worktree.id, to) }} />) : <Gone what="This worktree" />
+          <div className="flex h-full min-h-0 flex-col">
+            <div className="min-h-0 flex-1">
+              <Document key={window.ref} worktree={worktree} path={path} live={!away && !covered} onSource={() => onOpenPath(worktree.id, path)}
+                        onOpen={(to) => { if (isMarkdown(to)) place('document', documentRef(worktree.id, to)); else onOpenPath(worktree.id, to) }} />
+            </div>
+            <AskField placeholder={`Ask about ${path.split('/').at(-1)}… Enter sends`} onSend={ask} />
+          </div>) : <Gone what="This worktree" />
       }
       case 'browser': return <Browser url={window.url ?? ''} onBrowse={(url) => void op({ op: 'browse', id: window.id, url })} />
       default: return <div className="h-full overflow-auto" data-scroll><Tasks onOpenSession={(id) => place('session', id)} onStopSession={(id) => void api.stop(id).catch(reportError)} /></div>
@@ -741,7 +748,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                   onOrder={(order) => void op({ op: 'order_windows', screenID: screen.id, ids: order })} />)}
         {carry?.edge && <div key={carry.edge + screen.id} className="spaces-carry-edge" data-testid="carry-edge" data-edge={carry.edge} style={{ animationDuration: `${carry.wait}ms` }}>{carry.edge.startsWith('new') && <span>New screen</span>}</div>}
         {reading === undefined ? <button className="sessions-tab" onClick={() => setReading(null)}>Sessions · {projectSessions.length}</button> : (
-          <SessionsPanel sessions={projectSessions} worktreeOf={worktreeOf} running={running} asking={asking} picked={reading} onPick={setReading}
+          <SessionsPanel projectID={project.id} sessions={projectSessions} workspaces={workspaces} worktreeOf={worktreeOf} running={running} asking={asking} picked={reading} onPick={setReading}
                          onClose={() => setReading(undefined)} transcript={(session) => chatOf(session)} />)}
         {/* Not over a window that fills the screen: its scrollbar is there. */}
         {!spread && !screen.windows.at(-1)?.full && (

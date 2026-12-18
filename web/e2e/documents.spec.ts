@@ -43,6 +43,12 @@ test('a markdown file in a window of its own follows the file, scrolls to its he
   await expect(shown).toContainText('Rewritten', { timeout: 10_000 })
   await shown.getByRole('link', { name: 'more' }).click()
   await expect(windowOf(page, 'more.md').getByTestId('document')).toContainText('More of it')
+  // Its ask box: an ask about the file comes back as an answer window beside it.
+  const asking = page.waitForRequest((request) => /\/answer$/.test(request.url()) && request.method() === 'POST')
+  await guide.getByPlaceholder('Ask about guide.md… Enter sends').fill('what does it cover?')
+  await guide.getByPlaceholder('Ask about guide.md… Enter sends').press('Enter')
+  expect((await asking).postDataJSON()).toMatchObject({ text: 'what does it cover?', quote: expect.stringMatching(/^About docs\/guide\.md, in /) })
+  await expect(page.getByTestId('answer-window')).toHaveCount(1)
   await page.reload()
   await expect(windowOf(page, 'guide.md').getByTestId('document')).toContainText('Rewritten')
   await windowOf(page, 'guide.md').locator('.spaces-titlebar').click()

@@ -217,6 +217,16 @@ An older version ([ and ]) is shown against the one before it; the latest agains
 asked, or against the one before it when everything was seen, so there is a diff whenever there is a previous version.
 "Diff" in the window bar turns the marks off and on, remembered per window.
 
+A window with a version the person has not clicked into is outlined in the accent colour (`data-unseen`); a click in
+it, its page included, clears it and the outline fades over a second (`orchestrator.answerLooked`). Down the page's
+right edge a map stands in for the scrollbar: a bar per block, headings brighter, folded chapters thin, a green or red
+tick per change, the part on screen as a box; a press or drag on it scrolls there, a tick jumps to its change. When a
+change is off screen a pointer says how many are below (or above) and goes to the nearest; n and Shift+n step through
+them. A right-click in the page opens our own menu (copy, ask about it, versions, the diff, archive), never the
+browser's. A page a session wrote, not a command's output, is an answer window too, its page the first version; a
+document window has an ask box whose answer comes in a new window beside it. After writing a window the main session
+checks the others for anything the change made stale and updates them, routed "updated from <window>".
+
 The server sends every page a beat (`{ type: 'beat', every }`, 15 s) and pings it; a page that hears no beat for three
 intervals takes its socket for dead (a proxy's broken pipe leaves it open but silent), opens a new one and fetches
 again, and the server drops a page that answered no ping. A waiting answer window's own poll is only the fallback.
@@ -239,7 +249,9 @@ The person never reads a transcript on a screen. A session's window, the ones th
 its plan as its last `TodoWrite` left it (else its last line), and an ask box that sends to that session. A workspace
 from before had its session windows shrunk to that size once (`toStatusWindows`, flag `statusWindows`), where they were;
 no session was stopped. Transcripts open only in the **Sessions** panel, from the tab at the bottom edge or a status
-window's **Transcript**: every session of the project, folded by checkout, the picked one read beside the list.
+window's **Transcript**: every session of the project, folded by checkout, each main session's workers nested under
+it and each session's running subagents under that (`/api/project/:id/live`, every 3 s while open), the picked one read
+beside the list.
 
 ## Quotes
 

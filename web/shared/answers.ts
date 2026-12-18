@@ -11,6 +11,8 @@ export const QUOTE_MAX = 4000
 export const ANSWER_SIZE = { w: 26, h: 16 }
 
 export const isAnswer = (artifact: Pick<Artifact, 'asks'>) => (artifact.asks?.length ?? 0) > 0
+/** Shown as an answer window, with its ask box: asked in, or a page a session wrote (not a command's output). */
+export const asksHere = (artifact: Pick<Artifact, 'asks' | 'view' | 'command'>) => isAnswer(artifact) || (artifact.view === 'html' && !artifact.command)
 /** The version that answered each ask: the first page written after it, or null while it waits. */
 export function answeredBy(artifact: Pick<Artifact, 'asks' | 'versions'>): Array<number | null> {
   const versions = artifact.versions ?? []
@@ -82,4 +84,7 @@ export const ANSWER_RULES = 'Answer windows: the person asks by double-clicking 
   + '<a href="#window:ASKED_IN_ID">back to TITLE</a> on top, add <a href="#window:NEW_ID">TITLE</a> to the window asked in, and set that one\'s route to "new window". '
   + 'Set the route of the window you wrote to "edited in place" or "new chapter"; the first answer in a new window leaves its route "new window". The window shows the person what changed. '
   + 'Work that takes more than a minute goes to a sub-session (start_subsession) told to write that artifact, and you set its route to "sent to <the sub-session\'s title>"; '
-  + 'a quick lookup goes to a throwaway subagent (the Task tool).'
+  + 'a quick lookup goes to a throwaway subagent (the Task tool). '
+  + 'An ask to load, show or open something in a viewer or window is done in that same turn: open it (place_window, add_artifact), then answer with one line and a link to it; never only reply in chat, never ask back first. '
+  + 'Updates ripple: after you write a window, check this workspace\'s other windows (list_workspaces, its artifacts) for any the change makes wrong or stale: '
+  + 'a fact stated there too, a decision it rests on, a status. Edit each of those in place as well, and set its route to "updated from <the window you wrote>". Usually there are none; never touch one the change does not affect.'

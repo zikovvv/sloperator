@@ -28,6 +28,14 @@ svg{max-width:100%}
 .sl-gone del{text-decoration-color:rgb(var(--bad) / .7);white-space:pre-wrap}
 @keyframes sl-in{from{opacity:0;transform:translateY(-4px)}}
 @keyframes sl-glow{from{background:rgb(var(--ok) / .45)}}
+html{scrollbar-width:none}html::-webkit-scrollbar{display:none}html.sl-mapped body{margin-right:52px}
+#sl-map{position:fixed;top:0;right:0;bottom:0;width:36px;background:rgb(var(--ink-900) / .9);border-left:1px solid rgb(var(--ink-800));cursor:pointer;z-index:2147483646;touch-action:none}
+#sl-map>i{position:absolute;left:4px;background:rgb(var(--ink-300) / .3);border-radius:1px}#sl-map>i.sl-h{background:rgb(var(--ink-100) / .6)}
+#sl-map>i.sl-fold{background:rgb(var(--accent) / .55);height:2px!important}
+#sl-map>b{position:absolute;right:0;width:9px;height:3px;margin-top:-1px;cursor:pointer}.sl-tick-new{background:rgb(var(--ok))}.sl-tick-gone{background:rgb(var(--bad))}
+#sl-map>.sl-view{position:absolute;left:0;right:0;background:rgb(var(--ink-100) / .07);border:1px solid rgb(var(--ink-300) / .35);border-radius:2px;pointer-events:none}
+#sl-next{position:fixed;left:50%;bottom:10px;transform:translateX(-50%);font:12px var(--ui-font,system-ui);padding:3px 10px;border-radius:99px;border:1px solid rgb(var(--ok) / .5);
+background:rgb(var(--ink-900));color:rgb(var(--ink-100));cursor:pointer;z-index:2147483646;box-shadow:0 2px 8px rgb(0 0 0 / .3)}#sl-next[data-up]{top:10px;bottom:auto}#sl-next[hidden],#sl-map[hidden]{display:none}
 `
 
 const HEADINGS = 'h1,h2,h3,h4,h5,h6,summary'

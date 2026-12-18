@@ -483,6 +483,15 @@ describe('Spaces', () => {
     vi.mocked(Date.now).mockRestore()
   })
 
+  it('a page a session wrote is an answer window too: its page is the first version, and it has the ask box', async () => {
+    const page = artifact('pg', { command: null, view: 'html', content: '<p>The plan.</p>' })
+    const own = workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('pw', 'artifact', 'pg')] }] })
+    await mount({}, { spaces: async () => ({ workspaces: [own, second], artifacts: [page] }) })
+    const shown = screen.getByTestId('answer-window')
+    expect(shown.textContent).toContain('v1 of 1')
+    expect(within(shown).getByPlaceholderText(/Ask about this/)).toBeTruthy()
+  })
+
   it('asks from the screen: double-click or ⌥A opens a box where you are, Enter makes the answer window, which archives to the shelf', async () => {
     const asked = artifact('q1', { command: null, view: 'html', asks: [{ at: 1, text: 'why?' }], versions: [{ at: 2, content: '<p>Because.</p>' }], route: 'new window' })
     const small = { ...asked, id: 'q2' }
@@ -811,6 +820,7 @@ describe('Spaces', () => {
     const { calls } = await mount({ asking: new Set(['s3']) }, {
       spaces: async () => ({ workspaces: [own, second], artifacts: [] }),
       transcriptEnd: async (id: string) => (id === 's1' ? [{ id: 'a', role: 'assistant', text: 'Starting.', timestamp: 1 }, plan] : id === 's2' ? [{ id: 'b', role: 'assistant', text: 'All swept.\nMore detail', timestamp: 1 }] : []),
+      live: async () => ({ sessions: { s1: { running: true, background: [], tool: null, subagents: [{ id: 'g1', description: 'Scan the logs', startedAt: 1 }] } } }),
     })
     const status = (id: string) => within(screen.getAllByTestId('window').find((element) => element.dataset.id === id)!)
     await waitFor(() => expect(status('wk').getByRole('list', { name: 'Its plan' }).textContent).toBe('Read the logsSweepReport'))
@@ -827,7 +837,10 @@ describe('Spaces', () => {
     fireEvent.click(status('wk').getByRole('button', { name: 'Transcript' }))
     const panel = screen.getByTestId('sessions-panel')
     expect(within(panel).getByTestId('chat').textContent).toContain('Sweeper')
-    expect([...panel.querySelectorAll('summary')].map((folder) => folder.textContent)).toEqual(['acme', 'Runs'])
+    // The main session's workers nest under it, wherever they work; a session's running subagents under that.
+    expect([...panel.querySelectorAll('summary')].map((folder) => folder.textContent)).toEqual(['acme'])
+    expect(within(within(panel).getByRole('group', { name: 'Manager · Main' })).getByRole('group', { name: 'Sweeper' })).toBeTruthy()
+    await waitFor(() => expect(within(within(panel).getByRole('group', { name: 'Sweeper' })).getByText('Scan the logs')).toBeTruthy())
     expect(within(panel).getByRole('button', { name: /Sweeper/ }).getAttribute('aria-current')).toBe('true')
     expect(['Manager · Main', 'Loose', 'Sweeper'].map((name) => within(panel).getByRole('button', { name: new RegExp(name) }).textContent)).toEqual(['Manager · Mainworking', 'Looseasks', 'Sweeper'])
     fireEvent.click(within(panel).getByRole('button', { name: 'Close the sessions' }))
@@ -849,12 +862,17 @@ describe('Spaces', () => {
     const screens = [{ id: 'sc1', title: 'Screen 1', windows: [win('gone', 'document', 'nope:a.md'), win('rev', 'review', 'w2'), win('f', 'files', 'w2'), win('doc', 'document', 'w2:docs/guide.md')] }]
     const texts: Record<string, string> = { '/wt/runs/docs/guide.md': '# Guide\n\n[next](next.md) and [code](../src/app.py)', '/wt/runs/README.md': '# Read me' }
     const { calls, handlers } = await mount({ storeWorkspaces: [workspaceOf({ screens }), second] }, {
-      tree: async () => ({ files: [{ path: 'README.md' }] }), fileNow: async (path: string) => ({ version: '1', text: texts[path] }) })
+      tree: async () => ({ files: [{ path: 'README.md' }] }), fileNow: async (path: string) => ({ version: '1', text: texts[path] }), answer: async () => ({}) })
     const named = (id: string) => screen.getAllByTestId('window').find((element) => element.dataset.id === id)!
     expect(named('doc').querySelector('.spaces-titlebar .font-semibold')!.textContent).toBe('docs/guide.md')
     expect(named('gone').textContent).toContain('This worktree is gone.')
     await waitFor(() => expect(within(named('doc')).getByTestId('document').textContent).toContain('Guide'))
     expect(named('doc').textContent).toContain('Runs')   // whose copy of the file it is
+    // An ask about it makes an answer window beside it.
+    const askIt = within(named('doc')).getByPlaceholderText('Ask about guide.md… Enter sends')
+    fireEvent.change(askIt, { target: { value: 'what is next?' } })
+    fireEvent.keyDown(askIt, { key: 'Enter' })
+    await waitFor(() => expect(calls.find(([name]) => name === 'answer')![1]).toEqual(['ws', { text: 'what is next?', quote: 'About docs/guide.md, in Runs', screenID: 'sc1', x: 31, y: 1 }]))
     fireEvent.click(within(named('doc')).getByRole('link', { name: 'next' }))
     fireEvent.click(within(named('doc')).getByRole('link', { name: 'code' }))
     fireEvent.click(within(named('doc')).getByRole('button', { name: 'Source' }))

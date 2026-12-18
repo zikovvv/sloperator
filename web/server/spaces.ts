@@ -428,7 +428,9 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
       artifact = { ...rest, asks: [...asked!.asks!.slice(0, -1), ask] }
       artifactChanged(artifact)
     } else if (asked) {
-      artifact = { ...asked, asks: [...(asked.asks ?? []), ask], route: 'edited in place' }
+      // A page written before anyone asked in it keeps that page as its first version.
+      const first = !asked.asks?.length && asked.content ? { versions: [{ at: asked.updatedAt, content: asked.content }] } : {}
+      artifact = { ...asked, ...first, asks: [...(asked.asks ?? []), ask], route: 'edited in place' }
       artifactChanged(artifact)
     } else {
       artifact = {

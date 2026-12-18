@@ -23,6 +23,8 @@ describe('answer windows, the pure parts', () => {
     expect(ANSWER_RULES).toContain('(1) it refines what the page says: edit the page in place, and prefer this whenever it fits')
     expect(ANSWER_RULES).toContain('add a new open chapter at the end and close the earlier ones (<details> without open), their content unchanged word for word')
     expect(ANSWER_RULES).toContain('<a href="#window:ASKED_IN_ID">back to TITLE</a> on top')
+    expect(ANSWER_RULES).toContain('Updates ripple: after you write a window, check this workspace\'s other windows')
+    expect(ANSWER_RULES).toContain('the first answer in a new window leaves its route "new window"')
     expect(answeredBy({})).toEqual([])
     expect(answeredBy({ asks: [{ at: 1, text: 'a' }, { at: 3, text: 'b' }, { at: 9, text: 'c' }], versions: [{ at: 2, content: '' }, { at: 4, content: '' }, { at: 5, content: '' }] })).toEqual([0, 1, null])
     expect(answeredBy({ asks: [{ at: 1, text: 'a' }] })).toEqual([null])
@@ -107,7 +109,7 @@ describe('asking from the screen', () => {
 
     // An artifact made otherwise becomes an answer window when asked in.
     const plain = (await json(await h.post(`/api/workspace/${workspace.id}/artifact`, { title: 'Notes', content: 'x' }))).artifact
-    expect((await json(await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'tidy it', artifactID: plain.id }))).artifact).toMatchObject({ asks: [{ text: 'tidy it' }], route: 'edited in place' })
+    expect((await json(await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'tidy it', artifactID: plain.id }))).artifact).toMatchObject({ asks: [{ text: 'tidy it' }], route: 'edited in place', versions: [{ content: 'x' }] })
     // What happened since, as the app serves it.
     expect((await h.get(`/api/workspace/${workspace.id}/since?t=0`)).status).toBe(200)
 
