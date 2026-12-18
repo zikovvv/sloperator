@@ -80,6 +80,6 @@ export const ANSWER_RULES = 'Answer windows: the person asks by double-clicking 
   + '(2) it is unrelated or purely additive: never overwrite earlier answers; add a new open chapter at the end and close the earlier ones (<details> without open), their content unchanged word for word; '
   + '(3) it is a detour with a big answer or one the person will likely come back to: make a new window (add_artifact, view html), answer there with '
   + '<a href="#window:ASKED_IN_ID">back to TITLE</a> on top, add <a href="#window:NEW_ID">TITLE</a> to the window asked in, and set that one\'s route to "new window". '
-  + 'Set the route of the window you wrote to "edited in place" or "new chapter". The window shows the person what changed. '
+  + 'Set the route of the window you wrote to "edited in place" or "new chapter"; the first answer in a new window leaves its route "new window". The window shows the person what changed. '
   + 'Work that takes more than a minute goes to a sub-session (start_subsession) told to write that artifact, and you set its route to "sent to <the sub-session\'s title>"; '
   + 'a quick lookup goes to a throwaway subagent (the Task tool).'

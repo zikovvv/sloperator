@@ -599,6 +599,8 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     if (!artifact) return fail(response, 404, 'No such artifact')
     try {
       const fields = artifactFields(request.body, workspaceOf(artifact.workspaceID)!)
+      // A window's first answer made it: models call that "edited in place" too.
+      if (artifact.route === 'new window' && artifact.asks?.length === 1 && !artifact.content && fields.route === 'edited in place') delete fields.route
       // Output of another command, or of the same one in another checkout, is not this one's.
       const rerun = (fields.command !== undefined && fields.command !== artifact.command) || (fields.worktreeID !== undefined && fields.worktreeID !== artifact.worktreeID)
       const at = Date.now()

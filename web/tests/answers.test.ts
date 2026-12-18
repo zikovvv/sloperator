@@ -89,6 +89,9 @@ describe('asking from the screen', () => {
     expect(after.workspaces[0].screens[0].windows.find((window) => window.ref === answer.id)).toMatchObject({ kind: 'artifact', x: 30, y: 84, w: 26, h: 16 })
     expect((await transcript(workspace.managerID!)).some((item) => item.role === 'user' && item.text.startsWith(`Why does the switcher lag?\n\n(Asked in answer window ${answer.id}`))).toBe(true)
 
+    // Its first answer made it: "edited in place" there keeps "new window".
+    await run('update_artifact', { artifact: answer.id, route: 'edited in place' })
+    expect((await spaces(workspace.projectID)).artifacts.find((entry) => entry.id === answer.id)!.route).toBe('new window')
     // The main session writes it; each new page is a version, the same page again is not, and the route says where the ask went.
     await run('update_artifact', { artifact: answer.id, content: '<p>The reload.</p>', route: '  sent to\n Lag fix ' })
     await run('update_artifact', { artifact: answer.id, content: '<p>The reload.</p>' })

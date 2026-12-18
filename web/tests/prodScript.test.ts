@@ -18,6 +18,7 @@ const commit = (file: string, text: string) => {
 }
 /** Runs the script with launchd, curl, npm and the clock played by files in `fake`. */
 const run = (args: string[], env: Record<string, string> = {}) => {
+  if (!env.NO_VERDICT) looked(true)
   const done = spawnSync('/bin/bash', [join(repo, 'web/scripts/prod.sh'), ...args], {
     encoding: 'utf8', env: { HOME: join(root, 'home'), SHELL: '/bin/bash', FAKE: join(root, 'fake'), PROD: prod, PATH: `${join(root, 'bin')}:${process.env.PATH}`, GIT_CONFIG_GLOBAL: '/dev/null',
       GIT_AUTHOR_NAME: 'Jane', GIT_AUTHOR_EMAIL: 'jane@example.com', GIT_COMMITTER_NAME: 'Jane', GIT_COMMITTER_EMAIL: 'jane@example.com', ...env },
@@ -27,6 +28,12 @@ const run = (args: string[], env: Record<string, string> = {}) => {
 const calls = () => (existsSync(fake('calls')) ? readFileSync(fake('calls'), 'utf8').trim().split('\n').filter(Boolean) : [])
 const forget = () => rmSync(fake('calls'), { force: true })
 const at = (dir: string) => git(dir, 'rev-parse', 'HEAD')
+/** The look check's verdict on dev/v3 as it is now. */
+const looked = (pass: boolean, commit = '', clean = true) => {
+  const head = commit || (() => { try { return git(repo, 'rev-parse', 'dev/v3') } catch { return 'none' } })()
+  mkdirSync(join(repo, 'web/look-results'), { recursive: true })
+  writeFileSync(join(repo, 'web/look-results/verdict.json'), JSON.stringify({ commit: head, clean, pass, steps: [] }, null, 1))
+}
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'orch-prod-')))
@@ -46,7 +53,7 @@ esac`)
 case "$*" in *api/tasks*) cat "$FAKE/tasks" 2>/dev/null || echo '{"tasks":[]}' ;; esac`)
   git(repo, 'init', '-qb', 'main'); git(repo, 'config', 'user.email', 'jane@example.com'); git(repo, 'config', 'user.name', 'Jane')
   mkdirSync(join(repo, 'web/scripts'), { recursive: true }); cpSync(SCRIPT, join(repo, 'web/scripts/prod.sh'))
-  writeFileSync(join(repo, '.gitignore'), 'node_modules/\n')
+  writeFileSync(join(repo, '.gitignore'), 'node_modules/\nweb/look-results/\n')
   commit('web/src/page.txt', 'one')
   git(repo, 'checkout', '-qb', 'dev/v3')
 })
@@ -64,6 +71,19 @@ describe('the script that keeps the person\'s own copy', () => {
     expect(execFileSync('plutil', ['-lint', plist], { encoding: 'utf8' })).toContain('OK')
     expect(run(['status']).said).toMatch(/answering at http:\/\/localhost:5280[\s\S]*0 commit\(s\) behind/)
     expect(run(['run'])).toMatchObject({ code: 1, said: expect.stringContaining('run belongs to') })   // only in its own worktree
+  })
+
+  it('promotes only a commit the look check passed, from a clean tree', () => {
+    run(['install'])
+    commit('web/src/page.txt', 'two')
+    const before = at(prod)
+    rmSync(join(repo, 'web/look-results'), { recursive: true, force: true })
+    for (const verdict of [() => {}, () => looked(false), () => looked(true, 'f'.repeat(40)), () => looked(true, '', false)]) {
+      verdict()
+      expect(run(['promote'], { NO_VERDICT: '1' })).toMatchObject({ code: 1, said: expect.stringContaining('no passing look check on') })
+      expect(at(prod)).toBe(before)
+    }
+    expect(run(['promote'])).toMatchObject({ code: 0, said: expect.stringContaining('now on') })
   })
 
   it('brings dev into prod: the page alone restarts nothing, the server only with nobody at work, or forced', () => {
