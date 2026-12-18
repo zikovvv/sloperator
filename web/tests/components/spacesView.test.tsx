@@ -805,6 +805,38 @@ describe('Spaces', () => {
     expect(ops(calls).at(-1)).toEqual({ op: 'place', kind: 'browser', ref: null, screenID: 'sc1' })
   })
 
+  it('a session the main one started is a small status window: its state, its plan, an ask to it; transcripts only in the Sessions panel', async () => {
+    const plan = { id: 'td', role: 'tool', text: '', toolName: 'TodoWrite', timestamp: 2, toolInput: { todos: [{ content: 'Read the logs', status: 'completed' }, { content: 'Sweep', status: 'in_progress' }, { content: 'Report' }, { status: 'odd' }] } }
+    const own = workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('wk', 'session', 's1'), win('wk2', 'session', 's2'), win('wk3', 'session', 's3')] }] })
+    const { calls } = await mount({ asking: new Set(['s3']) }, {
+      spaces: async () => ({ workspaces: [own, second], artifacts: [] }),
+      transcriptEnd: async (id: string) => (id === 's1' ? [{ id: 'a', role: 'assistant', text: 'Starting.', timestamp: 1 }, plan] : id === 's2' ? [{ id: 'b', role: 'assistant', text: 'All swept.\nMore detail', timestamp: 1 }] : []),
+    })
+    const status = (id: string) => within(screen.getAllByTestId('window').find((element) => element.dataset.id === id)!)
+    await waitFor(() => expect(status('wk').getByRole('list', { name: 'Its plan' }).textContent).toBe('Read the logsSweepReport'))
+    expect(status('wk').getAllByRole('listitem').map((item) => item.dataset.status)).toEqual(['completed', 'in_progress', 'pending', 'pending'])
+    expect([status('wk').getByRole('status').textContent, status('wk2').getByRole('status').textContent, status('wk3').getByRole('status').textContent]).toEqual(['done', 'working', 'waiting for you'])
+    await waitFor(() => expect(status('wk2').getByText('All swept.')).toBeTruthy())
+    expect(status('wk3').getByText('No plan yet.')).toBeTruthy()
+    expect(screen.queryByTestId('chat')).toBeNull()   // no transcript on the screens
+    const ask = status('wk').getByPlaceholderText('Ask Sweeper…')
+    fireEvent.change(ask, { target: { value: 'how far?' } })
+    fireEvent.keyDown(ask, { key: 'Enter' })
+    await waitFor(() => expect(calls.find(([name]) => name === 'send')![1]).toEqual(['s1', 'how far?']))
+    // Its transcript: from the window, or from the Sessions tab at the bottom edge, folded by checkout.
+    fireEvent.click(status('wk').getByRole('button', { name: 'Transcript' }))
+    const panel = screen.getByTestId('sessions-panel')
+    expect(within(panel).getByTestId('chat').textContent).toContain('Sweeper')
+    expect([...panel.querySelectorAll('summary')].map((folder) => folder.textContent)).toEqual(['acme', 'Runs'])
+    expect(within(panel).getByRole('button', { name: /Sweeper/ }).getAttribute('aria-current')).toBe('true')
+    expect(['Manager · Main', 'Loose', 'Sweeper'].map((name) => within(panel).getByRole('button', { name: new RegExp(name) }).textContent)).toEqual(['Manager · Mainworking', 'Looseasks', 'Sweeper'])
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close the sessions' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Sessions · / }))
+    expect(within(screen.getByTestId('sessions-panel')).getByText('Pick a session to read it.')).toBeTruthy()
+    fireEvent.click(within(screen.getByTestId('sessions-panel')).getByRole('button', { name: /Loose/ }))
+    expect(within(screen.getByTestId('sessions-panel')).getByTestId('chat').textContent).toContain('Loose')
+  })
+
   it('a session window changes what its session runs on, and says its branch', async () => {
     const { calls } = await mount()
     const bar = within(screen.getAllByTestId('window').find((element) => element.dataset.id === 'ses')!).getByTestId('session-bar')

@@ -109,7 +109,9 @@ test('Claude Code conversations of the project come into the workspace from the 
     await expect(dialog).toBeHidden()
     await page.getByTestId('picker').getByRole('group', { name: 'Main' }).getByRole('button', { name: /1 sub-session/ }).click()   // folded under the master
     await page.getByTestId('picker').getByText('Pods last week').click()
-    await expect(windowOf(page, 'Pods last week').getByText('Which pods are running?')).toBeVisible()
+    await expect(windowOf(page, 'Pods last week').getByTestId('worker-window')).toBeVisible()   // on the screen, its status
+    await windowOf(page, 'Pods last week').getByRole('button', { name: 'Transcript' }).click()
+    await expect(page.getByTestId('sessions-panel').getByText('Which pods are running?')).toBeVisible()
   } finally { rmSync(folder, { recursive: true, force: true }); rmSync(real, { recursive: true, force: true }) }
 })
 

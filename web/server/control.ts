@@ -975,7 +975,7 @@ CONTROL_OPERATIONS.push(
   {
     name: 'start_subsession',
     description: 'Starts a session in the workspace on a card: in the given worktree, a new worktree of its own (new_worktree), or the project\'s checkout. '
-      + 'It gets a card in Doing (the card given, or a new one titled like it) and its window on the screen yours is on; brief is its first message.',
+      + 'It gets a card in Doing (the card given, or a new one titled like it) and a small status window (its plan, and an ask box to it) on the screen yours is on; brief is its first message.',
     inputSchema: { type: 'object', required: ['title'], properties: {
       workspace: SPACE, title: text('What it works on; also its card\'s title.'), brief: text('Its first message: the task, with what it needs to know.'),
       worktree: WORKTREE, new_worktree: flag('A new worktree and branch of its own.'), card: text('An existing card to put it on.'),

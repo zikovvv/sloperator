@@ -26,7 +26,7 @@ export interface WindowContract {
   does: string
 }
 export const WINDOWS: Record<WindowKind, WindowContract> = {
-  session: { name: 'Session', group: 'Sessions', shows: 'session', size: { w: 34, h: 86 }, reads: 'the end of its conversation', does: 'send_message, read_session' },
+  session: { name: 'Session', group: 'Sessions', shows: 'session', size: { w: 24, h: 34 }, reads: 'the end of its conversation', does: 'send_message, read_session' },
   board: { name: 'Board', group: 'Boards', shows: 'workspace', size: { w: 56, h: 60 }, reads: 'every card by column', does: 'set_card' },
   artifact: { name: 'Artifact', group: 'Artifacts', shows: 'artifact', size: { w: 40, h: 44 }, reads: 'what it shows now', does: 'update_artifact, remove_artifact' },
   terminal: { name: 'Terminal', group: 'Terminals', shows: 'checkout', size: { w: 50, h: 40 }, reads: 'the last output of its shells (asks the person first)', does: 'place it' },
@@ -112,6 +112,8 @@ export interface Workspace {
   brief?: import('./brief.ts').Brief | null
   /** Its main session's window was taken off the screens once; see hideMain. */
   mainHidden?: boolean
+  /** Its session windows were shrunk to status windows once; see toStatusWindows. */
+  statusWindows?: boolean
 }
 
 /** What a workspace made with "+" is called until its first message names it. */
@@ -239,7 +241,7 @@ export function resizeRect(from: Rect, edge: Edge, dx: number, dy: number): Rect
 
 export function newWorkspace(id: string, projectID: string, title: string, color: string, now: number): Workspace {
   const screen: Screen = { id: `${id}:screen:1`, title: 'Screen 1', windows: [] }
-  const workspace = { id, projectID, title, color, managerID: null, screens: [screen], cards: [], createdAt: now, mainHidden: true }
+  const workspace = { id, projectID, title, color, managerID: null, screens: [screen], cards: [], createdAt: now, mainHidden: true, statusWindows: true }
   return placeWindow(workspace, screen.id, { id: `${id}:board`, kind: 'board', ref: id }, { x: 2, y: 3, w: 56, h: 60 })
 }
 
@@ -253,6 +255,12 @@ const mapScreens = (workspace: Workspace, change: (screen: Screen) => Screen): W
 export const hideMain = (workspace: Workspace): Workspace => workspace.mainHidden ? workspace : {
   ...workspace, mainHidden: true,
   screens: workspace.screens.map((screen) => ({ ...screen, windows: screen.windows.filter((window) => !(window.kind === 'session' && window.ref === workspace.managerID)) })),
+}
+
+/** Once, for a workspace from before: a session window is a small status window now, its transcript in the Sessions panel. */
+export const toStatusWindows = (workspace: Workspace): Workspace => workspace.statusWindows ? workspace : {
+  ...workspace, statusWindows: true,
+  screens: workspace.screens.map((screen) => ({ ...screen, windows: screen.windows.map(({ full, ...window }) => (window.kind === 'session' ? { ...window, ...WINDOWS.session.size } : { ...window, ...(full ? { full } : {}) })) })),
 }
 
 /** At a place among the others, or at the end. Its name is the first number not taken. */

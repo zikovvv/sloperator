@@ -67,8 +67,8 @@ Project  (git repo; git init happens automatically when you add a non-git folder
 - **Review panel** (right side): the whole file with its changes inline, against the worktree's
   base, the default branch, a commit, or just the last turn; comments and quotes go straight into
   the chat; **pyright/tsserver navigation** - ⌘-click or F12 for definitions, ⇧F12 for usages.
-- **Quotes and side chats**: select words in a chat, a file or an artifact to quote them in the next message, or to
-  ask about them in a side chat that leaves the session alone.
+- **Quotes**: select words in a chat, a file or an artifact to quote them in the next message, or, in Spaces, to
+  ask about them in a window of their own.
 - **Stacks**: a stack of worktrees where each layer builds on the one below; update them bottom
   to top, open their pull requests chained, land the bottom one.
 - **Live activity**: every tool call, process and subagent of a running turn, with kill switches.

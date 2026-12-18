@@ -69,7 +69,7 @@ describe('windows', () => {
     expect(workspace.screens[0].windows[2]).toMatchObject({ x: 59, y: 46, w: 40, h: 44 })
     workspace = placeWindow(workspace, screen1, { id: 'd', kind: 'artifact', ref: 'r3' })
     expect(workspace.screens[0].windows[3]).toMatchObject({ x: 1, y: 46 })   // full: the spot it covers least
-    expect(placeWindow(workspace, screen1, { id: 'e', kind: 'session', ref: 's1' }).screens[0].windows[4]).toMatchObject({ w: 34, h: 86 })
+    expect(placeWindow(workspace, screen1, { id: 'e', kind: 'session', ref: 's1' }).screens[0].windows[4]).toMatchObject({ w: 24, h: 34 })   // a session is a small status window
     const empty = removeWindow(removeWindow(removeWindow(removeWindow(workspace, 'w1:board'), 'a'), 'b'), 'd')
     expect(placeWindow(empty, screen1, { id: 'c', kind: 'usage', ref: null }).screens[0].windows[0]).toMatchObject({ x: 1, y: 1 })
     expect(placeWindow(empty, screen1, { id: 'c', kind: 'usage', ref: null }, { x: 50, y: 50, w: 80, h: 80 }).screens[0].windows[0]).toMatchObject({ x: 20, y: 20, w: 80, h: 80 })

@@ -55,6 +55,13 @@ turn() {
     echo '{"type":"result","is_error":true,"subtype":"error_during_execution","errors":["No conversation found with session ID: fake"]}'
     return 1
   fi
+  # TODOS: writes a plan with TodoWrite, as a worker does, then answers.
+  if [[ "$prompt" == *"TODOS"* ]]; then
+    echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t30","name":"TodoWrite","input":{"todos":[{"content":"Read the logs","status":"completed"},{"content":"Sweep the bots","status":"in_progress"},{"content":"Report back","status":"pending"}]}}]}}'
+    echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t30","content":"ok"}]}}'
+    result
+    return 0
+  fi
   # CRASHQUIET: dies with a status and not a word on stderr.
   if [[ "$prompt" == *"CRASHQUIET"* ]]; then return 3; fi
   # STUBBORN: ignores the polite signals; only SIGKILL ends it.

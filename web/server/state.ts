@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Project, Session, Stack, TranscriptItem, Worktree } from '../shared/types.ts'
 import type { Board } from '../shared/board.ts'
-import { dockOf, hideMain, type Artifact, type DockSettings, type Workspace } from '../shared/spaces.ts'
+import { dockOf, hideMain, toStatusWindows, type Artifact, type DockSettings, type Workspace } from '../shared/spaces.ts'
 
 /** The same directory the native app used, so existing projects and sessions carry over. */
 function defaultRoot(): string {
@@ -175,7 +175,7 @@ export function loadState(): AppState {
       lastTurn: raw.lastTurn ?? {},
       boards: Object.fromEntries(Object.entries(raw.boards ?? {}).filter(([, board]: [string, any]) =>
         Array.isArray(board?.regions) && Array.isArray(board?.nodes) && Array.isArray(board?.edges))) as Record<string, Board>,
-      workspaces: (raw.workspaces ?? []).filter((entry: any) => entry?.id && entry.projectID && Array.isArray(entry.screens) && entry.screens.length && Array.isArray(entry.cards)).map(hideMain),
+      workspaces: (raw.workspaces ?? []).filter((entry: any) => entry?.id && entry.projectID && Array.isArray(entry.screens) && entry.screens.length && Array.isArray(entry.cards)).map(hideMain).map(toStatusWindows),
       notices: (raw.notices ?? []).filter((entry: any) => entry?.id && entry.title && entry.kind in NOTICE_KINDS),
       artifacts: (raw.artifacts ?? []).filter((entry: any) => entry?.id && entry.workspaceID && entry.title)
         .map((entry: any) => ({ description: '', command: null, worktreeID: null, every: 60, view: 'auto', watcherID: null, content: '', updatedAt: 0, last: null, history: [], ...entry })),

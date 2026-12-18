@@ -133,7 +133,7 @@ export async function showMain(page: Page) {
     for (const project of (await (await fetch('/api/state')).json()).projects) {
       for (const workspace of (await (await fetch(`/api/project/${project.id}/spaces`)).json()).workspaces) {
         const shown = workspace.screens.some((screen: any) => screen.windows.some((window: any) => window.ref === workspace.managerID))
-        if (workspace.managerID && !shown) await post(`/api/workspace/${workspace.id}/op`, { op: 'place', kind: 'session', ref: workspace.managerID, screenID: workspace.screens[0].id })
+        if (workspace.managerID && !shown) await post(`/api/workspace/${workspace.id}/op`, { op: 'place', kind: 'session', ref: workspace.managerID, screenID: workspace.screens[0].id, x: 59, y: 1, w: 34, h: 86 })   // beside the board, chat-sized
       }
     }
   })

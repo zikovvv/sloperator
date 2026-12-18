@@ -1,7 +1,6 @@
 import { addQuote, keepQuotesOf } from './lib/quotes.ts'
 import { isAside } from '../shared/quotes.ts'
 import { SelectionBar } from './components/SelectionBar.tsx'
-import { SideChat } from './components/SideChat.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { Sidebar } from './components/Sidebar.tsx'
 import { applyAppearance, DEFAULT_APPEARANCE, type Appearance } from './lib/theme.ts'
@@ -108,9 +107,8 @@ export default function App() {
   // The app's own folder, where the global manager works, is not one of the person's projects.
   const projects = useMemo(() => store.projects.filter((candidate) => !candidate.isHome), [store.projects])
   const homeWorktreeID = store.worktrees.find((entry) => !projects.some((candidate) => candidate.id === entry.projectID) && store.projects.some((candidate) => candidate.id === entry.projectID))?.id
-  // A side chat is in no list until it is kept: it is the panel over whatever is on screen.
+  // Side chats are gone; one left from before stays out of the lists.
   const listed = useMemo(() => store.sessions.filter((entry) => !isAside(entry)), [store.sessions])
-  const side = store.sessions.findLast(isAside)
   const manager = homeWorktreeID ? store.sessions.find((entry) => entry.worktreeID === homeWorktreeID && !entry.isArchived) : undefined
   const atHome = !!worktree && worktree.id === homeWorktreeID
 
@@ -263,7 +261,6 @@ export default function App() {
     void api.readNotices([notice.id]).catch(quiet)
     const target = store.sessions.find((entry) => entry.id === notice.sessionID)
     if (notice.sessionID && !target) { toast('That session is gone.', 'info'); return }
-    if (target && target.id === side?.id) return   // on screen already
     const { where } = notice
     if (spacesMode && where && (target ? where.windowID : notice.tab === 'github')) {
       setMapProjectID(where.projectID); closeWindow()
@@ -576,7 +573,6 @@ export default function App() {
             </div>)}
         </main>)
 
-  const sideHome = side && store.worktrees.find((entry) => entry.id === side.worktreeID)
   const overlays = (
     <>
       {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
@@ -593,13 +589,7 @@ export default function App() {
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {noticesOpen && <NoticeCenter notices={store.notices} kindOf={kindOfNotice} onGo={goToNotice} onReadAll={() => void api.readNotices().catch(reportError)} onClose={() => setNoticesOpen(false)} />}
       <Toasts kindOf={kindOfNotice} onGo={goToNotice} />
-      <SelectionBar nameOf={(id) => store.sessions.find((entry) => entry.id === id)?.title} isAside={(id) => id === side?.id} onAsk={(id, quote, question) => api.askAside(id, quote, question)} windows={spacesMode} />
-      {sideHome && side && (
-        <SideChat key={side.id} session={side} about={store.sessions.find((entry) => entry.id === side.sideOf)?.title ?? 'a session that is gone'} home={sideHome.path}
-                  connected={store.connected} running={store.running.has(side.id)} density={density}
-                  onOpenFile={(reference) => { openWorktree(sideHome.id); setShowReview(true); setOpenRequest(fileRequest(reference, sideHome)) }}
-                  onKeep={() => void api.patchSession(side.id, { sideOf: null }).then(() => openSession(side.id)).catch(reportError)}
-                  onClose={() => void (store.running.has(side.id) ? api.stop(side.id) : Promise.resolve()).then(() => api.patchSession(side.id, { isArchived: true })).catch(reportError)} />)}
+      <SelectionBar nameOf={(id) => store.sessions.find((entry) => entry.id === id)?.title} windows={spacesMode} />
     </>)
 
   if (spacesMode) {

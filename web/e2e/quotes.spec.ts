@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, openFreshSession, state } from './helpers.ts'
+import { resetState, collectCoverage, open, openFreshSession } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => { await resetState(page) })
 test.afterEach(async ({ page }) => {
@@ -93,7 +93,7 @@ test('the review editor and the pull-request comments quote into the composer to
   await expect.poll(async () => (await chips(page)).at(-1)).toEqual(hunk)
 })
 
-test('words selected in a reply are quoted from the bar over them, or asked about in a side chat that leaves the session alone', async ({ page }) => {
+test('words selected in a reply are quoted from the bar over them', async ({ page }) => {
   await open(page)
   await openFreshSession(page)
   const main = page.locator('main [data-chat]')
@@ -113,34 +113,8 @@ test('words selected in a reply are quoted from the bar over them, or asked abou
   await page.keyboard.press('Escape')
   await expect(bar).toHaveCount(0)
 
-  const before = (await state(page)).sessions
   await selectIn(page, reply)
-  await bar.getByRole('button', { name: 'Ask in side chat' }).click()
-  await page.getByLabel('Question').fill('what is this?')
-  await page.getByLabel('Question').press('Enter')
-  const side = page.getByTestId('side-chat')
-  await expect(side.locator('p').filter({ hasText: /^FAKE-REPLY resume=1/ })).toBeVisible()   // it knows the conversation
-  await expect(main.locator('p').filter({ hasText: /^FAKE-REPLY/ })).toHaveCount(1)             // which did not hear of it
-  await expect(page.getByRole('navigation').getByText('what is this?')).toHaveCount(0)
-  await side.getByPlaceholder(/Message the agent/).fill('and this?')
-  await side.getByPlaceholder(/Message the agent/).press('Enter')
-  await expect(side.locator('p').filter({ hasText: /prompt=and this/ })).toBeVisible()
-  await side.getByRole('button', { name: 'Close side chat' }).click()
-  await expect(side).toHaveCount(0)
-  const after = (await state(page)).sessions
-  expect(after).toHaveLength(before.length + 1)
-  expect(after.find((session: any) => session.sideOf)).toMatchObject({ isArchived: true, accessMode: 'safe' })
-
-  // Kept, it is a session like any other, and the one in front.
-  await selectIn(page, reply)
-  await bar.getByRole('button', { name: 'Ask in side chat' }).click()
-  await page.getByLabel('Question').fill('worth keeping?')
-  await bar.getByRole('button', { name: 'Ask', exact: true }).click()
-  await expect(side.locator('p').filter({ hasText: /^FAKE-REPLY/ })).toBeVisible()
-  await side.getByRole('button', { name: 'Keep' }).click()
-  await expect(side).toHaveCount(0)
-  await expect(page.getByRole('navigation').getByText('worth keeping?')).toBeVisible()
-  await expect(main.getByText('worth keeping?').first()).toBeVisible()
+  await expect(bar.getByRole('button', { name: 'Ask in side chat' })).toHaveCount(0)   // gone: a question is a window of its own
 })
 
 test('an artifact is quoted to the manager or the global one from its window', async ({ page }) => {

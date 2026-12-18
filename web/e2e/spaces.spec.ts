@@ -219,8 +219,9 @@ test('Spaces: the main session answers and is a session of the workspace; sessio
   await dialog.getByRole('button', { name: 'Start' }).click()
   expect((await (await started).json()).session).toMatchObject({ role: 'worker', title: 'Bench' })
   await expect(windowOf(page, 'Bench')).toBeVisible()
-  // Full view opens the session with its review; Esc comes back.
-  await windowOf(page, 'Bench').getByRole('button', { name: 'Full view' }).click()
+  // On the screen it is a status window; its transcript is in the Sessions panel, whose Full view opens it with its review.
+  await windowOf(page, 'Bench').getByRole('button', { name: 'Transcript' }).click()
+  await page.getByTestId('sessions-panel').getByRole('button', { name: 'Full view' }).click()
   await expect(page.getByTestId('map-window')).toBeVisible()
   await page.getByRole('button', { name: 'Back to the workspace' }).click()
   await expect(page.getByTestId('map-window')).toBeHidden()

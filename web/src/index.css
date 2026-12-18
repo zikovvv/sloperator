@@ -486,7 +486,6 @@ em[data-status] { color: var(--status); }
 .selection-quote { @apply mb-1.5 border-l-2 border-accent/60 pl-2 text-[11px] text-ink-400; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .selection-quote b { @apply font-semibold text-ink-200; }
 .quote-chip { @apply flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-ink-700 bg-ink-850 py-0.5 pl-2 pr-0.5 text-[11px]; }
-.side-chat { @apply fixed bottom-4 right-4 z-50 flex flex-col overflow-hidden rounded-xl border border-ink-600 bg-ink-900 shadow-2xl; width: min(440px, calc(100vw - 32px)); height: min(620px, 72vh); }
 
 /* Where you are: project > workspace > screen; each part opens the switcher at its level. */
 .spaces-crumbs { @apply relative flex min-w-0 items-center gap-0.5; }
@@ -548,6 +547,27 @@ em[data-status] { color: var(--status); }
 .ask-box { @apply absolute z-40 w-[320px] rounded-xl border border-lift/15 bg-ink-900 p-2 shadow-2xl; animation: ask-in 160ms ease-out; }
 @keyframes ask-in { from { opacity: 0; transform: scale(0.96); } }
 .answer { @apply flex h-full min-h-0 flex-col outline-none; }
+.sessions-tab { @apply absolute bottom-0 left-3 z-30 rounded-t-lg border border-b-0 border-lift/10 bg-ink-900/95 px-3 py-1 text-[11px] text-ink-300 hover:text-ink-100; }
+.sessions-panel { @apply absolute inset-x-3 bottom-0 z-40 flex h-[62%] overflow-hidden rounded-t-xl border border-b-0 border-lift/10 bg-ink-900 shadow-2xl; animation: sessions-up 160ms ease-out; }
+@keyframes sessions-up { from { transform: translateY(40px); opacity: 0; } }
+.sessions-list { @apply w-60 shrink-0 overflow-y-auto border-r border-lift/10 py-2 text-[12px]; }
+.sessions-list summary { @apply cursor-pointer px-2 py-1 text-[11px] text-ink-400; }
+.sessions-list button:not(.icon-button) { @apply flex w-full items-center gap-1 rounded-md py-1 pl-5 pr-2 text-left hover:bg-lift/10; }
+.sessions-list button[aria-current] { @apply bg-lift/10 text-ink-100; }
+.sessions-list small { @apply text-[10px] text-accent; }
+.sessions-transcript { @apply min-w-0 flex-1; }
+.worker-window { @apply flex h-full flex-col text-[13px]; }
+.worker-head { @apply flex items-center gap-2 px-2.5 pt-2; }
+.worker-status { @apply rounded-full border border-lift/10 px-2 py-0.5 text-[11px] text-ink-300; }
+.worker-status[data-status="working"] { @apply text-accent; animation: pulse-dot 1.6s ease-in-out infinite; }
+.worker-status[data-status="waiting for you"] { @apply text-warn; }
+.worker-todos { @apply min-h-0 flex-1 list-none space-y-1 overflow-y-auto px-2.5 py-2; }
+.worker-todos li::before { content: '☐ '; @apply text-ink-500; }
+.worker-todos li[data-status="in_progress"] { @apply text-ink-100; }
+.worker-todos li[data-status="in_progress"]::before { content: '◐ '; @apply text-accent; }
+.worker-todos li[data-status="completed"] { @apply text-ink-500 line-through; }
+.worker-todos li[data-status="completed"]::before { content: '☑ '; }
+.worker-said { @apply min-h-0 flex-1 overflow-hidden px-2.5 py-2 text-ink-400; }
 .answer-field { @apply m-1.5 max-h-40 resize-none rounded-lg border border-lift/10 bg-ink-950 px-2.5 py-1.5 text-[13px] outline-none; field-sizing: content; }
 .ask-box .answer-field { @apply m-0 w-full; }
 .answer-route { @apply rounded-full bg-accent/15 px-2 py-0.5 text-[11px] text-accent; }

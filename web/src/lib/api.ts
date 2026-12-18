@@ -1,4 +1,3 @@
-import type { NewQuote } from '../../shared/quotes.ts'
 import type { EngineKind, PRResult, Session, TranscriptItem } from '../../shared/types.ts'
 import type { Artifact, ArtifactRun, Workspace } from '../../shared/spaces.ts'
 
@@ -166,7 +165,6 @@ export const api = {
       body: JSON.stringify(patch),
     }),
   /** Asks beside a session: the answer comes in a session of its own. */
-  askAside: (sessionID: string, quote: NewQuote, text: string) => post(`/api/session/${sessionID}/side`, { quote, text }) as Promise<Session>,
   deleteSession: (sessionID: string) => json(`/api/session/${sessionID}`, { method: 'DELETE' }),
   newSession: (worktreeID: string) => post(`/api/worktree/${worktreeID}/session`),
 
@@ -275,7 +273,7 @@ export const api = {
   openTerminal: (worktreeID: string, options: { ifNone?: boolean; login?: 'claude' | 'codex' } = {}) =>
     post(`/api/worktree/${worktreeID}/terminals`, options) as Promise<TerminalInfo>,
   /** The last messages only, for a small window. */
-  transcriptEnd: (id: string) => json<TranscriptItem[]>(`/api/transcript/${id}?tail=12`),
+  transcriptEnd: (id: string, tail = 12) => json<TranscriptItem[]>(`/api/transcript/${id}?tail=${tail}`),
   closeTerminal: (id: string) => json(`/api/terminal/${id}`, { method: 'DELETE' }),
   /** The screen of a workspace the person has in front of them. */
   lookingAt: (workspaceID: string, screenID: string) => post(`/api/workspace/${workspaceID}/looking`, { screenID }),

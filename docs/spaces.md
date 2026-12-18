@@ -232,15 +232,23 @@ their branches, newest first, 30 at most. The page remembers when each workspace
 its main session's window until the first key; ⌥I brings them back. In the switcher the row the keys are on shows
 them beside its screens.
 
-## Quotes and side chats
+## Sessions are status windows
+
+The person never reads a transcript on a screen. A session's window, the ones the main session places with
+`start_subsession` included, is a small status window (`WorkerWindow`): its title, working / waiting for you / done,
+its plan as its last `TodoWrite` left it (else its last line), and an ask box that sends to that session. A workspace
+from before had its session windows shrunk to that size once (`toStatusWindows`, flag `statusWindows`), where they were;
+no session was stopped. Transcripts open only in the **Sessions** panel, from the tab at the bottom edge or a status
+window's **Transcript**: every session of the project, folded by checkout, the picked one read beside the list.
+
+## Quotes
 
 Selecting words anywhere that says what it is (`data-quote-label`: a message, a document, an artifact; editors report
 their own selection through `selectionSource`) shows a bar over them. **Quote** puts a chip above the composer of the
 session the words belong to (`data-quote-target`); chips wait in the browser until the next message and go before its
 words, with all of what they are from when asked. An artifact window quotes what it shows to the manager, the global
-manager or a session of the workspace. **Ask in side chat** asks a copy of the session (`sideOf`; Claude forks the
-conversation, any other starts with all of what is quoted) that only reads. It is in no list and raises no notice;
-closing it archives it, **Keep** makes it a session like any other.
+manager or a session of the workspace. In Spaces, **Window** asks about the words in an answer window of its own.
+There is no side chat any more; one left from before (`sideOf`) stays out of the lists.
 
 ## Screens and agents
 

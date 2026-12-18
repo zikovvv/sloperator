@@ -189,9 +189,9 @@ test('Spaces with 10 screens of 12 windows stays within its budgets', async ({ p
   // ---- The budgets. Over one: find what draws, listens or stays that should not; do not raise the number.
   const drawn = (what: Seen, name: string) => Object.entries(what.rendered).find(([entry]) => entry.replace(/\d+$/, '') === name)?.[1] ?? 0
   expect.soft(idle.total, 'components drawn while nothing happens (an artifact looks at its clock)').toBeLessThanOrEqual(6)
-  expect.soft(drawn(one, 'Chat'), 'chats drawn for one line in one of them').toBe(1)
+  expect.soft(drawn(one, 'WorkerWindow'), 'status windows drawn for one line in one of them').toBe(1)
   expect.soft(one.total, 'components drawn for one line in a chat on screen').toBeLessThan(100)
-  expect.soft(drawn(elsewhere, 'Chat'), 'chats drawn for a line in a chat on another screen').toBe(0)
+  expect.soft(drawn(elsewhere, 'WorkerWindow'), 'status windows drawn for a line of a session on another screen').toBe(0)
   // 270 lines in three seconds; before this guard every one drew all nine chats, 160 000 components in all.
   expect.soft(streamed.total, 'components drawn while everything streams').toBeLessThan(12_000)
   expect.soft(dragged.total, 'components drawn while a window is dragged').toBeLessThan(12_000)

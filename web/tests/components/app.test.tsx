@@ -768,69 +768,24 @@ describe('the map', () => {
   })
 })
 
-describe('a side chat', () => {
-  const chatting = { skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) }
-  const select = (element: Element, text: string) => vi.spyOn(window, 'getSelection').mockReturnValue(
-    { isCollapsed: false, anchorNode: element, focusNode: element, toString: () => text, removeAllRanges: vi.fn(), getRangeAt: () => ({ getBoundingClientRect: () => ({ left: 10, top: 300, bottom: 320, width: 40 }) }) } as any)
-
-  it('is asked from words selected in the chat, is in no list, and is kept or closed', async () => {
-    const aside = sessionOf('side', 'What is history', { sideOf: 's1', worktreeID: 'w' })
+describe('words selected in a chat', () => {
+  it('get a bar that quotes them to that session; quotes of sessions that are gone are dropped', async () => {
     localStorage.setItem('orchestrator.quotes', JSON.stringify({ s1: [{ id: 'q', label: 'a', text: 'b' }], gone: [{ id: 'r', label: 'a', text: 'b' }] }))
-    const store = { ...baseStore(), running: new Set(['side']), transcripts: { ...baseStore().transcripts, side: [{ id: 'q', role: 'assistant', text: 'an answer aside ![shot](/out/far.png)', timestamp: 3 }] }, notices: [happened('n1', { sessionID: 'side', kind: 'error', title: 'Broke' })] }
-    const asked = vi.fn(async (..._args: any[]) => aside); const stop = vi.fn(async () => {}); const patchSession = vi.fn(async () => {}); const retry = vi.fn(async () => {})
-    const first = await mountApp(store, { ...chatting, askAside: asked })
-    expect(Object.keys(JSON.parse(localStorage.getItem('orchestrator.quotes')!))).toEqual(['s1'])   // the rest is of sessions that are gone
+    await mountApp(baseStore(), { skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
+    expect(Object.keys(JSON.parse(localStorage.getItem('orchestrator.quotes')!))).toEqual(['s1'])
     const words = (await screen.findByText('the file')).closest('[data-quote-label]')!
-    select(words, 'see the file')
-    ;(document.activeElement as HTMLElement).blur()   // a click on the words leaves the composer
+    vi.spyOn(window, 'getSelection').mockReturnValue({ isCollapsed: false, anchorNode: words, focusNode: words, toString: () => 'see the file', removeAllRanges: vi.fn(),
+      getRangeAt: () => ({ getBoundingClientRect: () => ({ left: 10, top: 300, bottom: 320, width: 40 }) }) } as any)
+    ;(document.activeElement as HTMLElement).blur()
     fireEvent.pointerUp(words, { button: 0 })
-    fireEvent.click(await screen.findByRole('button', { name: 'Ask in side chat' }))
-    fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'which file?' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
-    expect(asked).toHaveBeenCalledWith('s1', expect.objectContaining({ label: 'Claude said', text: 'see the file' }), 'which file?')
-    await waitFor(() => expect(screen.queryByTestId('selection-bar')).toBeNull())
-    first.unmount(); cleanup(); vi.restoreAllMocks(); vi.resetModules()
-
-    const second = await mountApp({ ...store, sessions: [...store.sessions, aside, sessionOf('old', 'Long gone', { sideOf: 's1', isArchived: true })] }, { ...chatting, stop, patchSession, retry })
-    const panel = await screen.findByTestId('side-chat')
-    expect(panel.textContent).toContain('beside First')
-    expect(panel.textContent).toContain('an answer aside')
-    expect(screen.getByRole('navigation').textContent).not.toContain('What is history')
-    expect(within(panel).getAllByAltText('shot').map((image) => (image as HTMLImageElement).src.split('path=')[1])).toEqual(['%2Facme%2Fout%2Fshot.png', '%2Fout%2Ffar.png'])
-    fireEvent.change(within(panel).getByLabelText('Message'), { target: { value: 'and?' } })
-    fireEvent.keyDown(within(panel).getByLabelText('Message'), { key: 'Enter' })
-    expect(second.calls.find(([name]) => name === 'send')![1].slice(0, 2)).toEqual(['side', 'and?'])
-    // Told of it, there is nowhere to go: it is here.
-    fireEvent.click(screen.getByRole('button', { name: /Notifications|What happened/ }))
-    fireEvent.click(within(await screen.findByRole('listbox')).getByText('Broke'))
-    expect(screen.getByTestId('side-chat')).toBeTruthy()
-    fireEvent.click(within(panel).getByText('the file'))   // opens in the review beside the session
-    await waitFor(() => expect(screen.getByTestId('open').textContent).toBe('/acme/a.py'))
-    fireEvent.click(within(panel).getByRole('button', { name: 'Stop' }))
-    fireEvent.click(within(panel).getByRole('button', { name: 'Close side chat' }))
-    await waitFor(() => expect(patchSession).toHaveBeenCalledWith('side', { isArchived: true }))
-    expect(stop).toHaveBeenCalledTimes(2)   // asked to stop, and stopped before it goes
-    fireEvent.click(within(panel).getByRole('button', { name: 'Keep' }))
-    await waitFor(() => expect(patchSession).toHaveBeenLastCalledWith('side', { sideOf: null }))
-    second.unmount(); cleanup(); vi.resetModules()
-
-    // At rest there is nothing to stop. Beside a session that is gone it still says so.
-    const failed = { id: 'e', role: 'error', text: 'broke', timestamp: 3, canRetry: true }
-    stop.mockClear()
-    await mountApp({ ...store, running: new Set(), sessions: [store.sessions[0], { ...aside, sideOf: 'gone' }], transcripts: { side: [failed] } }, { ...chatting, stop, patchSession, retry })
-    const rest = await screen.findByTestId('side-chat')
-    expect(rest.textContent).toContain('beside a session that is gone')
-    fireEvent.click(within(rest).getByRole('button', { name: /Continue/ }))
-    expect(retry).toHaveBeenCalledWith('side')
-    fireEvent.click(within(rest).getByRole('button', { name: 'Close side chat' }))
-    await waitFor(() => expect(patchSession).toHaveBeenLastCalledWith('side', { isArchived: true }))
-    expect(stop).not.toHaveBeenCalled()
+    expect((await screen.findByRole('button', { name: 'Quote' })).title).toBe('In the next message to First')
+    expect(screen.queryByRole('button', { name: 'Ask in side chat' })).toBeNull()
   })
 })
 
 describe('Spaces', () => {
   const spacesOn = async () => ({ ...(await tabDefaults.settings()), spacesMode: true, mapMode: true })
-  const workspace = { id: 'ws', projectID: 'p', title: 'Main', color: '#e08a45', managerID: null, createdAt: 1, cards: [],
+  const workspace = { id: 'ws', projectID: 'p', title: 'Main', color: '#e08a45', managerID: 's1', createdAt: 1, cards: [],
                       screens: [{ id: 'sc1', title: 'Screen 1', windows: [{ id: 'win', kind: 'session', ref: 's1', x: 1, y: 1, w: 30, h: 30 }, { id: 'doc', kind: 'document', ref: 'w:notes.md', x: 40, y: 1, w: 30, h: 30 }] }] }
   const spacesStore = () => ({ ...baseStore(), boards: {}, asking: new Set<string>(), workspaces: {}, artifacts: {} })
 
@@ -880,7 +835,7 @@ describe('Spaces', () => {
     const at = { projectID: 'p', project: 'acme', workspaceID: 'ws', workspace: 'Main', screenID: 'sc2', screen: 'Second', windowID: 'win2' }
     const two = { ...workspace, screens: [...workspace.screens, { id: 'sc2', title: 'Second', windows: [{ id: 'win2', kind: 'session', ref: 's2', x: 1, y: 1, w: 30, h: 30 }, { id: 'u', kind: 'usage', ref: null, x: 1, y: 1, w: 30, h: 30 }] }] }
     const notices = [happened('gone', { sessionID: 'zz' }), happened('comment', { kind: 'comment', tab: 'github', where: { ...at, workspaceID: null, windowID: null } }), happened('loose', { sessionID: 's1', read: true, where: { ...at, windowID: null } }), happened('there', { sessionID: 's2', where: at })]
-    const { calls } = await mountApp({ ...spacesStore(), notices }, { settings: spacesOn, spaces: async () => ({ workspaces: [two], artifacts: [] }), skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
+    const { calls } = await mountApp({ ...spacesStore(), notices }, { settings: spacesOn, spaces: async () => ({ workspaces: [two], artifacts: [] }), transcriptEnd: async () => [], skills: async () => ({ skills: [] }), draft: async () => ({ text: '' }), voiceStatus: async () => ({ available: false, hint: 'x' }) })
     await waitFor(() => expect(screen.getByTestId('screen')).toBeTruthy())
     const ops = () => calls.filter(([name]) => name === 'workspaceOp').map(([, args]) => args[1])
     const list = () => fireEvent.keyDown(window, { key: 'l', metaKey: true, shiftKey: true })

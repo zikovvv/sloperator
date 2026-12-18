@@ -14,6 +14,8 @@ import { moves } from '../../lib/motion.ts'
 import { compose } from '../../lib/compose.ts'
 import { endWalk, left, leftAt, stepBack, visited } from '../../lib/visits.ts'
 import { BriefCard } from './Brief.tsx'
+import { SessionsPanel } from './SessionsPanel.tsx'
+import { WorkerWindow } from './WorkerWindow.tsx'
 import { AnswerWindow, AskBox, QUOTE_TYPE } from './AnswerWindow.tsx'
 import { ANSWER_SIZE, grownRect, isAnswer } from '../../../shared/answers.ts'
 import { readStored, writeStored } from '../../lib/resizable.ts'
@@ -446,6 +448,8 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     else toast('Open a session of this checkout on the screen to send it quotes.')
   }
   const [quoting, setQuoting] = useState<{ artifact: Artifact; x: number; y: number } | null>(null)
+  /** The Sessions panel: closed, open, or open on a session's transcript. */
+  const [reading, setReading] = useState<string | null | undefined>(undefined)
   const quoteMenu = () => {
     const quote = artifactQuote(quoting!.artifact)
     const others = [...new Set([...screen!.windows.filter((window) => window.kind === 'session').map((window) => window.ref), ...sessions.filter((session) => session.workspaceID === workspace!.id && !session.isArchived).map((session) => session.id)])]
@@ -457,6 +461,13 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     ]
   }
 
+  const chatOf = (session: Session, away = false) => {
+    const manages = workspaces.find((entry) => entry.managerID === session.id)
+    return <SessionWindow session={session} home={worktreeOf(session.worktreeID)!.path} branch={worktreeOf(session.worktreeID)!.branch} catalog={catalog} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)} away={away}
+                          empty={manages ? `Main session of ${manages.title}. Nothing asked yet: type below.` : 'No messages yet.'}
+                          skills={skills} density={density} onFull={() => onOpenSession(session.id)} onOpenFile={(reference) => onOpenFile(session.id, reference)} />
+  }
+
   /** `away`: on a screen that is sliding out. */
   const content = (window: SpaceWindow, away: boolean) => {
     switch (window.kind) {
@@ -464,11 +475,10 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         const session = sessionOf(window.ref)
         if (!session) return <Gone what="This session" />
         const manages = workspaces.find((entry) => entry.managerID === session.id)
+        if (!manages) return <WorkerWindow session={session} running={running.has(session.id)} asking={asking.has(session.id)} onTranscript={() => setReading(session.id)} />
         if (session.id === fullSessionID) return <p className="p-4 text-ink-500">Open in the full view.</p>
-        const chat = <SessionWindow session={session} home={worktreeOf(session.worktreeID)!.path} branch={worktreeOf(session.worktreeID)!.branch} catalog={catalog} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)} away={away}
-                              empty={manages ? `Main session of ${manages.title}. Nothing asked yet: type below.` : 'No messages yet.'}
-                              skills={skills} density={density} onFull={() => onOpenSession(session.id)} onOpenFile={(reference) => onOpenFile(session.id, reference)} />
-        if (!manages || briefing?.workspaceID !== manages.id) return chat
+        const chat = chatOf(session, away)
+        if (briefing?.workspaceID !== manages.id) return chat
         return <div className="brief-over">{chat}<BriefCard workspace={manages} since={briefing.since} onClose={() => setBriefing(null)} /></div>
       }
       case 'artifact': {
@@ -730,6 +740,9 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                   onPick={(id) => { used(id); setOverview(null); void op({ op: 'raise_window', id }) }}
                   onOrder={(order) => void op({ op: 'order_windows', screenID: screen.id, ids: order })} />)}
         {carry?.edge && <div key={carry.edge + screen.id} className="spaces-carry-edge" data-testid="carry-edge" data-edge={carry.edge} style={{ animationDuration: `${carry.wait}ms` }}>{carry.edge.startsWith('new') && <span>New screen</span>}</div>}
+        {reading === undefined ? <button className="sessions-tab" onClick={() => setReading(null)}>Sessions · {projectSessions.length}</button> : (
+          <SessionsPanel sessions={projectSessions} worktreeOf={worktreeOf} running={running} asking={asking} picked={reading} onPick={setReading}
+                         onClose={() => setReading(undefined)} transcript={(session) => chatOf(session)} />)}
         {/* Not over a window that fills the screen: its scrollbar is there. */}
         {!spread && !screen.windows.at(-1)?.full && (
           <>

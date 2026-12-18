@@ -21,7 +21,7 @@ async function mount(onAsk = vi.fn(async (..._args: any[]): Promise<any> => ({})
     <div data-quote-target="s1"><p data-quote-label="Claude said" data-testid="one">the pods are up</p><p data-quote-label="you said earlier" data-testid="two">go on</p><input aria-label="field" /></div>
     <p data-quote-label="plan.md" data-testid="loose">nobody's</p><p data-testid="plain">plain</p><p data-quote-target="aside" data-quote-label="Claude said" data-testid="aside">an answer</p>
     <div data-quote-target="s1" data-quote-item="i1" data-quote-label="Claude said" data-testid="drawn">bold words</div>
-    <SelectionBar nameOf={(id) => ({ s1: 'Trainer', aside: 'What?' })[id]} isAside={(id) => id === 'aside'} onAsk={onAsk} windows={windows} />
+    <SelectionBar nameOf={(id) => ({ s1: 'Trainer', aside: 'What?' })[id]} windows={windows} />
   </>)
   for (const element of document.querySelectorAll<HTMLElement>('[data-quote-label]')) Object.defineProperty(element, 'innerText', { value: element.textContent, configurable: true })
   const pick = async (testID: string, text: string, ...rest: any[]) => {
@@ -54,7 +54,6 @@ describe('words selected on the page', () => {
     expect(bar()!.style.bottom).toBe(`${window.innerHeight - 300 + 8}px`)
     const button = screen.getByRole('button', { name: 'Quote' })
     expect(fireEvent.mouseDown(button)).toBe(false)   // the selection stays while it is pressed
-    expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Ask in side chat' }))).toBe(false)
     fireEvent.click(button)
     expect(quoted().s1).toEqual([{ id: expect.any(String), label: 'Claude said', text: 'pods', whole: 'the pods are up' }])
     expect(said).toEqual(['Quoted in the next message to Trainer.'])   // its composer is not on screen
@@ -84,10 +83,9 @@ describe('words selected on the page', () => {
     expect(quoted().s1[1].whole).toBe('bold words')
   })
 
-  it('in a side chat can be quoted there, not asked about beside it', async () => {
+  it('in a session left from before as a side chat can be quoted there', async () => {
     const { pick } = await mount()
     await pick('aside', 'answer')
-    expect(screen.queryByRole('button', { name: 'Ask in side chat' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Quote' }))
     expect(quoted().aside).toHaveLength(1)
   })
@@ -128,39 +126,5 @@ describe('words selected on the page', () => {
     await byKeys(); fireEvent.wheel(document.body); expect(bar()).toBeNull()
     await pick('one', 'pods', undefined, { left: 2, top: 10, bottom: 30, width: 10 })   // no room above, nor to the left
     expect([bar()!.style.top, bar()!.style.left]).toEqual(['38px', '8px'])
-  })
-})
-
-describe('asking aside', () => {
-  it('takes a question with the words shown, sends it once, and says when that failed', async () => {
-    let answer: (value?: any) => void = () => {}
-    const { said, onAsk, pick } = await mount(vi.fn(() => new Promise((done) => { answer = done })))
-    await pick('one', 'pods')
-    fireEvent.click(screen.getByRole('button', { name: 'Ask in side chat' }))
-    const dialog = screen.getByRole('dialog', { name: 'Ask in side chat' })
-    expect(dialog.textContent).toContain('Claude said pods')
-    const question = screen.getByLabelText('Question')
-    expect(document.activeElement).toBe(question)
-    fireEvent.keyDown(question, { key: 'Enter' })   // nothing asked yet
-    fireEvent.change(question, { target: { value: ' how many? ' } })
-    fireEvent.keyDown(question, { key: 'Enter', shiftKey: true })
-    expect(onAsk).not.toHaveBeenCalled()
-    fireEvent.keyDown(question, { key: 'Enter' })
-    fireEvent.keyDown(question, { key: 'Enter' })
-    expect(onAsk.mock.calls).toEqual([['s1', { label: 'Claude said', text: 'pods', whole: 'the pods are up' }, 'how many?']])
-    expect(screen.getByRole('button', { name: 'Asking…' })).toBeTruthy()
-    await act(async () => answer())
-    expect(bar()).toBeNull()
-    expect(quoted()).toEqual({})   // the session itself is left alone
-    onAsk.mockRejectedValueOnce(new Error('no engine'))
-    await pick('one', 'pods', undefined, { ...box, top: 100 })
-    fireEvent.click(screen.getByRole('button', { name: 'Ask in side chat' }))
-    expect(bar()!.style.top).not.toBe('')   // the larger one needs more room
-    fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'again' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
-    await waitFor(() => expect(said).toContain('no engine'))
-    expect((screen.getByLabelText('Question') as HTMLTextAreaElement).value).toBe('again')   // not lost
-    fireEvent.keyDown(screen.getByLabelText('Question'), { key: 'Escape' })
-    expect(bar()).toBeNull()
   })
 })
