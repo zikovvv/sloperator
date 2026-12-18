@@ -94,7 +94,7 @@ good; `useKeptValue` for what only a reload should bring back. After a server re
 | ⌘⇧L | everything that happened lately, with where; ↑↓ and Enter go there |
 | Esc | close an overview, or a list to pick from (sessions, worktrees, artifacts) that is in front |
 
-In the switcher, with its search box empty, the ⌥ keys still move the screens. The `+` at the left and right edge of a screen adds one there.
+The ⌥ keys work everywhere, in the switcher's search box, a session's composer, a terminal or an editor too: they are taken before what is focused sees them, so macOS's ⌥ word and paragraph jumps do not work in Sloperator's text fields. ⌥⌫ in a text field still deletes a word. What you typed stays. The `+` at the left and right edge of a screen adds one there.
 
 A window can be dragged on (`carry.ts`): held at the left or right edge for 0.6 s it goes to the screen beside this
 one in the person's hand, and on while it is held there, past the last one to a new one. Held above the top, all

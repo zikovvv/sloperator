@@ -340,16 +340,16 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       if (event.key === 'Escape' && front && LAUNCHERS.includes(front.kind) && !fullSessionID && !editable(event.target) && !document.querySelector('[aria-modal="true"]')) { void op({ op: 'close_window', id: front.id }); return }
       if (event.key === '?' && !event.altKey && !event.metaKey && !event.ctrlKey && !editable(event.target) && !overview && !document.querySelector('[aria-modal="true"]')) { event.preventDefault(); setKeys(true); return }
       if (!workspace || !event.altKey || event.metaKey || event.ctrlKey) return
-      // Moving between pieces of work answers in a text box too, and ⌥ keys in the switcher's empty search box.
-      const searching = (event.target as HTMLInputElement).classList?.contains('switch-find') && !(event.target as HTMLInputElement).value && event.key !== 'Backspace'
-      if (editable(event.target) && !searching && !(event.code === 'Backquote' || event.key === 'ArrowUp' || event.code === 'KeyI')) return
+      // ⌥ keys are the app's everywhere, in text fields, terminals and editors too; only ⌥⌫ in a field still deletes a word.
+      if (event.key === 'Backspace' && editable(event.target)) return
+      const take = () => { event.preventDefault(); event.stopPropagation() }
       if (event.code === 'KeyI') {
-        event.preventDefault()
+        take()
         setBriefing((open) => (open ? null : { workspaceID: workspace.id, since: lastLeft.current }))
         return
       }
       if (event.code === 'Backquote') {
-        event.preventDefault()
+        take()
         const back = stepBack()
         if (back) travel(back.projectID, back.workspaceID, -1)
         return
@@ -362,14 +362,21 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
               : event.key === 'Backspace' ? () => { if (!event.repeat && screen) removeScreen(screen) }
               : digit ? () => { go(Number(digit[1]) - 1); setOverview(null) } : null
       if (!action) return
-      event.preventDefault()
+      take()
       action()
     }
     const onUp = (event: KeyboardEvent) => { if (event.key === 'Alt') endWalk() }
-    window.addEventListener('keydown', onKey)
+    // ⌥ keys are captured before a terminal or an editor under them can take them; the rest come after what is focused.
+    const first = (event: KeyboardEvent) => { if (event.altKey) onKey(event) }
+    const after = (event: KeyboardEvent) => { if (!event.altKey) onKey(event) }
+    window.addEventListener('keydown', first, true)
+    window.addEventListener('keydown', after)
     window.addEventListener('keyup', onUp)
     window.addEventListener('blur', endWalk)
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onUp); window.removeEventListener('blur', endWalk) }
+    return () => {
+      window.removeEventListener('keydown', first, true); window.removeEventListener('keydown', after)
+      window.removeEventListener('keyup', onUp); window.removeEventListener('blur', endWalk)
+    }
   })
 
   // A click anywhere else closes an open menu and still does what it does.

@@ -327,7 +327,18 @@ describe('Spaces', () => {
     alt({ key: 'x' })   // not a binding
     fireEvent.keyDown(window, { key: 'ArrowRight' })   // without ⌥
     fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true, metaKey: true })
-    fireEvent.keyDown(screen.getByTestId('spaces').appendChild(document.createElement('input')), { key: 'ArrowRight', altKey: true })   // typing: the field keeps it
+    const field = screen.getByTestId('spaces').appendChild(document.createElement('input'))
+    fireEvent.keyDown(field, { key: 'Backspace', altKey: true })   // ⌥⌫ in a field deletes a word there
+    expect(screen.getByRole('main').getAttribute('aria-label')).toBe('Screen 1')
+    // Typing, ⌥ keys still move the screens, and what was typed stays.
+    field.value = 'half typed'
+    const right = new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true, cancelable: true })
+    const below = vi.fn()
+    field.addEventListener('keydown', below)
+    act(() => { field.dispatchEvent(right) })
+    expect([screen.getByRole('main').getAttribute('aria-label'), field.value, right.defaultPrevented, below.mock.calls.length]).toEqual(['Runs', 'half typed', true, 0])   // a terminal under it never sees it
+    fireEvent.keyDown(field, { key: 'ArrowLeft', altKey: true })
+    field.remove()
     expect(screen.getByRole('main').getAttribute('aria-label')).toBe('Screen 1')
     // ⌥↑ all screens; ⌥↑ again or Esc closes; a thumbnail goes there.
     alt({ key: 'ArrowUp' })
@@ -517,12 +528,10 @@ describe('Spaces', () => {
     expect(found('pull requests')).toEqual(['Main'])   // a window
     expect(found('infra')).toEqual(['Infra'])
     expect(found('zzz')).toEqual([])
-    fireEvent.keyDown(find, { key: 'ArrowRight', altKey: true })   // ⌥ keys belong to the text while there is some
-    expect(screen.getByRole('main').getAttribute('aria-label')).toBe('Screen 1')
-    fireEvent.change(find, { target: { value: '' } })
-    fireEvent.keyDown(find, { key: 'ArrowRight', altKey: true })   // and to the screens when it is empty
+    fireEvent.keyDown(find, { key: 'ArrowRight', altKey: true })   // ⌥ keys move the screens from the search box too
     expect(screen.getByRole('main').getAttribute('aria-label')).toBe('Runs')
     fireEvent.keyDown(find, { key: 'ArrowLeft', altKey: true })
+    fireEvent.change(find, { target: { value: '' } })
     fireEvent.keyDown(find, { key: 'Tab' })   // names only
     expect(localStorage.getItem('orchestrator.switcherCompact')).toBe('true')
     fireEvent.keyDown(find, { key: 'Tab' })

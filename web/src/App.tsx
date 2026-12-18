@@ -170,19 +170,24 @@ export default function App() {
   }, [mapProjectShown, setRecentProjects])
   const mapBoard = mapProject ? store.boards?.[mapProject.id] ?? fetchedBoards[mapProject.id] ?? null : null
   useEffect(() => {
-    if (!mapMode || !mapProject || mapBoard) return
+    if (!mapMode || spacesMode || !mapProject || mapBoard) return
     let active = true
     void api.board(mapProject.id).then((board) => { if (active) setFetchedBoards((all) => ({ ...all, [mapProject.id]: board })) }).catch(quiet)
     return () => { active = false }
-  }, [mapMode, mapProject, mapBoard])
+  }, [mapMode, spacesMode, mapProject, mapBoard])
   useEffect(() => {
-    if (!mapMode || !mapProject) return
+    // Only for the map itself: Spaces wins over it, and an unchanged answer re-renders nothing.
+    if (!mapMode || spacesMode || !mapProject) return
     let active = true
-    const load = () => void api.live(mapProject.id).then((next) => { if (active) setLive(next) }).catch(quiet)
+    let last = ''
+    const load = () => void api.live(mapProject.id).then((next) => {
+      const text = JSON.stringify(next)
+      if (active && text !== last) { last = text; setLive(next) }
+    }).catch(quiet)
     load()
     const timer = setInterval(load, 2000)
     return () => { active = false; clearInterval(timer) }
-  }, [mapMode, mapProject])
+  }, [mapMode, spacesMode, mapProject])
   // Spaces shows a session in the full window only; its other views are windows of their own.
   const mapWindow = (spacesMode || mapMode) && (tab !== 'sessions' || (!!worktree && (!!session || openRequest?.worktreeID === worktree.id)))
   const closeWindow = useCallback(() => { setSessionID(null); setWorktreeID(null); setTab('sessions') }, [])

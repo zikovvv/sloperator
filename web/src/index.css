@@ -111,10 +111,10 @@ html[data-shell='mac']:not([data-fullscreen]) .titlebar-inset { padding-left: 84
   cursor: grab;
 }
 .map-glass {
-  background: rgb(var(--ink-900) / 0.55);
+  background: rgb(var(--ink-900) / 0.8);
   border: 1px solid rgb(var(--ink-100) / 0.08);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   box-shadow: 0 10px 40px rgb(0 0 0 / 0.35);
 }
 .map-region {
@@ -259,7 +259,7 @@ html[data-shell='mac']:not([data-fullscreen]) .titlebar-inset { padding-left: 84
 @container top (max-width: 1000px) {
   .spaces-top .pill-long { display: none; } .spaces-top .pill-short { display: inline; }
 }
-.spaces-menu { @apply absolute top-full z-40 mt-1 flex min-w-[200px] flex-col rounded-xl border border-lift/10 bg-ink-900/95 p-1 text-[13px] shadow-2xl backdrop-blur; }
+.spaces-menu { @apply absolute top-full z-40 mt-1 flex min-w-[200px] flex-col rounded-xl border border-lift/10 bg-ink-900/95 p-1 text-[13px] shadow-2xl; }
 .spaces-menu > button { @apply rounded-lg px-2.5 py-1.5 text-left hover:bg-lift/10; }
 .spaces-menu > button[aria-checked="true"] { @apply text-accent; }
 .spaces-app { @apply flex h-full flex-col overflow-y-auto p-1 text-[13px]; }
@@ -384,7 +384,7 @@ html[data-shell='mac']:not([data-fullscreen]) .titlebar-inset { padding-left: 84
 .toast[data-status] { border-color: color-mix(in srgb, var(--status) 60%, transparent); border-left: 3px solid var(--status); }
 em[data-status] { color: var(--status); }
 .notice-bell[data-status]:not([data-status="idle"]) { color: var(--status); }
-.notice-center { @apply fixed inset-0 z-50 flex flex-col items-center gap-3 bg-ink-950/95 px-6 pb-6 pt-14 text-[13px]; backdrop-filter: blur(12px); }
+.notice-center { @apply fixed inset-0 z-50 flex flex-col items-center gap-3 bg-ink-950/95 px-6 pb-6 pt-14 text-[13px]; }
 .notice-center > header { @apply flex w-full max-w-[820px] items-center gap-2; }
 .notice-center h2 { @apply mr-auto text-[17px] font-semibold text-lift; }
 .notice-center > p { @apply text-[12px] text-ink-500; }

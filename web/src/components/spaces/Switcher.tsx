@@ -125,7 +125,7 @@ export function Switcher({ projects, workspacesOf, here, screen, level, from, ca
     <div className="spaces-thumbs">
       {entry.workspace.screens.map((one: Screen, index) => (
         <button key={one.id} className="spaces-thumb" data-testid="switch-thumb" data-picked={colOf(entry) === index || undefined} aria-label={`${entry.workspace.title}: ${one.title}`} onClick={() => onGo(entry.project.id, entry.workspace.id, index)}>
-          <span className="spaces-mini">
+          <span className="spaces-mini" data-zoom={isHere(entry) && index === screen ? 'here' : undefined}>
             {one.windows.map((window) => (
               <span key={window.id} style={window.full ? { inset: 0 } : { left: `${window.x}%`, top: `${window.y}%`, width: `${window.w}%`, height: `${window.h}%` }}>
                 <em><WindowIcon kind={kindOf(window)} status={statusOf(window)} size={10} />{titleOf(window)}</em>
@@ -158,8 +158,9 @@ export function Switcher({ projects, workspacesOf, here, screen, level, from, ca
                   <button className="switch-name" onClick={() => onGo(group.project.id, workspace.id, 0)}>
                     <i />{workspace.title}<AlertDot status={alertOf(workspace)} where={workspace.title} />
                   </button>
-                  {compact && !carrying ? blocks(entry) : isHere(entry) ? row(colOf(entry)) : minis(entry)}
-                  {picks && !carrying && <div className="switch-brief">{aside(workspace)}</div>}
+                  {/* On the way out the place gone to is already "here": its live screens would mount only to fade. */}
+                  {compact && !carrying ? blocks(entry) : isHere(entry) && !leaving ? row(colOf(entry)) : minis(entry)}
+                  {picks && !carrying && !leaving && <div className="switch-brief">{aside(workspace)}</div>}
                 </div>)
             })}
           </section>))}
