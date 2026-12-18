@@ -146,6 +146,10 @@ export interface Artifact {
   last: ArtifactRun | null
   /** A number the output reduces to, over time: spend, a score, a count. */
   history: Array<[number, number]>
+  /** An answer window: the asks it answers, what each write made of it, and where the last ask went. */
+  asks?: import('./answers.ts').Ask[]
+  versions?: import('./answers.ts').AnswerVersion[]
+  route?: string
 }
 
 export const WORKSPACE_COLORS = ['#e08a45', '#6aa2dc', '#6fbf73', '#b98be0', '#e5c07b', '#56b6c2', '#e06c75']

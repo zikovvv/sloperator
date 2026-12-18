@@ -483,6 +483,35 @@ describe('Spaces', () => {
     vi.mocked(Date.now).mockRestore()
   })
 
+  it('asks from the screen: double-click or ⌥A opens a box where you are, Enter makes the answer window, which archives to the shelf', async () => {
+    const asked = artifact('q1', { command: null, view: 'html', asks: [{ at: 1, text: 'why?' }], versions: [{ at: 2, content: '<p>Because.</p>' }], route: 'new window' })
+    const withAnswer = workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('qw', 'artifact', 'q1')] }] })
+    const { calls } = await mount({}, { spaces: async () => ({ workspaces: [withAnswer, second], artifacts: [asked] }), answer: async () => ({}) })
+    const stage = screen.getByTestId('screen')
+    stage.getBoundingClientRect = () => ({ width: 1000, height: 1000, left: 0, top: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) })
+    expect(screen.getByTestId('answer-window').textContent).toContain('new window')
+    fireEvent.doubleClick(screen.getByTestId('answer-window'))   // a window keeps its own double-click
+    expect(screen.queryByTestId('ask-box')).toBeNull()
+    fireEvent.doubleClick(stage, { clientX: 300, clientY: 400 })
+    expect(screen.getByTestId('ask-box').style.left).toBe('300px')
+    const field = screen.getByPlaceholderText(/Ask anything/)
+    fireEvent.change(field, { target: { value: 'why does it lag?' } })
+    await act(async () => { fireEvent.keyDown(field, { key: 'Enter' }) })
+    expect(calls.filter(([name]) => name === 'answer').map(([, args]) => args)).toEqual([['ws', { text: 'why does it lag?', screenID: 'sc1', x: 30, y: 40 }]])
+    expect(screen.queryByTestId('ask-box')).toBeNull()
+    // ⌥A: where the pointer last was, else near the top middle; Esc lets it go.
+    alt({ key: 'å', code: 'KeyA' })
+    expect([screen.getByTestId('ask-box').style.left, screen.getByTestId('ask-box').style.top]).toEqual(['340px', `${1000 / 3}px`])
+    fireEvent.keyDown(screen.getByPlaceholderText(/Ask anything/), { key: 'Escape' })
+    expect(screen.queryByTestId('ask-box')).toBeNull()
+    fireEvent.mouseMove(stage, { clientX: 100, clientY: 200 })
+    alt({ key: 'å', code: 'KeyA' })
+    expect([screen.getByTestId('ask-box').style.left, screen.getByTestId('ask-box').style.top]).toEqual(['100px', '200px'])
+    // Archive: the window goes, the answer stays among the artifacts.
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+    expect(ops(calls).at(-1)).toEqual({ op: 'close_window', id: 'qw' })
+  })
+
   it('greets on a screen without the main session there, under StrictMode too', async () => {
     const { view, props, SpacesView } = await mount()
     view.unmount()

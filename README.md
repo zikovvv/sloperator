@@ -119,7 +119,7 @@ Project  (git repo; git init happens automatically when you add a non-git folder
   (its windows move next door), ⌥1–9 jump, ⌥↓ spreads this screen's windows. ⌥↑ opens the switcher: every
   project and workspace as rows of their screens, moved through with the arrows, Enter, 1–9 or by typing; ⌥\` goes
   back to the workspace before, and ? lists every key. Back in a workspace after a while, its main session's
-  five-line brief and what happened since you looked wait on top until your first key; ⌥I brings them back. The top bar is only where you are, project › workspace › screen. Drag a window to the
+  five-line brief and what happened since you looked wait on top until your first key; ⌥I brings them back. Double-click an empty spot of a screen to ask: the answer is a window, rewritten in place on the next ask, with what changed marked. The top bar is only where you are, project › workspace › screen. Drag a window to the
   left or right edge and hold it there: it comes along to the next screen; above the top, pick one of all. Two fingers sideways on the
   trackpad switch screens, like Spaces on a Mac (on/off and distance in the dock settings). A dock behind the
   bottom edge opens every app (sessions, terminal, files, a browser…) and every open window. Windows size

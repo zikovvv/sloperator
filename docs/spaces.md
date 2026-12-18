@@ -87,6 +87,8 @@ good; `useKeptValue` for what only a reload should bring back. After a server re
 | ⌥↑ | the switcher, again or Esc to close: ↑↓ workspaces (on into the next project), ⇧↑↓ the next project's first, ←→ screens, Enter goes there with the keys in the main session, 1–9 a workspace, Tab names only, typing finds a project, workspace, session or window |
 | ⌥\` | back to the workspace before, in any project; held ⌥ with \` again walks further back |
 | ⌥I | the workspace's brief and what happened since you looked, again to put it away |
+| ⌥A, or double-click the screen | ask: a box where you are; Enter turns it into an answer window |
+| [ ] | in an answer window, an older and a newer version; Esc puts the window in the archive |
 | ? | every key |
 | ⌥↓ | this screen's windows side by side, again to put them back |
 | ⌥D | the dock, with the keys in it: Tab walks, Enter opens, Esc puts it away |
@@ -168,6 +170,21 @@ a session's own `notify`. It stays unread until its session is in front of the p
 then its colour is on the window, its screen, its workspace and its project, in the top bar and the switcher. Looked at while it happens it
 is only kept in the list. With the app in front the rest is a toast (none for the screen in view, whose window shows
 it); with the app behind, a system notification as well.
+
+## Answer windows
+
+Windows, not sessions. Double-click an empty spot of a screen (or ⌥A, at the pointer) and a box opens there: Enter
+sends, ⇧Enter is a new line, Esc lets it go. The ask becomes an answer window at that point: an artifact with `asks`,
+`versions` and a `route` (`shared/answers.ts`, `POST /api/workspace/:id/answer`). The workspace's main session gets the
+ask, naming the window, and is told it is the router: it writes the answer into that artifact with `update_artifact` as
+one HTML page with collapsible `<details>` chapters, tables and inline SVG, hands work over a minute to a sub-session and
+quick lookups to a throwaway subagent, and sets the route ("edited in place", "new window", "sent to …"). Made for an
+ask, the main session gets no window of its own.
+
+An ask in the window's own field rewrites it in place. Every page written is a version; the window shows the latest
+with what changed since you last saw it (`src/lib/answerDiff.ts`): new blocks green, removed ones folded in red where
+they were, pictures swapped whole. [ and ] step through the versions, each against the one before. Esc or Archive takes
+the window off the screen; the answer stays among the artifacts.
 
 ## Briefs
 

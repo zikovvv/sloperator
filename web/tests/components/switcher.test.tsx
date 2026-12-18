@@ -36,6 +36,14 @@ function mount(over: Partial<Parameters<typeof Switcher>[0]> = {}) {
 }
 
 describe('the switcher', () => {
+  it('on the way out keeps the place gone to as outlines, its current screen marked for the zoom, and no brief', () => {
+    mount({ leaving: true })
+    expect(screen.queryByTestId('live-row')).toBeNull()
+    expect(screen.queryByTestId('aside')).toBeNull()
+    expect(document.querySelectorAll('[data-zoom="here"]')).toHaveLength(1)
+    expect(document.querySelector('[data-zoom="here"]')!.parentElement!.getAttribute('aria-label')).toBe('Main: Screen 2')
+  })
+
   it('opens on where you are, the workspace in view live, every project grouped, and goes along by keys', () => {
     const { props, press, picked, view } = mount()
     expect(screen.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['acme', 'beta', 'empty', 'gamma'])

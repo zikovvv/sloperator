@@ -846,15 +846,17 @@ CONTROL_OPERATIONS.push(
     name: 'update_artifact',
     // Title and description are what a watcher is told to write: changing them asks, like a command.
     freeWhen: (args) => !given(args.command) && args.title === undefined && args.description === undefined,
-    description: 'Changes an artifact: its content (markdown or html, for one without a command), title, description, view, interval or command. A new command, title or description asks the person first unless this session has full access.',
+    description: 'Changes an artifact: its content (markdown or html, for one without a command), title, description, view, interval or command. A new command, title or description asks the person first unless this session has full access. '
+      + 'route: for an answer window, where its last ask went ("edited in place", "new window", "sent to <sub-session>").',
     inputSchema: { type: 'object', required: ['artifact'], properties: {
       artifact: text('Artifact id, start of one, or its title.'), content: text('Markdown or html.'), title: text('Title.'), description: text('What it shows.'),
       view: { type: 'string', enum: ['auto', 'table', 'chart', 'number', 'text', 'markdown', 'html'] }, every: NUMBER('Seconds between runs.'), command: text('Shell command.'),
+      route: text('Where an answer window\'s last ask went.'),
     } },
     run: async (args, context) => {
       const artifact = artifactOf(context, args.artifact)
       const body: Record<string, unknown> = {}
-      for (const key of ['content', 'title', 'description', 'view', 'command']) if (args[key] !== undefined) body[key] = String(args[key])
+      for (const key of ['content', 'title', 'description', 'view', 'command', 'route']) if (args[key] !== undefined) body[key] = String(args[key])
       if (args.every !== undefined) body.every = args.every
       const { artifact: changed } = await context.call('PATCH', `/api/artifact/${artifact.id}`, body)
       return describeArtifact(changed)

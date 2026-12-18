@@ -14,6 +14,8 @@ import { moves } from '../../lib/motion.ts'
 import { compose } from '../../lib/compose.ts'
 import { endWalk, left, leftAt, stepBack, visited } from '../../lib/visits.ts'
 import { BriefCard } from './Brief.tsx'
+import { AnswerWindow, AskBox } from './AnswerWindow.tsx'
+import { isAnswer } from '../../../shared/answers.ts'
 import { readStored, writeStored } from '../../lib/resizable.ts'
 import { setInView } from '../../lib/notice.ts'
 import { quiet } from '../../lib/quiet.ts'
@@ -135,6 +137,9 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const [keys, setKeys] = useState(false)
   /** The brief over the main session, with what happened since the person was last here. */
   const [briefing, setBriefing] = useState<{ workspaceID: string; since: number | null } | null>(null)
+  /** An ask's box, in px within the screen, where it was double-clicked or where the pointer last was. */
+  const [askAt, setAskAt] = useState<{ x: number; y: number } | null>(null)
+  const pointer = useRef<{ x: number; y: number } | null>(null)
   const lastLeft = useRef<number | null>(null)
   const [pillMenu, setPillMenu] = useState<{ x: number; y: number; id: string } | null>(null)
   const dock = useDock()
@@ -343,6 +348,12 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       // ⌥ keys are the app's everywhere, in text fields, terminals and editors too; only ⌥⌫ in a field still deletes a word.
       if (event.key === 'Backspace' && editable(event.target)) return
       const take = () => { event.preventDefault(); event.stopPropagation() }
+      if (event.code === 'KeyA') {
+        take()
+        const box = stage.current!.getBoundingClientRect()
+        setAskAt(pointer.current ?? { x: box.width / 2 - 160, y: box.height / 3 })
+        return
+      }
       if (event.code === 'KeyI') {
         take()
         setBriefing((open) => (open ? null : { workspaceID: workspace.id, since: lastLeft.current }))
@@ -446,6 +457,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       }
       case 'artifact': {
         const artifact = artifactOf(window.ref)
+        if (artifact && isAnswer(artifact)) return <AnswerWindow artifact={artifact} onArchive={() => void op({ op: 'close_window', id: window.id })} />
         return artifact ? <ArtifactPane artifact={artifact} looking={!fullSessionID} onEdit={() => setDialog({ artifact })} onQuote={(at) => setQuoting({ artifact, ...at })} /> : <Gone what="This artifact" />
       }
       case 'board': return <BoardView workspace={workspace!} sessions={sessions} running={running} onShowSession={(id) => place('session', id)} onStartSession={(card) => setStarting({ card })} />
@@ -638,7 +650,14 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       </header>
 
       <div className="spaces-stage" data-dock={dock.autoHide ? undefined : dock.side}>
-      <main ref={stage} className="spaces-screen" data-testid="screen" aria-label={screen.title} data-spread={spread ? true : undefined}>
+      <main ref={stage} className="spaces-screen" data-testid="screen" aria-label={screen.title} data-spread={spread ? true : undefined}
+            onMouseMove={(event) => { const box = event.currentTarget.getBoundingClientRect(); pointer.current = { x: event.clientX - box.left, y: event.clientY - box.top } }}
+            onDoubleClick={(event) => {
+              // Only on the screen itself: a window, a button or a field keeps its own double-click.
+              if ((event.target as HTMLElement).closest('[data-testid="window"],button,input,textarea,[role="dialog"]')) return
+              const box = event.currentTarget.getBoundingClientRect()
+              setAskAt({ x: event.clientX - box.left, y: event.clientY - box.top })
+            }}>
         <ScreenSlide key={workspace.id} screens={workspace.screens} current={screen.id} covered={overview !== null || zoom.shown !== null} keep={carry?.home} peek={peeked?.from === screen.id ? peeked.to : undefined} handle={slide}>{(pane, away, at) => (
           <>
             {!pane.windows.length && (
@@ -660,6 +679,11 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
           </>)}
         </ScreenSlide>
         {quoting && <ContextMenu x={quoting.x} y={quoting.y} items={quoteMenu()} onClose={() => setQuoting(null)} />}
+        {askAt && (
+          <AskBox x={askAt.x} y={askAt.y} onClose={() => setAskAt(null)} onSend={(text) => {
+            const box = stage.current!.getBoundingClientRect()
+            return api.answer(workspace.id, { text, screenID: screen.id, x: (askAt.x / box.width) * 100, y: (askAt.y / box.height) * 100 })
+          }} />)}
         {/* Its main session is on another screen: the brief comes to this one. */}
         {briefing?.workspaceID === workspace.id && !screen.windows.some((window) => window.kind === 'session' && window.ref === workspace.managerID) && (
           <div className="brief-float"><BriefCard workspace={workspace} since={briefing.since} onClose={() => setBriefing(null)} /></div>)}

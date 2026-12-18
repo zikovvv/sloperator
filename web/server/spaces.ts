@@ -8,6 +8,7 @@ import {
   type Artifact, type ArtifactRun, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
 } from '../shared/spaces.ts'
 import { numberOf } from '../shared/artifactView.ts'
+import { ANSWER_RULES, answerRect, askMessage, askTitle, ROUTE_MAX, withVersion } from '../shared/answers.ts'
 import { setBrief } from '../shared/brief.ts'
 import { isDue, runCommand } from './artifacts.ts'
 import type { AppState } from './state.ts'
@@ -69,7 +70,8 @@ export function workspacePrompt(state: AppState, session: Session): string {
     return `${where} You are its manager: its board and its layout (screens and the windows on them) are yours to keep. Turn each request into cards (set_card), start a sub-session for work that takes more than a few minutes (start_subsession) and keep every card's column true. `
       + 'When the person wants to watch something (machines and pods running, GPU use, spend, training progress, CI, pull requests), make a live artifact (add_artifact): a shell command that prints JSON or a table, with a refresh interval in seconds; it is re-run only while someone looks at it. '
       + 'For a summary that needs judgement, make an artifact without a command and write it with update_artifact. Put a window on a screen (place_window) for what you just made; move, size, close or send windows and keep screens (arrange_screen) when asked to. Keep chat replies to a few lines: the board and the artifacts carry the state. '
-      + 'End every turn with set_brief: the person reads it to get back into this work in ten seconds, so each line is one short sentence, true now, never a history.'
+      + 'End every turn with set_brief: the person reads it to get back into this work in ten seconds, so each line is one short sentence, true now, never a history. '
+      + ANSWER_RULES
   }
   if (session.role === 'watcher') return `${where} You keep artifacts current. When asked to refresh one, gather the facts and write it with update_artifact; reply in one line.`
   return `${where} Keep your own card current with set_card: its detail is your one-line status, move it to review when your part is done.`
@@ -400,6 +402,35 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     response.json({ sessionID: session.id })
   }))
 
+  /** An ask from the screen: a new answer window at the point asked, or another ask in one; its main session writes the answer. */
+  app.post('/api/workspace/:id/answer', guarded(async (request, response) => {
+    const workspace = workspaceOf(request.params.id)
+    if (!workspace) return fail(response, 404, 'No such workspace')
+    const said = text(request.body.text)
+    if (!said) return fail(response, 400, 'Ask something.')
+    const at = Date.now()
+    const asked = request.body.artifactID ? artifactOf(request.body.artifactID) : null
+    if (request.body.artifactID && asked?.workspaceID !== workspace.id) return fail(response, 404, 'No such answer window in this workspace.')
+    let artifact: Artifact
+    if (asked) {
+      artifact = { ...asked, asks: [...(asked.asks ?? []), { at, text: said }], route: 'edited in place' }
+      artifactChanged(artifact)
+    } else {
+      artifact = {
+        id: crypto.randomUUID(), workspaceID: workspace.id, title: askTitle(said), description: said, command: null, worktreeID: null, every: 0, view: 'html',
+        watcherID: null, content: '', updatedAt: at, last: null, history: [], asks: [{ at, text: said }], versions: [], route: 'new window',
+      }
+      state.artifacts.push(artifact)
+      const screen = workspace.screens.find((entry) => entry.id === request.body.screenID) ?? workspace.screens[0]
+      commit(placeWindow(workspace, screen.id, { id: crypto.randomUUID(), kind: 'artifact', ref: artifact.id }, answerRect(request.body.x, request.body.y)))
+      deps.broadcast({ type: 'artifact', artifact })
+    }
+    // The main session routes and stays where it is: made here, it gets no window.
+    const { session } = await managerOf(workspaceOf(workspace.id)!, false)
+    await deps.call('POST', `/api/session/${session.id}/send`, { text: askMessage(artifact, said, !!asked) })
+    response.json({ artifact, sessionID: session.id })
+  }))
+
   /** A sub-session on a card: in a checkout of the project or a new worktree of its own, briefed if a brief is given. */
   app.post('/api/workspace/:id/session', guarded(async (request, response) => {
     const workspace = workspaceOf(request.params.id)
@@ -504,6 +535,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
       fields.watcherID = body.watcherID
     }
     if (typeof body.content === 'string') fields.content = body.content
+    if (typeof body.route === 'string') fields.route = body.route.replace(/\s+/g, ' ').trim().slice(0, ROUTE_MAX)
     return fields
   }
 
@@ -554,7 +586,8 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
       const fields = artifactFields(request.body, workspaceOf(artifact.workspaceID)!)
       // Output of another command, or of the same one in another checkout, is not this one's.
       const rerun = (fields.command !== undefined && fields.command !== artifact.command) || (fields.worktreeID !== undefined && fields.worktreeID !== artifact.worktreeID)
-      const next = { ...artifact, ...fields, ...(rerun ? { last: null, history: [] } : {}), updatedAt: Date.now() }
+      const at = Date.now()
+      const next = { ...artifact, ...fields, ...withVersion(artifact, fields.content, at), ...(rerun ? { last: null, history: [] } : {}), updatedAt: at }
       artifactChanged(next)
       response.json({ artifact: next })
     } catch (error) {
