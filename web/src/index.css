@@ -519,6 +519,25 @@ em[data-status] { color: var(--status); }
 .switch-block { @apply shrink-0 rounded-md bg-lift/5 px-2 py-1 text-[12px] text-ink-300 hover:bg-lift/10; }
 .switch-block[data-picked] { outline: 2px solid rgb(var(--accent)); }
 .switch-add, .switch-wait { @apply self-start px-2 text-[12px] text-ink-400 hover:text-lift; }
+.brief-over { @apply relative h-full; }
+.brief-float { @apply absolute left-1/2 top-4 z-20 w-[440px] max-w-[90%] -translate-x-1/2; }
+.brief-float > .brief { @apply max-h-[60vh] overflow-auto shadow-2xl; }
+.brief-over > .brief { @apply absolute inset-x-3 top-3 z-10 max-h-[70%] overflow-auto shadow-2xl; animation: crumb-in 180ms ease-out; }
+.brief { @apply rounded-lg border border-ink-700 bg-ink-900 p-3 text-[12.5px] leading-snug text-ink-200; }
+.brief-close { @apply float-right -mt-1 px-1 text-[16px] text-ink-500 hover:text-ink-100; }
+.brief-lines > div { @apply flex gap-2; }
+.brief-lines dt { @apply w-[68px] shrink-0 text-ink-500; }
+.brief-lines dd { @apply min-w-0 text-ink-100; }
+.brief-since { @apply mb-1 mt-2.5 text-[11px] font-semibold uppercase tracking-wide text-ink-500; }
+.brief-since span { @apply font-normal normal-case tracking-normal; }
+.brief-items li { @apply truncate py-px; }
+.brief-items b { @apply mr-1 font-medium text-ink-400; }
+.brief-items li[data-kind='failed'] b, .brief-items li[data-kind='needs'] b { @apply text-accent; }
+.brief-items time, .brief-detail { @apply text-ink-500; }
+.brief-none { @apply text-ink-500; }
+.brief-at dd { @apply text-[11px] text-ink-500; }
+.switch-brief { @apply w-[300px] shrink-0 self-stretch; }
+.switch-brief .brief { @apply h-full max-h-[220px] overflow-auto; }
 .spaces-keys { @apply w-[560px] max-w-[94vw] rounded-xl border border-ink-700 bg-ink-900 p-4 text-ink-200 shadow-2xl; }
 .spaces-keys h2 { @apply mb-2 text-[15px] font-semibold text-lift; }
 .spaces-keys dl > div { @apply flex gap-3 py-0.5 text-[13px]; }

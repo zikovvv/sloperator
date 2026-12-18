@@ -25,3 +25,12 @@ export function stepBack(): Visit | null {
 }
 
 export function endWalk() { walk = null }
+
+const SEEN = 'orchestrator.seen'
+
+/** When the person last had a workspace on screen; null when never. */
+export const leftAt = (workspaceID: string): number | null => readStored<Record<string, number>>(SEEN, {})[workspaceID] ?? null
+
+export function left(workspaceID: string, at = Date.now()) {
+  writeStored(SEEN, { ...readStored<Record<string, number>>(SEEN, {}), [workspaceID]: at })
+}

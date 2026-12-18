@@ -47,6 +47,7 @@ test copy instead. Never start, restart, rebuild or reinstall the app yourself.
 | `list_pull_requests`, `open_pull_request` | The project's PRs; check one out, or start a review or autofix session on it |
 | `add_project` | Add a folder as a project |
 | `list_workspaces`, `workspace_board`, `set_card` | Spaces: the workspaces of a project, a workspace's board as text, add or change a card |
+| `set_brief` | The workspace's five-line brief (goal, now, running, needs you, next); its main session rewrites it at the end of every turn, so the person can get back into the work in seconds |
 | `arrange_screen` | Move, size, raise, close or send a workspace's windows to another screen; add, rename or remove its screens |
 | `open_review` | A review window on a pull request, a branch, base...branch or a worktree. No worktree is needed or made; give it an open review window to show another one in it |
 | `read_window` | What any window shows: the end of a chat, the board, an artifact, the files a review has; a terminal's output asks the person first |

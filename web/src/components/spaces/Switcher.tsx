@@ -12,7 +12,7 @@ interface Row { project: Project; workspace: Workspace }
 interface Picked { projectID: string; workspaceID: string | null; col: number }
 
 /** Every project, each with its workspaces as rows of their screens: the way to move between pieces of work. */
-export function Switcher({ projects, workspacesOf, here, screen, level, from, carrying, leaving, onGone, compact, onCompact, alertOf, projectAlert, matches, row, titleOf, kindOf, statusOf, onGo, onMenu, onAddProject, onClose }: {
+export function Switcher({ projects, workspacesOf, here, screen, level, from, carrying, leaving, onGone, compact, onCompact, alertOf, projectAlert, matches, row, aside, titleOf, kindOf, statusOf, onGo, onMenu, onAddProject, onClose }: {
   projects: Project[]
   /** A project's open workspaces, in the person's order; null while they are being fetched. */
   workspacesOf: (projectID: string) => Workspace[] | null
@@ -33,6 +33,8 @@ export function Switcher({ projects, workspacesOf, here, screen, level, from, ca
   matches: (workspace: Workspace, needle: string) => boolean
   /** The workspace in view, its screens live, with the one the keys are on. */
   row: (picked: number | null) => ReactNode
+  /** Beside the row the keys are on: where that workspace stands. */
+  aside: (workspace: Workspace) => ReactNode
   titleOf: (window: SpaceWindow) => string
   kindOf: (window: SpaceWindow) => string
   statusOf: (window: SpaceWindow) => WindowStatus
@@ -157,6 +159,7 @@ export function Switcher({ projects, workspacesOf, here, screen, level, from, ca
                     <i />{workspace.title}<AlertDot status={alertOf(workspace)} where={workspace.title} />
                   </button>
                   {compact && !carrying ? blocks(entry) : isHere(entry) ? row(colOf(entry)) : minis(entry)}
+                  {picks && !carrying && <div className="switch-brief">{aside(workspace)}</div>}
                 </div>)
             })}
           </section>))}

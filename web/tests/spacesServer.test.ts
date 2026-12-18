@@ -433,6 +433,7 @@ describe('what a workspace session is told', () => {
   const as = (role: Session['role'], workspaceID: string | null = 'w1', worktreeID = 't') => workspacePrompt(state, { workspaceID, role, worktreeID } as Session)
   it('names the workspace and the board, and what its role is for', () => {
     expect(as('manager')).toContain('You are its manager: its board and its layout')
+    expect(as('manager')).toContain('End every turn with set_brief')
     expect(as(null, null, 'home')).toBe(GLOBAL_MANAGER_PROMPT)
     expect(as('watcher')).toContain('You keep artifacts current.')
     expect(as('worker')).toContain('Keep your own card current with set_card')
@@ -446,6 +447,12 @@ describe('agents driving Spaces', () => {
   it('list workspaces, read and write the board, make and change artifacts, place windows and start sub-sessions', async () => {
     const listed = await run('list_workspaces', { project: projectID })
     expect(listed[0]).toMatchObject({ title: 'Main', cards: { todo: expect.any(Number) } })
+    // The brief: five lines its main session rewrites, one at a time if it likes.
+    expect((await run('set_brief', { workspace: 'Main', goal: 'Steady  upload\ntest', needs: 'nothing' })).brief).toMatchObject({ goal: 'Steady upload test', now: '', needs: 'nothing', at: expect.any(Number) })
+    expect((await run('set_brief', { workspace: 'Main', next: 'Open the pull request' })).brief).toMatchObject({ goal: 'Steady upload test', next: 'Open the pull request' })
+    await expect(run('set_brief', { workspace: 'Main' })).rejects.toThrow('Give at least one of goal, now, running, needs and next.')
+    const main = (await spaces()).workspaces.find((entry) => entry.title === 'Main')!
+    expect((await op(main.id, { op: 'set_brief' })).body.workspace.brief.goal).toBe('Steady upload test')
     const card = await run('set_card', { workspace: 'Main', title: 'Check spend', detail: 'pods up 3h', column: 'review' })
     expect(card).toMatchObject({ column: 'review', title: 'Check spend' })
     expect(await run('set_card', { workspace: 'Main', card: card.card, column: 'done', detail: 'all stopped', session: 'none', title: 'Spend checked' })).toMatchObject({ column: 'done', title: 'Spend checked' })

@@ -10,6 +10,7 @@ export const SHORTCUTS: Array<[string, string]> = [
   ['Type', 'In the switcher: find a project, workspace, session or window'],
   ['Esc', 'Close what is open'],
   ['⌥`', 'Back to the workspace before; again, with ⌥ held, further back'],
+  ['⌥I', 'The workspace\'s brief and what happened since you looked'],
   ['⌥← ⌥→', 'The screen beside this one; past the ends, a new one'],
   ['⌥1–9', 'A screen by its number'],
   ['⌥↓', "This screen's windows, spread out"],

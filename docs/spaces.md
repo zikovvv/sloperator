@@ -86,6 +86,7 @@ good; `useKeptValue` for what only a reload should bring back. After a server re
 | ⌥1..9 | screen N |
 | ⌥↑ | the switcher, again or Esc to close: ↑↓ workspaces (on into the next project), ⇧↑↓ the next project's first, ←→ screens, Enter goes there with the keys in the main session, 1–9 a workspace, Tab names only, typing finds a project, workspace, session or window |
 | ⌥\` | back to the workspace before, in any project; held ⌥ with \` again walks further back |
+| ⌥I | the workspace's brief and what happened since you looked, again to put it away |
 | ? | every key |
 | ⌥↓ | this screen's windows side by side, again to put them back |
 | ⌥D | the dock, with the keys in it: Tab walks, Enter opens, Esc puts it away |
@@ -167,6 +168,17 @@ a session's own `notify`. It stays unread until its session is in front of the p
 then its colour is on the window, its screen, its workspace and its project, in the top bar and the switcher. Looked at while it happens it
 is only kept in the list. With the app in front the rest is a toast (none for the screen in view, whose window shows
 it); with the app behind, a system notification as well.
+
+## Briefs
+
+A workspace's main session keeps its brief with `set_brief` at the end of every turn: goal, now, running, needs you,
+next, one line each (`shared/brief.ts`). "Since you looked" is built by the app, never by a model
+(`GET /api/workspace/:id/since?t=`, `server/brief.ts`): turns finished (the main session's, and its sub-sessions' as
+finished), failures, questions, notes, artifacts changed, commits in its sessions' checkouts and the pull requests of
+their branches, newest first, 30 at most. The page remembers when each workspace was last on screen
+(`orchestrator.seen`, written on leaving it, when the page goes, and when the app loses focus or is hidden). Back in one after 10 minutes or more, both sit on
+its main session's window until the first key; ⌥I brings them back. In the switcher the row the keys are on shows
+them beside its screens.
 
 ## Quotes and side chats
 

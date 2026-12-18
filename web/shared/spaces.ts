@@ -108,6 +108,8 @@ export interface Workspace {
   unnamed?: boolean
   /** Put away with all it holds, until it is brought back. */
   archived?: boolean
+  /** Its main session's five lines on where it stands. */
+  brief?: import('./brief.ts').Brief | null
 }
 
 /** What a workspace made with "+" is called until its first message names it. */

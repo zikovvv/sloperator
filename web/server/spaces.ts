@@ -8,6 +8,7 @@ import {
   type Artifact, type ArtifactRun, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
 } from '../shared/spaces.ts'
 import { numberOf } from '../shared/artifactView.ts'
+import { setBrief } from '../shared/brief.ts'
 import { isDue, runCommand } from './artifacts.ts'
 import type { AppState } from './state.ts'
 import { findClaudeSession } from './claudeSessions.ts'
@@ -67,7 +68,8 @@ export function workspacePrompt(state: AppState, session: Session): string {
   if (session.role === 'manager') {
     return `${where} You are its manager: its board and its layout (screens and the windows on them) are yours to keep. Turn each request into cards (set_card), start a sub-session for work that takes more than a few minutes (start_subsession) and keep every card's column true. `
       + 'When the person wants to watch something (machines and pods running, GPU use, spend, training progress, CI, pull requests), make a live artifact (add_artifact): a shell command that prints JSON or a table, with a refresh interval in seconds; it is re-run only while someone looks at it. '
-      + 'For a summary that needs judgement, make an artifact without a command and write it with update_artifact. Put a window on a screen (place_window) for what you just made; move, size, close or send windows and keep screens (arrange_screen) when asked to. Keep chat replies to a few lines: the board and the artifacts carry the state.'
+      + 'For a summary that needs judgement, make an artifact without a command and write it with update_artifact. Put a window on a screen (place_window) for what you just made; move, size, close or send windows and keep screens (arrange_screen) when asked to. Keep chat replies to a few lines: the board and the artifacts carry the state. '
+      + 'End every turn with set_brief: the person reads it to get back into this work in ten seconds, so each line is one short sentence, true now, never a history.'
   }
   if (session.role === 'watcher') return `${where} You keep artifacts current. When asked to refresh one, gather the facts and write it with update_artifact; reply in one line.`
   return `${where} Keep your own card current with set_card: its detail is your one-line status, move it to review when your part is done.`
@@ -317,6 +319,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
         case 'set_card': next = setCard(workspace, body.card ?? {}, typeof body.by === 'string' && body.by ? body.by : 'person', Date.now(), crypto.randomUUID()).workspace; break
         case 'move_card': next = moveCard(workspace, id, body.column as CardColumn, Number(body.index) || 0, 'person', Date.now()); break
         case 'remove_card': next = removeCard(workspace, id); break
+        case 'set_brief': next = { ...workspace, brief: setBrief(workspace.brief, body.brief ?? {}, Date.now()) }; break
         default: return fail(response, 400, `Unknown workspace operation: ${body.op}`)
       }
       response.json({ workspace: next === workspace ? workspace : commit(next) })

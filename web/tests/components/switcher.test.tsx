@@ -26,7 +26,7 @@ function mount(over: Partial<Parameters<typeof Switcher>[0]> = {}) {
     projects, workspacesOf: (id: string) => table[id], here: { projectID: 'p', workspaceID: 'a' }, screen: 1, level: 'workspace' as const, from: null, carrying: false,
     leaving: false, onGone: vi.fn(), compact: false, onCompact: vi.fn(), alertOf: (workspace: Workspace) => (workspace.id === 'b' ? 'asks' as const : 'idle' as const),
     projectAlert: (id: string) => (id === 'q' ? 'error' as const : 'idle' as const), matches: (workspace: Workspace, needle: string) => workspace.id === 'c' && needle === 'deploy',
-    row: (picked: number | null) => <div data-testid="live-row">{String(picked)}</div>, titleOf: () => 'Usage', kindOf: () => 'usage', statusOf: () => 'idle' as const,
+    row: (picked: number | null) => <div data-testid="live-row">{String(picked)}</div>, aside: (workspace: Workspace) => <i data-testid="aside">{workspace.title}</i>, titleOf: () => 'Usage', kindOf: () => 'usage', statusOf: () => 'idle' as const,
     onGo: vi.fn(), onMenu: vi.fn(), onAddProject: vi.fn(), onClose: vi.fn(), ...over,
   }
   const view = render(<Switcher {...props} />)
@@ -41,6 +41,7 @@ describe('the switcher', () => {
     expect(screen.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['acme', 'beta', 'empty', 'gamma'])
     expect(screen.getByTestId('live-row').textContent).toBe('1')   // the screen in view
     expect(picked()).toEqual(['row:Main'])
+    expect(screen.getAllByTestId('aside').map((aside) => aside.textContent)).toEqual(['Main'])   // its brief, beside the row the keys are on
     expect(screen.getByText('…')).toBeTruthy()   // gamma is still being fetched
     expect(screen.getByTitle('Upload fix: needs you')).toBeTruthy()
     expect(screen.getByTitle('beta: failed')).toBeTruthy()
@@ -104,6 +105,8 @@ describe('the switcher', () => {
     view.rerender(<Switcher {...props} screen={1} />)
     press('Enter')
     expect(props.onGo).toHaveBeenLastCalledWith('p', 'b', 0)
+    view.rerender(<Switcher {...props} carrying />)
+    expect(screen.queryByTestId('aside')).toBeNull()   // a window in hand needs the room
   })
 
   it('opened from the project, the keys are on the projects', () => {
@@ -140,7 +143,7 @@ describe('the switcher', () => {
     props.onGo.mockClear()
     const find = screen.getByLabelText('Find a workspace')
     fireEvent.change(find, { target: { value: 'deploy' } })   // a session's name in Release
-    expect(screen.getAllByTestId('switch-row').map((row) => row.textContent)).toEqual(['Release1. Screen 12. Screen 2'])
+    expect(screen.getAllByTestId('switch-row').map((row) => row.textContent)).toEqual(['Release1. Screen 12. Screen 2Release'])
     expect(picked()).toEqual(['row:Release', '1. Screen 1'])
     press('?')   // a letter of what is looked for, not the list of keys
     expect(screen.queryByRole('dialog', { name: 'Keys' })).toBeNull()

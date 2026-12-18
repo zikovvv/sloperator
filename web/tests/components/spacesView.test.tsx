@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { FALLBACK_CATALOG } from '../../shared/models.ts'
+import { StrictMode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Artifact, SpaceWindow, Workspace } from '../../shared/spaces.ts'
@@ -56,6 +57,7 @@ async function mount(over: Record<string, any> = {}, impl: Record<string, any> =
     transcriptEnd: async () => [],
     terminals: async () => ({ terminals: [] }),
     projectActivity: async () => ({ sessions: {} }),
+    since: async () => ({ items: [] }),
     rawFileURL: (path: string) => `raw:${path}`,
   }
   const api = new Proxy({}, { get: (_t, key: string) => (...args: any[]) => { calls.push([key, args]); return (impl[key] ?? defaults[key])?.(...args) ?? Promise.resolve({}) } })
@@ -399,6 +401,88 @@ describe('Spaces', () => {
     render(<SpacesView {...props} />)
     await waitFor(() => expect(crumb('Infra')).toBeTruthy())
     // Its session previews: a manager that is not working shows what it said last; a quiet one nothing.
+  })
+
+  it('greets the person with the brief after a while away, until the first key; ⌥I brings it back; the switcher shows it beside the row', async () => {
+    const was = Date.now() - 20 * 60_000
+    localStorage.setItem('orchestrator.seen', JSON.stringify({ ws: was }))
+    const { calls } = await mount({}, { since: async () => ({ items: [{ kind: 'done', at: Date.now(), title: 'Sweeper finished', detail: '' }] }) })
+    const brief = () => screen.queryByTestId('brief')
+    await waitFor(() => expect(brief()?.textContent).toContain('Sweeper finished'))
+    expect(brief()!.closest('.brief-over')!.textContent).toContain('Manager · Main')   // on its main session's window
+    expect(calls.filter(([name]) => name === 'since').map(([, args]) => args)).toEqual([['ws', was]])
+    fireEvent.keyDown(window, { key: 'Shift' })
+    expect(brief()).toBeTruthy()   // a modifier is not a key yet
+    fireEvent.keyDown(window, { key: 'h' })
+    expect(brief()).toBeNull()
+    const field = document.body.appendChild(document.createElement('textarea'))
+    fireEvent.keyDown(field, { key: 'ˆ', code: 'KeyI', altKey: true })
+    expect(brief()).toBeTruthy()
+    fireEvent.keyDown(field, { key: 'ˆ', code: 'KeyI', altKey: true })
+    expect(brief()).toBeNull()
+    field.remove()
+    fireEvent.keyDown(window, { key: 'ˆ', code: 'KeyI', altKey: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Close the brief' }))
+    expect(brief()).toBeNull()
+    openSwitcher()
+    await waitFor(() => expect(document.querySelector('.switch-brief [data-testid="brief"]')!.textContent).toContain('Sweeper finished'))
+    fireEvent.keyDown(screen.getByLabelText('Find a workspace'), { key: 'Escape' })
+    // Leaving, or the page going away, is when it was last seen; back soon, no greeting.
+    fireEvent(window, new Event('pagehide'))
+    const seen = () => JSON.parse(localStorage.getItem('orchestrator.seen')!)
+    expect(seen().ws).toBeGreaterThan(was)
+    fireEvent.keyDown(window, { key: '`', code: 'Backquote', altKey: true })
+    localStorage.setItem('orchestrator.visits', JSON.stringify([{ projectID: 'p', workspaceID: 'ws' }, { projectID: 'p', workspaceID: 'ws2' }]))
+    fireEvent.keyDown(window, { key: 'Alt' }); fireEvent.keyUp(window, { key: 'Alt' })
+    fireEvent.keyDown(window, { key: '`', code: 'Backquote', altKey: true })
+    await waitFor(() => expect(crumb('Infra')).toBeTruthy())
+    expect(seen().ws2).toBeUndefined()
+    fireEvent.keyUp(window, { key: 'Alt' })
+    fireEvent.keyDown(window, { key: '`', code: 'Backquote', altKey: true })
+    await waitFor(() => expect(crumb('Main')).toBeTruthy())
+    expect(seen().ws2).toBeGreaterThan(was)
+    expect(brief()).toBeNull()
+    // Another app in front, or the page hidden, for a while counts as away too; a click into a frame does not.
+    const real = Date.now.bind(Date)
+    const later = (ms: number) => vi.spyOn(Date, 'now').mockImplementation(() => real() + ms)
+    fireEvent(window, new Event('blur'))
+    expect(seen().ws).toBeGreaterThan(was)
+    later(11 * 60_000)
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(brief()).toBeTruthy())
+    fireEvent.keyDown(window, { key: 'x' })
+    vi.mocked(Date.now).mockRestore()
+    fireEvent(window, new Event('blur')); fireEvent(window, new Event('focus'))   // a moment away: nothing
+    expect(brief()).toBeNull()
+    const frame = document.body.appendChild(document.createElement('iframe'))
+    frame.focus()
+    fireEvent(window, new Event('blur'))
+    later(11 * 60_000)
+    fireEvent(window, new Event('focus'))
+    expect(brief()).toBeNull()
+    frame.remove()
+    vi.mocked(Date.now).mockRestore()
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+    fireEvent(document, new Event('visibilitychange'))
+    later(11 * 60_000)
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+    fireEvent(document, new Event('visibilitychange'))
+    await waitFor(() => expect(brief()).toBeTruthy())
+    delete (document as any).hidden
+    vi.mocked(Date.now).mockRestore()
+  })
+
+  it('greets on a screen without the main session there, under StrictMode too', async () => {
+    const { view, props, SpacesView } = await mount()
+    view.unmount()
+    const was = Date.now() - 30 * 60_000
+    localStorage.setItem('orchestrator.seen', JSON.stringify({ ws: was }))
+    localStorage.setItem('orchestrator.spaces.p', JSON.stringify({ workspaceID: 'ws', screen: { ws: 'sc2' } }))
+    render(<StrictMode><SpacesView {...props} storeWorkspaces={[workspaceOf(), second]} /></StrictMode>)
+    const floating = await waitFor(() => document.querySelector('.brief-float [data-testid="brief"]')!)
+    expect(floating.textContent).toContain('Since you looked · 30m ago')
+    fireEvent.click(screen.getByRole('button', { name: 'Close the brief' }))
+    expect(document.querySelector('.brief-float')).toBeNull()
   })
 
   it('moves between pieces of work by keys: the switcher finds by any name and goes to another project; ⌥` goes back; ? lists the keys', async () => {

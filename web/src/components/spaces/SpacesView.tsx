@@ -1,7 +1,7 @@
 import { ContextMenu } from '../ContextMenu.tsx'
 import type { ReviewComment } from '../Chat.tsx'
 import { documentOf, documentRef, isMarkdown } from '../../../shared/documents.ts'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { growsPast, LAUNCHERS, reviewName, reviewOf, reviewRef, WINDOW_KINDS, WINDOWS, windowStatus, type Artifact, type Card, type Screen, type SpaceWindow, type WindowKind, type Workspace } from '../../../shared/spaces.ts'
 import { calls, worst } from '../../../shared/notices.ts'
 import type { Project, Session, Worktree } from '../../../shared/types.ts'
@@ -12,7 +12,8 @@ import { SessionControls } from '../SessionControls.tsx'
 import { useDock } from '../../lib/dock.ts'
 import { moves } from '../../lib/motion.ts'
 import { compose } from '../../lib/compose.ts'
-import { endWalk, stepBack, visited } from '../../lib/visits.ts'
+import { endWalk, left, leftAt, stepBack, visited } from '../../lib/visits.ts'
+import { BriefCard } from './Brief.tsx'
 import { readStored, writeStored } from '../../lib/resizable.ts'
 import { setInView } from '../../lib/notice.ts'
 import { quiet } from '../../lib/quiet.ts'
@@ -68,6 +69,9 @@ const APPS: Array<[string, string, string]> = [
 const CREATES: Array<[string, string]> = [['session', 'New session'], ['terminal', 'New terminal'], ['browser', 'New browser window'], ['artifact', 'New artifact']]
 /** Clicks on one kind this close together walk back through its windows; later, they start again at the last one used. */
 const CYCLE_MS = 4000
+/** Away this long, a workspace greets the person with its brief. */
+const AWAY_MS = 10 * 60 * 1000
+const MODIFIERS = ['Alt', 'Shift', 'Meta', 'Control']
 
 const editable = (target: EventTarget | null) => {
   const element = target as HTMLElement | null
@@ -129,6 +133,9 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const [compact, setCompact] = useStoredValue('orchestrator.switcherCompact', false)
   const [fetchedAll, setFetchedAll] = useState<Workspace[] | null>(null)
   const [keys, setKeys] = useState(false)
+  /** The brief over the main session, with what happened since the person was last here. */
+  const [briefing, setBriefing] = useState<{ workspaceID: string; since: number | null } | null>(null)
+  const lastLeft = useRef<number | null>(null)
   const [pillMenu, setPillMenu] = useState<{ x: number; y: number; id: string } | null>(null)
   const dock = useDock()
   // Windows in the order they were last used here, for the dock's "the one before".
@@ -176,6 +183,41 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const spread = useExpose(screen, overview === 'expose', stage)
 
   useEffect(() => { if (workspaceIDNow) visited({ projectID: project.id, workspaceID: workspaceIDNow }) }, [workspaceIDNow])
+  // Back after a while: the brief waits on the main session until the first key.
+  // Read in render, so StrictMode's second run of the effect still sees the time before this visit.
+  const enteredLeft = useMemo(() => (workspaceIDNow ? leftAt(workspaceIDNow) : null), [workspaceIDNow])
+  useEffect(() => {
+    if (!workspaceIDNow) return
+    const greet = (was: number | null) => {
+      if (was === null || Date.now() - was < AWAY_MS) return
+      lastLeft.current = was
+      setBriefing({ workspaceID: workspaceIDNow, since: was })
+    }
+    const leave = () => left(workspaceIDNow)
+    // Away from the app counts too: the page hidden or another app in front, not a click into a frame.
+    let awaySince: number | null = null
+    const away = () => { if (document.activeElement?.tagName === 'IFRAME') return; awaySince ??= Date.now(); leave() }
+    const back = () => { greet(awaySince); awaySince = null }
+    const seen = () => (document.hidden ? away() : back())
+    lastLeft.current = enteredLeft
+    setBriefing(null)
+    greet(enteredLeft)
+    window.addEventListener('pagehide', leave)
+    window.addEventListener('blur', away)
+    window.addEventListener('focus', back)
+    document.addEventListener('visibilitychange', seen)
+    return () => {
+      window.removeEventListener('pagehide', leave); window.removeEventListener('blur', away); window.removeEventListener('focus', back)
+      document.removeEventListener('visibilitychange', seen)
+      leave()
+    }
+  }, [workspaceIDNow, enteredLeft])
+  useEffect(() => {
+    if (!briefing) return
+    const first = (event: KeyboardEvent) => { if (!MODIFIERS.includes(event.key) && !(event.altKey && event.code === 'KeyI')) setBriefing(null) }
+    window.addEventListener('keydown', first, true)
+    return () => window.removeEventListener('keydown', first, true)
+  }, [briefing])
   // Every project's workspaces, for the switcher: fetched each time it opens; the socket's are fresher.
   useEffect(() => {
     if (overview !== 'all') return
@@ -300,7 +342,12 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       if (!workspace || !event.altKey || event.metaKey || event.ctrlKey) return
       // Moving between pieces of work answers in a text box too, and ⌥ keys in the switcher's empty search box.
       const searching = (event.target as HTMLInputElement).classList?.contains('switch-find') && !(event.target as HTMLInputElement).value && event.key !== 'Backspace'
-      if (editable(event.target) && !searching && !(event.code === 'Backquote' || event.key === 'ArrowUp')) return
+      if (editable(event.target) && !searching && !(event.code === 'Backquote' || event.key === 'ArrowUp' || event.code === 'KeyI')) return
+      if (event.code === 'KeyI') {
+        event.preventDefault()
+        setBriefing((open) => (open ? null : { workspaceID: workspace.id, since: lastLeft.current }))
+        return
+      }
       if (event.code === 'Backquote') {
         event.preventDefault()
         const back = stepBack()
@@ -384,9 +431,11 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         if (!session) return <Gone what="This session" />
         const manages = workspaces.find((entry) => entry.managerID === session.id)
         if (session.id === fullSessionID) return <p className="p-4 text-ink-500">Open in the full view.</p>
-        return <SessionWindow session={session} home={worktreeOf(session.worktreeID)!.path} branch={worktreeOf(session.worktreeID)!.branch} catalog={catalog} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)} away={away}
+        const chat = <SessionWindow session={session} home={worktreeOf(session.worktreeID)!.path} branch={worktreeOf(session.worktreeID)!.branch} catalog={catalog} connected={connected} running={running.has(session.id)} asking={asking.has(session.id)} away={away}
                               empty={manages ? `Main session of ${manages.title}. Nothing asked yet: type below.` : 'No messages yet.'}
                               skills={skills} density={density} onFull={() => onOpenSession(session.id)} onOpenFile={(reference) => onOpenFile(session.id, reference)} />
+        if (!manages || briefing?.workspaceID !== manages.id) return chat
+        return <div className="brief-over">{chat}<BriefCard workspace={manages} since={briefing.since} onClose={() => setBriefing(null)} /></div>
       }
       case 'artifact': {
         const artifact = artifactOf(window.ref)
@@ -604,6 +653,9 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
           </>)}
         </ScreenSlide>
         {quoting && <ContextMenu x={quoting.x} y={quoting.y} items={quoteMenu()} onClose={() => setQuoting(null)} />}
+        {/* Its main session is on another screen: the brief comes to this one. */}
+        {briefing?.workspaceID === workspace.id && !screen.windows.some((window) => window.kind === 'session' && window.ref === workspace.managerID) && (
+          <div className="brief-float"><BriefCard workspace={workspace} since={briefing.since} onClose={() => setBriefing(null)} /></div>)}
         {spread && (
           <Expose spread={spread} title={screen.title} titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} onClose={() => setOverview(null)}
                   onPick={(id) => { used(id); setOverview(null); void op({ op: 'raise_window', id }) }}
@@ -628,6 +680,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
                     || entry.screens.some((one) => one.title.toLowerCase().includes(needle) || one.windows.some((window) => titleOf(window).toLowerCase().includes(needle)))}
                   titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} onGo={travel} onClose={() => setOverview(null)} onAddProject={() => { setOverview(null); onAddProject() }}
                   onMenu={(entry, x, y) => { if (entry.projectID === project.id) setPillMenu({ x, y, id: entry.id }) }}
+                  aside={(entry) => <BriefCard workspace={entry} since={leftAt(entry.id)} />}
                   row={(picked) => (
                     <ScreenRow workspace={workspace} current={index} picked={picked} titleOf={titleOf} kindOf={kindOf} statusOf={statusOf} liveOf={liveOf} carried={carry} onGo={(at) => { travel(project.id, workspace.id, at) }}
                                onMoveWindow={(id, screenID) => void op({ op: 'window_to_screen', id, screenID })}

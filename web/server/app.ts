@@ -48,6 +48,7 @@ import { addNode, addRegion, connect, dropTarget, disconnect, emptyBoard, moveNo
 import type { PermissionDecision, PermissionRequest } from '../shared/types.ts'
 import { bridgePrompt, composePrompt, parseComments } from './compose.ts'
 import { mountNotices, placeOf, setAttention } from './notices.ts'
+import { mountBrief } from './brief.ts'
 import { AUTO_TITLE_MESSAGES, DEFAULT_SESSION_TITLE, generateTitle, titleFromMessage, titlePrompt } from './titles.ts'
 import {
   claudeArgs, codexArgs, killTree, parseClaudeLine, parseCodexLine, spawnAgent, agentEnv, userMessage, interruptRequest, VISUAL_ANSWERS_PROMPT,
@@ -2268,6 +2269,8 @@ export async function startServer(options: ServerOptions) {
   const spaces = mountSpaces(app, {
     state, save: () => saveState(state), broadcast, call: selfCall, busy: (sessionID) => running.has(sessionID), env: agentEnv, address, report: reportFailure,
   })
+
+  mountBrief(app, { state, prsOf: (projectID) => prCache.peek(projectID) })
 
   /** An operation does what the same click does because it goes through the same route. */
   const controlContext = (sessionID: string | null): ControlContext => ({

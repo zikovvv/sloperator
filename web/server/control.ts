@@ -3,6 +3,7 @@ import { limitNote } from '../shared/githubLimit.ts'
 import type { DiffFile, Project, Session, Stack, Worktree } from '../shared/types.ts'
 import { isAside } from '../shared/quotes.ts'
 import type { Notice } from '../shared/notices.ts'
+import { BRIEF_LINES } from '../shared/brief.ts'
 import { reviewName, reviewOf, reviewRef, reviewTarget, WINDOW_KINDS, WINDOWS, windowStatus, type Artifact, type Screen, type SpaceWindow, type Workspace as Space } from '../shared/spaces.ts'
 
 /**
@@ -743,6 +744,23 @@ CONTROL_OPERATIONS.push(
       const { workspace } = await context.call('POST', `/api/workspace/${space.id}/op`, { op: 'set_card', card: patch, by: context.sessionID ?? 'agent' })
       const made = card ? (workspace as Space).cards.find((entry) => entry.id === card.id)! : (workspace as Space).cards.at(-1)!
       return { card: made.id, column: made.column, title: made.title }
+    },
+  },
+  {
+    name: 'set_brief',
+    mapOnly: true,
+    description: 'Rewrites the workspace\'s brief, the five lines the person reads to get back into this work: goal, where it stands now, what is running (sub-sessions and jobs, with their state), '
+      + 'what needs the person (questions, approvals, reviews; "nothing" when nothing does), and the next step. One short sentence each. A line left out keeps what it said.',
+    inputSchema: { type: 'object', properties: {
+      workspace: SPACE, goal: text('The goal, in one line.'), now: text('Where it stands now.'), running: text('What is running, with each one\'s state.'),
+      needs: text('What needs the person, or "nothing".'), next: text('The next step.'),
+    } },
+    run: async (args, context) => {
+      const space = spaceOf(context, args.workspace)
+      const brief = Object.fromEntries(BRIEF_LINES.filter(([key]) => args[key] !== undefined).map(([key]) => [key, String(args[key])]))
+      if (!Object.keys(brief).length) throw new Error('Give at least one of goal, now, running, needs and next.')
+      const { workspace } = await context.call('POST', `/api/workspace/${space.id}/op`, { op: 'set_brief', brief })
+      return { brief: (workspace as Space).brief }
     },
   },
   {
