@@ -1,16 +1,31 @@
 import type { Artifact } from './spaces.ts'
 
 /** Windows, not sessions: an ask becomes an HTML window that the workspace's main session edits in place. */
-export interface Ask { at: number; text: string }
+export interface Ask { at: number; text: string; /** What the person selected and asked about. */ quote?: string }
 export interface AnswerVersion { at: number; content: string }
 
 export const VERSIONS_KEPT = 50
 export const ROUTE_MAX = 60
-export const ANSWER_SIZE = { w: 40, h: 50 }
+export const QUOTE_MAX = 4000
+/** Asked, a window is as small as the ask: it grows to fit its answer when that comes. */
+export const ANSWER_SIZE = { w: 26, h: 16 }
 
 export const isAnswer = (artifact: Pick<Artifact, 'asks'>) => (artifact.asks?.length ?? 0) > 0
+/** The version that answered each ask: the first page written after it, or null while it waits. */
+export function answeredBy(artifact: Pick<Artifact, 'asks' | 'versions'>): Array<number | null> {
+  const versions = artifact.versions ?? []
+  return (artifact.asks ?? []).map((ask) => { const index = versions.findIndex((version) => version.at > ask.at); return index === -1 ? null : index })
+}
+
 /** Asked after its last version: the main session or a worker is on it. */
-export const thinking = (artifact: Pick<Artifact, 'asks' | 'versions'>) => (artifact.asks?.at(-1)?.at ?? 0) > (artifact.versions?.at(-1)?.at ?? 0)
+type Waiting = Pick<Artifact, 'asks' | 'versions' | 'failed'>
+const askedSince = (artifact: Waiting) => { const at = artifact.asks?.at(-1)?.at ?? 0; return at > (artifact.versions?.at(-1)?.at ?? 0) ? at : null }
+/** Why the last ask got no answer: its turn failed after it was asked. */
+export const failure = (artifact: Waiting): string | null => {
+  const since = askedSince(artifact)
+  return since !== null && artifact.failed && artifact.failed.at >= since ? artifact.failed.text : null
+}
+export const thinking = (artifact: Waiting) => askedSince(artifact) !== null && !failure(artifact)
 
 /** An answer window keeps every page it is given: the person steps through them and sees what each changed. */
 export function withVersion(artifact: Pick<Artifact, 'asks' | 'versions' | 'content'>, content: string | undefined, at: number): Pick<Artifact, 'versions'> {
@@ -30,15 +45,29 @@ export function answerRect(x: unknown, y: unknown): { x: number; y: number; w: n
   return { x: Math.min(100 - ANSWER_SIZE.w, Math.max(0, x)), y: Math.min(100 - ANSWER_SIZE.h, Math.max(0, y)), ...ANSWER_SIZE }
 }
 
-/** What the main session gets: the person's words first, so a first ask still names the workspace. */
-export function askMessage(artifact: Pick<Artifact, 'id' | 'title'>, said: string, edit: boolean): string {
-  return `${said}\n\n(Asked in answer window ${artifact.id} "${artifact.title}": ${edit ? 'rewrite it in place' : 'a new window'}. Answer by writing that artifact with update_artifact, as the answer-window rules say.)`
+/** Grown to fit its answer: as tall as the page, up to most of the screen, wide enough for it, and moved in to stay on screen. */
+export function grownRect(rect: { x: number; y: number; h: number }, page: { w: number; h: number }, stage: { w: number; h: number }) {
+  const round = (value: number) => Math.round(value * 10) / 10
+  const w = round(Math.min(70, Math.max(40, ((page.w + 40) / stage.w) * 100)))
+  const h = round(Math.min(80, Math.max(rect.h, ((page.h + 90) / stage.h) * 100)))
+  return { x: Math.min(rect.x, 100 - w), y: Math.min(rect.y, 100 - h), w, h }
 }
+
+/** What the main session gets: the person's words first, so a first ask still names the workspace. */
+export function askMessage(artifact: Pick<Artifact, 'id' | 'title'>, said: string, edit: boolean, quote?: string): string {
+  const quoted = quote ? `${quote.split('\n').map((line) => `> ${line}`).join('\n')}\n\n` : ''
+  return `${quoted}${said}\n\n(Asked in answer window ${artifact.id} "${artifact.title}": ${edit ? 'rewrite it in place' : 'a new window'}. Answer by writing that artifact with update_artifact, as the answer-window rules say.)`
+}
+
+/** The person's words of an ask, without the note on where to answer it: what a namer should read. */
+export const askWords = (message: string) => message.replace(/\n\n\(Asked in answer window [^\n]*\)$/, '')
 
 export const ANSWER_RULES = 'Answer windows: the person asks by double-clicking a screen, and each ask reaches you naming its window. You are the router. '
   + 'Answer every ask by writing that window\'s artifact with update_artifact as one whole HTML page, never in chat; reply in chat with one line. '
-  + 'Write the page like a short report: the answer in one line on top, then chapters as <details open><summary>Title</summary>...</details>, '
-  + 'a table for anything with two attributes or more, inline SVG for structure and numbers, never a wall of text. '
+  + 'Write the page like a rich, short report, never a bare page: the answer in one line as an <h1> on top, then chapters as <details open><summary>Title</summary>...</details>, '
+  + 'a table for anything with two attributes or more, inline SVG diagrams for structure, flows and numbers, CSS animation (@keyframes) where something changes over time, '
+  + 'short labels, never a wall of text. The window gives the page the app\'s own theme: colour it only with its variables, as rgb(var(--ink-950)) for the page, '
+  + '--ink-900 to --ink-800 for panels and borders, --ink-100 to --ink-300 for words, --accent, and --ok, --warn, --bad for meaning; never hard-coded colours, no font size or background on body. '
   + 'A later ask in the same window: rewrite the page so it answers that too and keep what still holds; the window shows the person what changed. '
   + 'Never run long tool chains yourself: work that takes more than a minute goes to a sub-session (start_subsession) told to write that artifact, and you set its route to "sent to <the sub-session\'s title>"; '
   + 'a quick lookup goes to a throwaway subagent (the Task tool). When the answer belongs in another window, make one (add_artifact, view html) and set this one\'s route to "new window".'

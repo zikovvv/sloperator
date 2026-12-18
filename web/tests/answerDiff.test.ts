@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { ANSWER_STYLE, diffAnswer } from '../src/lib/answerDiff.ts'
+import { ANSWER_STYLE, DEFAULT_THEME, diffAnswer } from '../src/lib/answerDiff.ts'
 
 const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html')
 const marked = (html: string) => [...parse(html).querySelectorAll('.sl-new')].map((element) => element.textContent)
@@ -11,9 +11,12 @@ describe('what an answer page changed', () => {
     const page = '<p>One</p>'
     const plain = diffAnswer(null, page)
     expect(plain.startsWith('<!DOCTYPE html><html>')).toBe(true)
-    expect(parse(plain).querySelector('style')!.textContent).toBe(ANSWER_STYLE)
+    expect([...parse(plain).querySelectorAll('style')].slice(0, 2).map((style) => [style.id, style.textContent])).toEqual([['sl-theme', DEFAULT_THEME], ['', ANSWER_STYLE]])
+    // The app's theme first, so the page's own styles still win over it.
+    expect(parse(diffAnswer(null, '<style>b{}</style><p>x</p>', '', ':root{--ink-950:1 2 3}')).querySelector('#sl-theme')!.textContent).toBe(':root{--ink-950:1 2 3}')
     expect(marked(plain)).toEqual([])
     expect(marked(diffAnswer(page, page))).toEqual([])
+    expect(parse(diffAnswer(null, page, 'parent.x = 1')).body.lastElementChild!.outerHTML).toBe('<script>parent.x = 1</script>')
   })
 
   it('marks new blocks green and folds removed ones in red where they were, shaped as rows and items in tables and lists', () => {

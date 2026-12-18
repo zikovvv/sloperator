@@ -14,8 +14,8 @@ import { moves } from '../../lib/motion.ts'
 import { compose } from '../../lib/compose.ts'
 import { endWalk, left, leftAt, stepBack, visited } from '../../lib/visits.ts'
 import { BriefCard } from './Brief.tsx'
-import { AnswerWindow, AskBox } from './AnswerWindow.tsx'
-import { isAnswer } from '../../../shared/answers.ts'
+import { AnswerWindow, AskBox, QUOTE_TYPE } from './AnswerWindow.tsx'
+import { ANSWER_SIZE, grownRect, isAnswer } from '../../../shared/answers.ts'
 import { readStored, writeStored } from '../../lib/resizable.ts'
 import { setInView } from '../../lib/notice.ts'
 import { quiet } from '../../lib/quiet.ts'
@@ -138,8 +138,18 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   /** The brief over the main session, with what happened since the person was last here. */
   const [briefing, setBriefing] = useState<{ workspaceID: string; since: number | null } | null>(null)
   /** An ask's box, in px within the screen, where it was double-clicked or where the pointer last was. */
-  const [askAt, setAskAt] = useState<{ x: number; y: number } | null>(null)
+  const [askAt, setAskAt] = useState<{ x: number; y: number; quote?: string } | null>(null)
   const pointer = useRef<{ x: number; y: number } | null>(null)
+  // Text selected anywhere, asked about in a window of its own: the box opens under the selection.
+  useEffect(() => {
+    const onAsk = (event: Event) => {
+      const { quote, x, y } = (event as CustomEvent<{ quote: string; x: number; y: number }>).detail
+      const box = stage.current!.getBoundingClientRect()
+      setAskAt({ x: x - box.left, y: y - box.top, quote })
+    }
+    window.addEventListener('orchestrator:ask-window', onAsk)
+    return () => window.removeEventListener('orchestrator:ask-window', onAsk)
+  }, [])
   const lastLeft = useRef<number | null>(null)
   const [pillMenu, setPillMenu] = useState<{ x: number; y: number; id: string } | null>(null)
   const dock = useDock()
@@ -303,12 +313,19 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   }
   const choose = (workspaceID: string) => { setRemembered((current) => ({ ...current, workspaceID })); setOverview(null) }
   /** To a workspace and a screen of it, in this project or another, the main session ready for the keys when it is there. */
+  /** The box that asks the main session, at a point or in the middle. */
+  const askHere = (at?: { x: number; y: number } | null) => {
+    const box = stage.current!.getBoundingClientRect()
+    setAskAt(at ?? { x: box.width / 2 - 160, y: box.height / 3 })
+  }
   const travel = (projectID: string, workspaceID: string | null, at: number) => {
     setOverview(null)
     const target = (projectID === project.id ? workspaces : workspacesIn(projectID)).find((entry) => entry.id === workspaceID)
     const screenID = target?.screens[at]?.id
     const master = target?.managerID
+    // Its main session's composer if it is on that screen, else the box that asks it: either way the keys go to it.
     if (master && target!.screens[at]?.windows.some((window) => window.kind === 'session' && window.ref === master)) compose(master)
+    else if (master && projectID === project.id && at !== -1) askHere()
     if (projectID === project.id) { if (target) setRemembered((current) => ({ workspaceID: target.id, screen: { ...current.screen, ...(screenID ? { [target.id]: screenID } : {}) } })); return }
     const key = `orchestrator.spaces.${projectID}`
     const there = readStored<Remembered>(key, { workspaceID: null, screen: {} })
@@ -350,8 +367,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       const take = () => { event.preventDefault(); event.stopPropagation() }
       if (event.code === 'KeyA') {
         take()
-        const box = stage.current!.getBoundingClientRect()
-        setAskAt(pointer.current ?? { x: box.width / 2 - 160, y: box.height / 3 })
+        askHere(pointer.current)
         return
       }
       if (event.code === 'KeyI') {
@@ -457,7 +473,14 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       }
       case 'artifact': {
         const artifact = artifactOf(window.ref)
-        if (artifact && isAnswer(artifact)) return <AnswerWindow artifact={artifact} onArchive={() => void op({ op: 'close_window', id: window.id })} />
+        if (artifact && isAnswer(artifact)) {
+          const compact = window.w <= ANSWER_SIZE.w && window.h <= ANSWER_SIZE.h
+          const grow = (page: { w: number; h: number }) => {
+            const box = stage.current!.getBoundingClientRect()
+            void op({ op: 'move_window', id: window.id, ...grownRect(window, page, { w: box.width, h: box.height }) })
+          }
+          return <AnswerWindow artifact={artifact} onArchive={() => void op({ op: 'close_window', id: window.id })} onGrow={compact ? grow : undefined} />
+        }
         return artifact ? <ArtifactPane artifact={artifact} looking={!fullSessionID} onEdit={() => setDialog({ artifact })} onQuote={(at) => setQuoting({ artifact, ...at })} /> : <Gone what="This artifact" />
       }
       case 'board': return <BoardView workspace={workspace!} sessions={sessions} running={running} onShowSession={(id) => place('session', id)} onStartSession={(card) => setStarting({ card })} />
@@ -607,7 +630,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
             <span key={screen.id + screen.title} className="spaces-crumb-name">{index + 1}. {screen.title}</span><AlertDot status={alertOn(screen)} where={screen.title} />
           </button>
           <button className="spaces-crumb text-ink-400" aria-label="New workspace" title="A new piece of work: its main session is ready for your first message, which names it"
-                  onClick={() => void api.createWorkspace(project.id).then((reply) => { choose(reply.workspace.id); if (reply.workspace.managerID) compose(reply.workspace.managerID) }).catch(reportError)}>+</button>
+                  onClick={() => void api.createWorkspace(project.id).then((reply) => { choose(reply.workspace.id); askHere() }).catch(reportError)}>+</button>
           {menu === 'list' && (
             <div className="spaces-menu w-[400px]" role="menu" data-testid="workspace-list">
               <WorkspaceList projectID={project.id} workspaces={all} sessions={projectSessions} current={workspace.id} stateOf={(session) => (asking.has(session.id) ? 'asks' : running.has(session.id) ? 'working' : 'idle')}
@@ -657,6 +680,15 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
               if ((event.target as HTMLElement).closest('[data-testid="window"],button,input,textarea,[role="dialog"]')) return
               const box = event.currentTarget.getBoundingClientRect()
               setAskAt({ x: event.clientX - box.left, y: event.clientY - box.top })
+            }}
+            // A quote dragged out of a window, or text dragged from anywhere: a window of its own, asked where it was let go.
+            onDragOver={(event) => { const types = event.dataTransfer?.types ?? []; if (types.includes(QUOTE_TYPE) || types.includes('text/plain')) event.preventDefault() }}
+            onDrop={(event) => {
+              const quote = (event.dataTransfer.getData(QUOTE_TYPE) || event.dataTransfer.getData('text/plain')).trim()
+              if (!quote) return
+              event.preventDefault()
+              const box = event.currentTarget.getBoundingClientRect()
+              setAskAt({ x: event.clientX - box.left, y: event.clientY - box.top, quote })
             }}>
         <ScreenSlide key={workspace.id} screens={workspace.screens} current={screen.id} covered={overview !== null || zoom.shown !== null} keep={carry?.home} peek={peeked?.from === screen.id ? peeked.to : undefined} handle={slide}>{(pane, away, at) => (
           <>
@@ -680,9 +712,9 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
         </ScreenSlide>
         {quoting && <ContextMenu x={quoting.x} y={quoting.y} items={quoteMenu()} onClose={() => setQuoting(null)} />}
         {askAt && (
-          <AskBox x={askAt.x} y={askAt.y} onClose={() => setAskAt(null)} onSend={(text) => {
+          <AskBox x={askAt.x} y={askAt.y} quote={askAt.quote} onClose={() => setAskAt(null)} onSend={(text) => {
             const box = stage.current!.getBoundingClientRect()
-            return api.answer(workspace.id, { text, screenID: screen.id, x: (askAt.x / box.width) * 100, y: (askAt.y / box.height) * 100 })
+            return api.answer(workspace.id, { text, ...(askAt.quote ? { quote: askAt.quote } : {}), screenID: screen.id, x: (askAt.x / box.width) * 100, y: (askAt.y / box.height) * 100 })
           }} />)}
         {/* Its main session is on another screen: the brief comes to this one. */}
         {briefing?.workspaceID === workspace.id && !screen.windows.some((window) => window.kind === 'session' && window.ref === workspace.managerID) && (

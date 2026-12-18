@@ -494,6 +494,7 @@ export async function startServer(options: ServerOptions) {
         running.get(session.id)!.reported = true   // every engine's failure comes inside a turn
         append(session.id, { role: 'error', text: event.message, engine: session.engine, canRetry: true })
         notices.raise({ kind: 'error', title: `${session.title} failed`, body: event.message.split('\n')[0], sessionID: session.id })
+        spaces.failedTurn(session.id, event.message)
         if (/no conversation found/i.test(event.message)) {
           if (session.engine === 'claude') session.claudeSessionID = null
           else session.codexThreadID = null
@@ -559,6 +560,7 @@ export async function startServer(options: ServerOptions) {
         canRetry: true,
       })
       notices.raise({ kind: 'error', title: `${session.title} failed`, body: `Its process exited with status ${code}.`, sessionID })
+      spaces.failedTurn(sessionID, `Its process exited with status ${code}.`)
     }
     const [start, end] = await Promise.all([turn.before, snapshotTree(worktree.path)])
     // A report on background work started after that work changed files: its snapshot would show nothing, so it keeps the last real turn.

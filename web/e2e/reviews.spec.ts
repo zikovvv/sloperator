@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, state, fromDock } from './helpers.ts'
+import { resetState, collectCoverage, open, state, fromDock, showMain } from './helpers.ts'
 
 const repo = () => process.env.E2E_REPO!
 const git = (...args: string[]) => execFileSync('git', ['-C', repo(), ...args], { encoding: 'utf8' })
@@ -29,6 +29,7 @@ test('a branch is reviewed with no worktree of it; an agent turns that window to
   branch('look/two', 'def greet(name):\n    return "branch two " + name\n')
   await open(page)
   await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ spacesMode: true }) }) })
+  await showMain(page)
   await page.reload()
   await expect(windowOf(page, 'Board')).toBeVisible()
   const worktrees = (await state(page)).worktrees.length

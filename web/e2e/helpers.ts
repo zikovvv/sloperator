@@ -124,3 +124,16 @@ export async function newWorkspace(page: Page, name: string) {
   await page.getByLabel('Workspace name').fill(name)
   await page.getByLabel('Workspace name').press('Enter')
 }
+
+/** The main session routes out of sight; a test that talks to it puts its window on each workspace's first screen. */
+export async function showMain(page: Page) {
+  await page.evaluate(async () => {
+    const post = (path: string, body: object) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    for (const project of (await (await fetch('/api/state')).json()).projects) {
+      for (const workspace of (await (await fetch(`/api/project/${project.id}/spaces`)).json()).workspaces) {
+        const shown = workspace.screens.some((screen: any) => screen.windows.some((window: any) => window.ref === workspace.managerID))
+        if (workspace.managerID && !shown) await post(`/api/workspace/${workspace.id}/op`, { op: 'place', kind: 'session', ref: workspace.managerID, screenID: workspace.screens[0].id })
+      }
+    }
+  })
+}

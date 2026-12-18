@@ -593,7 +593,7 @@ export default function App() {
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {noticesOpen && <NoticeCenter notices={store.notices} kindOf={kindOfNotice} onGo={goToNotice} onReadAll={() => void api.readNotices().catch(reportError)} onClose={() => setNoticesOpen(false)} />}
       <Toasts kindOf={kindOfNotice} onGo={goToNotice} />
-      <SelectionBar nameOf={(id) => store.sessions.find((entry) => entry.id === id)?.title} isAside={(id) => id === side?.id} onAsk={(id, quote, question) => api.askAside(id, quote, question)} />
+      <SelectionBar nameOf={(id) => store.sessions.find((entry) => entry.id === id)?.title} isAside={(id) => id === side?.id} onAsk={(id, quote, question) => api.askAside(id, quote, question)} windows={spacesMode} />
       {sideHome && side && (
         <SideChat key={side.id} session={side} about={store.sessions.find((entry) => entry.id === side.sideOf)?.title ?? 'a session that is gone'} home={sideHome.path}
                   connected={store.connected} running={store.running.has(side.id)} density={density}

@@ -186,6 +186,24 @@ with what changed since you last saw it (`src/lib/answerDiff.ts`): new blocks gr
 they were, pictures swapped whole. [ and ] step through the versions, each against the one before. Esc or Archive takes
 the window off the screen; the answer stays among the artifacts.
 
+Select words in an answer and a quote box opens under them (the page is sandboxed, so a small script in it says what
+is selected and hands [, ] and Esc up to the window): Enter asks about the quote in this window, ⌘Enter queues the ask
+until the one before is answered, ⇧Enter is a new line. Drag the quote, or any selected text, out onto the screen and
+a box opens where it lands, the quote on top: Enter makes a window of its own for it. Elsewhere in Spaces the bar over
+selected text has Window, which does the same under the selection. Asks, in the window's bar, lists every ask to it
+with its quote and time; picking one shows the version that answered it and what that changed.
+
+The main session works out of sight: a workspace's main session has no window unless you put one on screen, and
+workspaces from before lose theirs once. "+" and a pick in the switcher open the ask box instead of its composer.
+If its turn fails (sign-in expired, a crash), every answer window it was writing says why, in red, with Retry, which
+asks the last ask again; asks queued in that window wait until it is answered.
+
+A new window is as small as the ask, with what was asked and a running line, until its first answer comes; then it
+grows to fit the page, kept on the screen. A window waiting for an answer also looks for it every 2 seconds, so a
+socket that went quiet does not leave it thinking. The page wears the app's colour theme as CSS variables (--ink-950
+to --ink-100, --accent, --ok, --warn, --bad) and takes a new theme without reloading; the main session is told to
+colour pages only with them.
+
 ## Briefs
 
 A workspace's main session keeps its brief with `set_brief` at the end of every turn: goal, now, running, needs you,

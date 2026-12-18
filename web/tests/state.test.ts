@@ -49,7 +49,8 @@ describe('loadState', () => {
       worktrees: [{ id: 'w', projectID: 'p', name: 'main', path: '/x', isMain: true }],
       sessions: [{ id: 's', worktreeID: 'w', title: 't', workspaceID: 'ws' }, { id: 'm', worktreeID: 'w', title: 'm', workspaceID: 'ws', role: 'manager' }],
       workspaces: [
-        { id: 'ws', projectID: 'p', title: 'Main', screens: [screen], cards: [] },
+        { id: 'ws', projectID: 'p', title: 'Main', managerID: 'm', screens: [{ ...screen, windows: [{ id: 'mw', kind: 'session', ref: 'm' }, { id: 'sw', kind: 'session', ref: 's' }] }, screen], cards: [] },
+        { id: 'ws2', projectID: 'p', title: 'Later', managerID: 'm', mainHidden: true, screens: [{ ...screen, windows: [{ id: 'mw', kind: 'session', ref: 'm' }] }], cards: [] },
         null, { projectID: 'p' }, { id: 'a' }, { id: 'b', projectID: 'p', screens: 'x' }, { id: 'c', projectID: 'p', screens: [], cards: [] }, { id: 'd', projectID: 'p', screens: [screen] },
       ],
       artifacts: [{ id: 'a1', workspaceID: 'ws', title: 'Pods', command: 'echo' }, null, { workspaceID: 'ws' }, { id: 'a2' }, { id: 'a3', workspaceID: 'ws' }],
@@ -57,7 +58,9 @@ describe('loadState', () => {
     const { loadState } = await load()
     const state = loadState()
     expect(state.sessions.map((session) => session.role)).toEqual(['worker', 'manager'])
-    expect(state.workspaces.map((workspace) => workspace.id)).toEqual(['ws'])
+    expect(state.workspaces.map((workspace) => workspace.id)).toEqual(['ws', 'ws2'])
+    // From before the main session routed out of sight: its window goes, once; one opened since stays.
+    expect(state.workspaces.map((workspace) => [workspace.mainHidden, workspace.screens.map((entry) => entry.windows.map((window) => window.id))])).toEqual([[true, [['sw'], []]], [true, [['mw']]]])
     expect(state.artifacts).toEqual([{ id: 'a1', workspaceID: 'ws', title: 'Pods', description: '', command: 'echo', worktreeID: null, every: 60, view: 'auto', watcherID: null, content: '', updatedAt: 0, last: null, history: [] }])
   })
 

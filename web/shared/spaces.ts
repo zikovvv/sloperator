@@ -110,6 +110,8 @@ export interface Workspace {
   archived?: boolean
   /** Its main session's five lines on where it stands. */
   brief?: import('./brief.ts').Brief | null
+  /** Its main session's window was taken off the screens once; see hideMain. */
+  mainHidden?: boolean
 }
 
 /** What a workspace made with "+" is called until its first message names it. */
@@ -150,6 +152,8 @@ export interface Artifact {
   asks?: import('./answers.ts').Ask[]
   versions?: import('./answers.ts').AnswerVersion[]
   route?: string
+  /** The main session's turn for the last ask failed: why, and when. */
+  failed?: { at: number; text: string }
 }
 
 export const WORKSPACE_COLORS = ['#e08a45', '#6aa2dc', '#6fbf73', '#b98be0', '#e5c07b', '#56b6c2', '#e06c75']
@@ -235,7 +239,7 @@ export function resizeRect(from: Rect, edge: Edge, dx: number, dy: number): Rect
 
 export function newWorkspace(id: string, projectID: string, title: string, color: string, now: number): Workspace {
   const screen: Screen = { id: `${id}:screen:1`, title: 'Screen 1', windows: [] }
-  const workspace = { id, projectID, title, color, managerID: null, screens: [screen], cards: [], createdAt: now }
+  const workspace = { id, projectID, title, color, managerID: null, screens: [screen], cards: [], createdAt: now, mainHidden: true }
   return placeWindow(workspace, screen.id, { id: `${id}:board`, kind: 'board', ref: id }, { x: 2, y: 3, w: 56, h: 60 })
 }
 
@@ -243,6 +247,12 @@ const mapScreens = (workspace: Workspace, change: (screen: Screen) => Screen): W
   let changed = false
   const screens = workspace.screens.map((screen) => { const next = change(screen); if (next !== screen) changed = true; return next })
   return changed ? { ...workspace, screens } : workspace
+}
+
+/** Once, for a workspace from before: the main session routes asks out of sight, so its window goes; asked for again, it stays. */
+export const hideMain = (workspace: Workspace): Workspace => workspace.mainHidden ? workspace : {
+  ...workspace, mainHidden: true,
+  screens: workspace.screens.map((screen) => ({ ...screen, windows: screen.windows.filter((window) => !(window.kind === 'session' && window.ref === workspace.managerID)) })),
 }
 
 /** At a place among the others, or at the end. Its name is the first number not taken. */

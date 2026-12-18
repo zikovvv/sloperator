@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, state } from './helpers.ts'
+import { resetState, collectCoverage, open, state, showMain } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => { await resetState(page) })
 test.afterEach(async ({ page }) => {
@@ -27,6 +27,7 @@ async function setUp(page: Page) {
     await send(`/api/project/${id}/workspace`, { title: 'Infra' })
     await send('/api/project', { path })
   }, [projectID, folder])
+  await showMain(page)
   await page.reload()
   await expect(windowOf(page, 'Board')).toBeVisible()
   return folder.split('/').at(-1)!

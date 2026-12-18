@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { FALLBACK_CATALOG } from '../../shared/models.ts'
 import { StrictMode } from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Artifact, SpaceWindow, Workspace } from '../../shared/spaces.ts'
 import type { Project, Session, Worktree } from '../../shared/types.ts'
@@ -485,12 +485,18 @@ describe('Spaces', () => {
 
   it('asks from the screen: double-click or ⌥A opens a box where you are, Enter makes the answer window, which archives to the shelf', async () => {
     const asked = artifact('q1', { command: null, view: 'html', asks: [{ at: 1, text: 'why?' }], versions: [{ at: 2, content: '<p>Because.</p>' }], route: 'new window' })
-    const withAnswer = workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [win('qw', 'artifact', 'q1')] }] })
-    const { calls } = await mount({}, { spaces: async () => ({ workspaces: [withAnswer, second], artifacts: [asked] }), answer: async () => ({}) })
+    const small = { ...asked, id: 'q2' }
+    const withAnswer = workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [{ ...win('qw', 'artifact', 'q1'), w: 20 }, { ...win('qs', 'artifact', 'q2'), x: 50, y: 10, w: 26, h: 16 }] }] })
+    const { calls } = await mount({}, { spaces: async () => ({ workspaces: [withAnswer, second], artifacts: [asked, small] }), answer: async () => ({}) })
     const stage = screen.getByTestId('screen')
     stage.getBoundingClientRect = () => ({ width: 1000, height: 1000, left: 0, top: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) })
-    expect(screen.getByTestId('answer-window').textContent).toContain('new window')
-    fireEvent.doubleClick(screen.getByTestId('answer-window'))   // a window keeps its own double-click
+    expect(screen.getAllByTestId('answer-window')[0].textContent).toContain('new window')
+    // Still as small as its ask, its first page grows it to fit; one already grown stays as it is.
+    const [tall, small_] = [...document.querySelectorAll('iframe')].map((frame) => frame.contentWindow)
+    act(() => { window.dispatchEvent(new MessageEvent('message', { data: { sloperator: 'size', w: 300, h: 400 }, source: tall as Window })) })
+    act(() => { window.dispatchEvent(new MessageEvent('message', { data: { sloperator: 'size', w: 300, h: 400 }, source: small_ as Window })) })
+    await waitFor(() => expect(ops(calls).filter((change) => change.op === 'move_window')).toEqual([{ op: 'move_window', id: 'qs', x: 50, y: 10, w: 40, h: 49 }]))
+    fireEvent.doubleClick(screen.getAllByTestId('answer-window')[0])   // a window keeps its own double-click
     expect(screen.queryByTestId('ask-box')).toBeNull()
     fireEvent.doubleClick(stage, { clientX: 300, clientY: 400 })
     expect(screen.getByTestId('ask-box').style.left).toBe('300px')
@@ -508,8 +514,32 @@ describe('Spaces', () => {
     alt({ key: 'å', code: 'KeyA' })
     expect([screen.getByTestId('ask-box').style.left, screen.getByTestId('ask-box').style.top]).toEqual(['100px', '200px'])
     // Archive: the window goes, the answer stays among the artifacts.
-    fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+    fireEvent.click(within(document.querySelector<HTMLElement>('[data-id="qw"]')!).getByRole('button', { name: 'Archive' }))
     expect(ops(calls).at(-1)).toEqual({ op: 'close_window', id: 'qw' })
+    fireEvent.keyDown(screen.getByPlaceholderText(/Ask anything/), { key: 'Escape' })
+    // A quote dragged out of a window, or text from anywhere, makes a window where it is let go; nothing else is taken.
+    const transfer = (data: Record<string, string>) => ({ types: Object.keys(data), getData: (type: string) => data[type] ?? '' })
+    const dropAt = (data: Record<string, string>, clientX: number, clientY: number) => {
+      const event = createEvent.drop(stage, { dataTransfer: transfer(data) })
+      Object.defineProperties(event, { clientX: { value: clientX }, clientY: { value: clientY } })
+      fireEvent(stage, event)
+    }
+    expect(fireEvent.dragOver(stage, { dataTransfer: transfer({ 'application/x-sloperator-quote': 'q' }) })).toBe(false)
+    expect(fireEvent.dragOver(stage, { dataTransfer: transfer({ 'text/plain': 'q' }) })).toBe(false)
+    expect(fireEvent.dragOver(stage, { dataTransfer: transfer({ Files: '' }) })).toBe(true)
+    dropAt({ 'text/plain': '  ' }, 5, 5)
+    expect(screen.queryByTestId('ask-box')).toBeNull()
+    dropAt({ 'application/x-sloperator-quote': 'the reload', 'text/plain': 'the reload' }, 50, 50)
+    expect(screen.getByTestId('ask-box').querySelector('blockquote')!.textContent).toBe('the reload')
+    const asking = screen.getByPlaceholderText(/Enter makes a window/)
+    fireEvent.change(asking, { target: { value: 'how slow?' } })
+    await act(async () => { fireEvent.keyDown(asking, { key: 'Enter' }) })
+    expect(calls.filter(([name]) => name === 'answer').at(-1)![1]).toEqual(['ws', { text: 'how slow?', quote: 'the reload', screenID: 'sc1', x: 5, y: 5 }])
+    dropAt({ 'text/plain': 'from a page' }, 10, 10)
+    expect(screen.getByTestId('ask-box').querySelector('blockquote')!.textContent).toBe('from a page')
+    // Selected anywhere and asked about in a window: the box opens under it.
+    act(() => { window.dispatchEvent(new CustomEvent('orchestrator:ask-window', { detail: { quote: 'pods', x: 200, y: 300 } })) })
+    expect([screen.getByTestId('ask-box').style.left, screen.getByTestId('ask-box').style.top, screen.getByTestId('ask-box').querySelector('blockquote')!.textContent]).toEqual(['200px', '300px', 'pods'])
   })
 
   it('greets on a screen without the main session there, under StrictMode too', async () => {
@@ -1135,11 +1165,9 @@ describe('Spaces', () => {
     fireEvent.contextMenu(crumb('Main'))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }))
     await waitFor(() => expect(calls.filter(([name]) => name === 'patchWorkspace')).toHaveLength(4))
-    // "+": straight into its master's composer.
-    const asked: string[] = []
-    window.addEventListener('orchestrator:compose', () => asked.push('compose'))
+    // "+": straight into the box that asks its master, which works out of sight.
     fireEvent.click(screen.getByRole('button', { name: 'New workspace' }))
-    await waitFor(() => expect(asked).toEqual(['compose']))
+    await waitFor(() => expect(screen.getByTestId('ask-box')).toBeTruthy())
   })
 
   it('the workspace menu: rename, colour, a fresh manager, delete after asking; a new workspace; the project menu', async () => {

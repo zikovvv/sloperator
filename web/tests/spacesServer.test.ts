@@ -46,11 +46,12 @@ beforeAll(async () => {
 afterAll(async () => { await h.stop() })
 
 describe('a project\'s workspaces', () => {
-  it('start as one, "Main", with its board and its manager on the first screen', async () => {
+  it('start as one, "Main", with its board on the first screen and its manager out of sight', async () => {
     const { workspaces, artifacts } = await spaces()
     expect(workspaces).toHaveLength(1)
     expect(workspaces[0]).toMatchObject({ projectID, title: 'Main', managerID: expect.any(String), cards: [] })
-    expect(workspaces[0].screens[0].windows).toMatchObject([{ kind: 'board', ref: workspaces[0].id }, { kind: 'session', ref: workspaces[0].managerID }])
+    expect(workspaces[0].screens[0].windows).toMatchObject([{ kind: 'board', ref: workspaces[0].id }])
+    expect(workspaces[0].mainHidden).toBe(true)
     expect(await session(workspaces[0].managerID!)).toMatchObject({ title: 'Main', titleIsManual: true, role: 'manager', workspaceID: workspaces[0].id, accessMode: 'edits', worktreeID: mainID })
     expect(artifacts).toEqual([])
     expect((await spaces()).workspaces[0].id).toBe(workspaces[0].id)
@@ -197,7 +198,7 @@ describe('sessions in a workspace', () => {
       expect(await session(sessionID)).toMatchObject({ workspaceID: workspace.id, role: 'manager', title: 'Main', titleIsManual: true })
       const after = (await spaces()).workspaces[0]
       expect(after.managerID).toBe(sessionID)
-      expect(after.screens[0].windows.some((window) => window.kind === 'session' && window.ref === sessionID)).toBe(true)
+      expect(after.screens[0].windows.some((window) => window.kind === 'session' && window.ref === sessionID)).toBe(false)   // asked, it answers out of sight
       await idle(sessionID)
       expect(readFileSync(log, 'utf8')).toContain('You are its manager')
       expect((await transcript(sessionID)).find((item) => item.role === 'user')!.text).toBe(`What is running?\n\n(I am looking at screen "Screen 1", id ${workspace.screens[0].id}. What you make for this goes there.)`)

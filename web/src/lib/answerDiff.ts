@@ -3,17 +3,29 @@
 const BLOCKS = 'p,li,tr,h1,h2,h3,h4,h5,h6,pre,blockquote,dt,dd,summary,figcaption'
 const VISUAL = 'svg,img,canvas,video,iframe'
 
+/** The app's palette as variables, the default when no theme is given. */
+export const DEFAULT_THEME = ':root{--ink-950:20 17 14;--ink-900:27 23 20;--ink-850:34 29 25;--ink-800:42 36 31;--ink-300:176 164 149;--ink-200:216 206 194;'
+  + '--ink-100:240 234 225;--accent:217 140 74;--ok:63 185 80;--warn:210 153 34;--bad:248 81 73;--link:122 162 255;color-scheme:dark}'
+
+/** The page's look, from the app's theme variables; the page's own styles come later and win. */
 export const ANSWER_STYLE = `
-body{font:14px/1.5 system-ui,-apple-system,sans-serif;margin:16px;color:#1d2321;background:#fff}
-details{border:1px solid #e3e7e5;border-radius:8px;padding:4px 10px;margin:8px 0}
-details>summary{cursor:pointer;font-weight:600;padding:4px 0}
+html{background:rgb(var(--ink-950))}
+body{font:14px/1.55 var(--ui-font,system-ui,-apple-system,sans-serif);margin:16px 18px;color:rgb(var(--ink-200));background:rgb(var(--ink-950))}
+h1,h2,h3,h4,summary{color:rgb(var(--ink-100));line-height:1.3}h1{font-size:19px;margin:4px 0 12px}h2{font-size:16px}
+a{color:rgb(var(--link))}::selection{background:rgb(var(--accent) / .35)}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:rgb(var(--ink-900));border-radius:5px}
+code{padding:1px 5px}pre{padding:8px 10px;overflow:auto;border:1px solid rgb(var(--ink-800))}
+details{border:1px solid rgb(var(--ink-800));border-radius:10px;padding:4px 12px;margin:10px 0;background:rgb(var(--ink-900))}
+details>summary{cursor:pointer;font-weight:600;padding:5px 0}summary::marker{color:rgb(var(--accent))}
 details[open]>*:not(summary){animation:sl-in .25s ease-out}
-table{border-collapse:collapse;margin:6px 0}td,th{border:1px solid #e3e7e5;padding:3px 8px;text-align:left}
-.sl-new{background:#dcf5d3;border-radius:3px;animation:sl-glow 1.2s ease-out}
-.sl-gone{color:#b3261e;border-color:#f1c6c2;background:#fff6f5}.sl-gone>summary{font-weight:400;font-size:12px}
+table{border-collapse:collapse;margin:8px 0}td,th{border:1px solid rgb(var(--ink-800));padding:4px 10px;text-align:left}
+th{background:rgb(var(--ink-850));color:rgb(var(--ink-100));font-weight:600}
+svg{max-width:100%}
+.sl-new{background:rgb(var(--ok) / .16);border-radius:3px;animation:sl-glow 1.2s ease-out}
+.sl-gone{color:rgb(var(--bad));border-color:rgb(var(--bad) / .4);background:rgb(var(--bad) / .08)}.sl-gone>summary{font-weight:400;font-size:12px;color:rgb(var(--bad))}
 .sl-gone div{text-decoration:line-through;white-space:pre-wrap}
 @keyframes sl-in{from{opacity:0;transform:translateY(-4px)}}
-@keyframes sl-glow{from{background:#a8e69a}}
+@keyframes sl-glow{from{background:rgb(var(--ok) / .45)}}
 `
 
 const keyOf = (element: Element) => element.textContent!.replace(/\s+/g, ' ').trim()
@@ -56,11 +68,14 @@ function fold(doc: Document, anchor: Element, gone: string[]): Element {
 }
 
 /** The page to show: `after`, with what changed since `before` marked; the page as it is when there is nothing to compare. */
-export function diffAnswer(before: string | null, after: string): string {
+export function diffAnswer(before: string | null, after: string, script = '', theme = DEFAULT_THEME): string {
   const doc = new DOMParser().parseFromString(after, 'text/html')
   const style = doc.createElement('style')
   style.textContent = ANSWER_STYLE
-  doc.head.prepend(style)
+  const palette = doc.createElement('style')
+  palette.id = 'sl-theme'
+  palette.textContent = theme
+  doc.head.prepend(palette, style)
   if (before !== null && before !== after) {
     const was = blocksOf(new DOMParser().parseFromString(before, 'text/html').body)
     const now = blocksOf(doc.body)
@@ -86,5 +101,6 @@ export function diffAnswer(before: string | null, after: string): string {
       previous = next
     }
   }
+  if (script) { const tag = doc.createElement('script'); tag.textContent = script; doc.body.append(tag) }
   return `<!DOCTYPE html>${doc.documentElement.outerHTML}`
 }

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, openFreshSession, state } from './helpers.ts'
+import { resetState, collectCoverage, open, openFreshSession, state, showMain } from './helpers.ts'
 
 const call = (page: Page, method: string, path: string, body: object) => page.evaluate(async ([method, path, body]) =>
   (await fetch(path as string, { method: method as string, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json(), [method, path, body] as const)
@@ -12,6 +12,7 @@ test.afterEach(async ({ page }) => { await call(page, 'PUT', '/api/settings', { 
 test('what happens on another screen: a toast top right, its colour on the pills, and a click, the list or a key leads there', async ({ page }) => {
   await open(page)
   await call(page, 'PUT', '/api/settings', { spacesMode: true })
+  await showMain(page)
   await page.reload()
   const manager = page.getByTestId('window').filter({ has: page.locator('.spaces-titlebar', { hasText: 'Main' }) })
   await expect(manager).toBeVisible()

@@ -7,7 +7,7 @@ import { reportError, toast } from '../lib/toast.ts'
 const BAR = 230, ASK = 360
 
 /** Over selected text: quote it in the next message, or ask about it aside, without disturbing the session. */
-export function SelectionBar({ nameOf, isAside, onAsk }: { nameOf: (sessionID: string) => string | undefined; isAside: (sessionID: string) => boolean; onAsk: (sessionID: string, quote: NewQuote, question: string) => Promise<unknown> }) {
+export function SelectionBar({ nameOf, isAside, onAsk, windows }: { nameOf: (sessionID: string) => string | undefined; isAside: (sessionID: string) => boolean; /** Spaces: it can be asked about in a window of its own. */ windows?: boolean; onAsk: (sessionID: string, quote: NewQuote, question: string) => Promise<unknown> }) {
   const [picked, setPicked] = useState<Picked | null>(null)
   const [asking, setAsking] = useState(false)
   const [question, setQuestion] = useState('')
@@ -50,6 +50,13 @@ export function SelectionBar({ nameOf, isAside, onAsk }: { nameOf: (sessionID: s
     setBusy(true)
     void onAsk(sessionID!, quote, question.trim()).then(close, reportError).finally(() => setBusy(false))
   }
+  const window_ = windows && (
+    <button onMouseDown={(event) => event.preventDefault()} title="Ask about it in a window of its own"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('orchestrator:ask-window', { detail: { quote: quote.text, x: at.left, y: at.bottom + 8 } }))
+              window.getSelection()?.removeAllRanges()
+              close()
+            }}>Window</button>)
   const width = asking ? ASK : BAR
   const left = Math.max(8, Math.min(at.left - width / 2, window.innerWidth - width - 8))
   // Over it; under it where there is no room above.
@@ -72,7 +79,8 @@ export function SelectionBar({ nameOf, isAside, onAsk }: { nameOf: (sessionID: s
           {/* Kept from taking the focus, which would drop the selection. */}
           <button onMouseDown={(event) => event.preventDefault()} onClick={add} title={`In the next message to ${name}`}>Quote</button>
           {!isAside(sessionID!) && <button onMouseDown={(event) => event.preventDefault()} onClick={() => setAsking(true)}>Ask in side chat</button>}
+          {window_}
         </>
-      ) : <span className="px-2 py-1 text-ink-400">Open a session to quote this</span>}
+      ) : windows ? window_ : <span className="px-2 py-1 text-ink-400">Open a session to quote this</span>}
     </div>)
 }

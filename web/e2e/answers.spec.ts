@@ -30,7 +30,7 @@ test('double-click the screen, ask, and the answer is a window edited in place: 
   expect(Math.round(asked.x)).toBe(20)
   await expect(box).toHaveCount(0)
   await expect(answerWindow(page)).toBeVisible()
-  await expect(answerWindow(page)).toContainText('thinking…')
+  await expect(answerWindow(page).getByRole('status')).toHaveText('thinking')   // small, until the answer comes
 
   // The main session writes the page; asked again, it rewrites it and the new line is marked.
   const projectID = (await state(page)).projects[0].id
@@ -55,4 +55,23 @@ test('double-click the screen, ask, and the answer is a window edited in place: 
   await page.keyboard.press('Escape')
   await expect(answerWindow(page)).toHaveCount(0)
   expect(await page.evaluate(async (id) => (await fetch(`/api/artifact/${id}`)).status, id)).toBe(200)
+})
+
+test('a main session whose turn fails says so in the window, out of sight itself, and Retry asks again', async ({ page }) => {
+  await open(page)
+  await call(page, 'PUT', '/api/settings', { spacesMode: true })
+  await page.reload()
+  const projectID = (await state(page)).projects[0].id
+  const main = await page.evaluate(async (projectID) => (await (await fetch(`/api/project/${projectID}/spaces`)).json()).workspaces[0], projectID)
+  expect(main.screens[0].windows.map((window: any) => window.kind)).toEqual(['board'])   // the main session routes out of sight
+  await call(page, 'POST', `/api/workspace/${main.id}/answer`, { text: 'FAIL on purpose', screenID: main.screens[0].id, x: 50, y: 10 })
+  const window = answerWindow(page)
+  await expect(window.getByRole('alert')).toContainText('Failed to authenticate')
+  await expect(window.getByRole('status')).toHaveCount(0)   // the failure, not a thinking line
+  const retried = page.waitForRequest((request) => request.url().endsWith('/answer'))
+  await window.getByRole('button', { name: 'Retry' }).click()
+  expect((await retried).postDataJSON()).toEqual({ retry: true, artifactID: expect.any(String) })
+  // The fake fails it again: the alert comes back after the ask is shown as asked anew.
+  await expect(window.getByRole('alert')).toContainText('Failed to authenticate')
+  await expect(page.getByTestId('window').filter({ hasText: 'Manager' })).toHaveCount(0)
 })

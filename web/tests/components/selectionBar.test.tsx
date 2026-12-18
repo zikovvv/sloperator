@@ -13,7 +13,7 @@ const select = (anchor: Node | null, text: string, focus = anchor, at = box) => 
 const bar = () => screen.queryByTestId('selection-bar')
 const quoted = () => JSON.parse(localStorage.getItem('orchestrator.quotes') ?? '{}')
 
-async function mount(onAsk = vi.fn(async (..._args: any[]): Promise<any> => ({}))) {
+async function mount(onAsk = vi.fn(async (..._args: any[]): Promise<any> => ({})), windows = false) {
   const said: string[] = []
   window.addEventListener('orchestrator:toast', (event) => said.push((event as CustomEvent).detail.text))
   const { SelectionBar } = await import('../../src/components/SelectionBar.tsx')
@@ -21,7 +21,7 @@ async function mount(onAsk = vi.fn(async (..._args: any[]): Promise<any> => ({})
     <div data-quote-target="s1"><p data-quote-label="Claude said" data-testid="one">the pods are up</p><p data-quote-label="you said earlier" data-testid="two">go on</p><input aria-label="field" /></div>
     <p data-quote-label="plan.md" data-testid="loose">nobody's</p><p data-testid="plain">plain</p><p data-quote-target="aside" data-quote-label="Claude said" data-testid="aside">an answer</p>
     <div data-quote-target="s1" data-quote-item="i1" data-quote-label="Claude said" data-testid="drawn">bold words</div>
-    <SelectionBar nameOf={(id) => ({ s1: 'Trainer', aside: 'What?' })[id]} isAside={(id) => id === 'aside'} onAsk={onAsk} />
+    <SelectionBar nameOf={(id) => ({ s1: 'Trainer', aside: 'What?' })[id]} isAside={(id) => id === 'aside'} onAsk={onAsk} windows={windows} />
   </>)
   for (const element of document.querySelectorAll<HTMLElement>('[data-quote-label]')) Object.defineProperty(element, 'innerText', { value: element.textContent, configurable: true })
   const pick = async (testID: string, text: string, ...rest: any[]) => {
@@ -32,6 +32,22 @@ async function mount(onAsk = vi.fn(async (..._args: any[]): Promise<any> => ({})
 }
 
 describe('words selected on the page', () => {
+  it('in Spaces can be asked about in a window of their own, from a session or from anywhere', async () => {
+    const { pick } = await mount(undefined, true)
+    const asked: unknown[] = []
+    window.addEventListener('orchestrator:ask-window', (event) => asked.push((event as CustomEvent).detail))
+    await pick('one', 'pods')
+    expect(screen.getByRole('button', { name: 'Quote' })).toBeTruthy()
+    expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Window' }))).toBe(false)   // the selection stays while it is pressed
+    fireEvent.click(screen.getByRole('button', { name: 'Window' }))
+    expect(bar()).toBeNull()
+    await pick('loose', 'nobody')
+    expect(screen.queryByText('Open a session to quote this')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Window' }))
+    expect(asked).toEqual([{ quote: 'pods', x: 450, y: 328 }, { quote: 'nobody', x: 450, y: 328 }])
+    dropped = 0
+  })
+
   it('get a bar over them that quotes them in the next message of whom they are for', async () => {
     const { said, pick } = await mount()
     await pick('one', 'pods')

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { ANSWER_RULES, answerRect, askMessage, askTitle, isAnswer, thinking, VERSIONS_KEPT, withVersion } from '../shared/answers.ts'
+import { ANSWER_RULES, answeredBy, grownRect, answerRect, askMessage, askTitle, failure, isAnswer, thinking, VERSIONS_KEPT, withVersion } from '../shared/answers.ts'
 import type { Artifact, Workspace } from '../shared/spaces.ts'
 import { startHarness, type Harness } from './helpers/server.ts'
 
@@ -7,18 +7,31 @@ describe('answer windows, the pure parts', () => {
   it('name, place and word an ask, and tell when one waits for its answer', () => {
     expect(askTitle('  why does\nthe switcher   lag? ')).toBe('why does the switcher lag?')
     expect(askTitle('x'.repeat(80))).toBe(`${'x'.repeat(59)}…`)
-    expect(answerRect(10, 20)).toEqual({ x: 10, y: 20, w: 40, h: 50 })
-    expect(answerRect(95, -5)).toEqual({ x: 60, y: 0, w: 40, h: 50 })
+    expect(answerRect(10, 20)).toEqual({ x: 10, y: 20, w: 26, h: 16 })
+    expect(answerRect(95, -5)).toEqual({ x: 74, y: 0, w: 26, h: 16 })
+    // Grown to its answer: as tall as the page and wide enough, at most most of the screen, moved in to stay on it.
+    expect(grownRect({ x: 10, y: 20, h: 16 }, { w: 300, h: 400 }, { w: 1000, h: 1000 })).toEqual({ x: 10, y: 20, w: 40, h: 49 })
+    expect(grownRect({ x: 70, y: 70, h: 16 }, { w: 900, h: 2000 }, { w: 1000, h: 1000 })).toEqual({ x: 30, y: 20, w: 70, h: 80 })
+    expect(grownRect({ x: 0, y: 0, h: 30 }, { w: 10, h: 10 }, { w: 1000, h: 1000 })).toEqual({ x: 0, y: 0, w: 40, h: 30 })
     expect(answerRect(undefined, 3)).toBeUndefined()
     expect(answerRect(Number.NaN, 3)).toBeUndefined()
     expect(askMessage({ id: 'a1', title: 'Lag' }, 'why?', false)).toMatch(/^why\?\n\n\(Asked in answer window a1 "Lag": a new window\./)
     expect(askMessage({ id: 'a1', title: 'Lag' }, 'and now?', true)).toContain(': rewrite it in place.')
+    expect(askMessage({ id: 'a1', title: 'Lag' }, 'how many?', true, 'every screen\nhidden too')).toMatch(/^> every screen\n> hidden too\n\nhow many\?\n\n/)
     expect(ANSWER_RULES).toContain('<details open>')
+    expect(answeredBy({})).toEqual([])
+    expect(answeredBy({ asks: [{ at: 1, text: 'a' }, { at: 3, text: 'b' }, { at: 9, text: 'c' }], versions: [{ at: 2, content: '' }, { at: 4, content: '' }, { at: 5, content: '' }] })).toEqual([0, 1, null])
+    expect(answeredBy({ asks: [{ at: 1, text: 'a' }] })).toEqual([null])
     expect(isAnswer({})).toBe(false)
     expect(isAnswer({ asks: [{ at: 1, text: 'x' }] })).toBe(true)
     expect(thinking({})).toBe(false)
     expect(thinking({ asks: [{ at: 5, text: 'x' }] })).toBe(true)
     expect(thinking({ asks: [{ at: 5, text: 'x' }], versions: [{ at: 6, content: 'y' }] })).toBe(false)
+    // A turn that failed after the last ask: not thinking, and why; one before it, or answered since, no longer counts.
+    expect([failure({ asks: [{ at: 5, text: 'x' }], failed: { at: 7, text: 'auth' } }), thinking({ asks: [{ at: 5, text: 'x' }], failed: { at: 7, text: 'auth' } })]).toEqual(['auth', false])
+    expect([failure({ asks: [{ at: 9, text: 'x' }], failed: { at: 7, text: 'auth' } }), thinking({ asks: [{ at: 9, text: 'x' }], failed: { at: 7, text: 'auth' } })]).toEqual([null, true])
+    expect(failure({ asks: [{ at: 5, text: 'x' }], versions: [{ at: 8, content: '' }], failed: { at: 7, text: 'auth' } })).toBeNull()
+    expect(failure({ asks: [{ at: 5, text: 'x' }] })).toBeNull()
   })
 
   it('keeps a version for each new page of an answer window, and none for anything else', () => {
@@ -51,6 +64,11 @@ beforeAll(async () => {
   workspace = (await spaces(projectID)).workspaces[0]
 })
 afterAll(async () => { await h.stop() })
+const until = async <T,>(read: () => Promise<T>, ok: (value: T) => boolean, what: string): Promise<T> => {
+  for (let tries = 0; tries < 400; tries++) { const value = await read(); if (ok(value)) return value; await new Promise((done) => setTimeout(done, 50)) }
+  throw new Error(`Waited too long for ${what}`)
+}
+const artifactNow = async (id: string) => (await spaces(workspace.projectID)).artifacts.find((entry) => entry.id === id)!
 
 describe('asking from the screen', () => {
   it('makes an answer window where it was asked, tells the main session, and keeps each page the main session writes', async () => {
@@ -64,7 +82,7 @@ describe('asking from the screen', () => {
     const answer: Artifact = first.artifact
     expect(answer).toMatchObject({ title: 'Why does the switcher lag?', view: 'html', content: '', route: 'new window', versions: [], asks: [{ text: 'Why does the switcher lag?', at: expect.any(Number) }] })
     const after = await spaces(workspace.projectID)
-    expect(after.workspaces[0].screens[0].windows.find((window) => window.ref === answer.id)).toMatchObject({ kind: 'artifact', x: 30, y: 50, w: 40, h: 50 })
+    expect(after.workspaces[0].screens[0].windows.find((window) => window.ref === answer.id)).toMatchObject({ kind: 'artifact', x: 30, y: 84, w: 26, h: 16 })
     expect((await transcript(workspace.managerID!)).some((item) => item.role === 'user' && item.text.startsWith(`Why does the switcher lag?\n\n(Asked in answer window ${answer.id}`))).toBe(true)
 
     // The main session writes it; each new page is a version, the same page again is not, and the route says where the ask went.
@@ -74,8 +92,10 @@ describe('asking from the screen', () => {
     expect(written).toMatchObject({ route: 'sent to Lag fix', versions: [{ content: '<p>The reload.</p>' }] })
 
     // Asked again in it: edited in place, nothing new on the screen.
-    const again = (await json(await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'how slow?', artifactID: answer.id }))).artifact
-    expect(again).toMatchObject({ route: 'edited in place', asks: [{ text: 'Why does the switcher lag?' }, { text: 'how slow?' }] })
+    const again = (await json(await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'how slow?', quote: ' The reload. ', artifactID: answer.id }))).artifact
+    expect(again).toMatchObject({ route: 'edited in place', asks: [{ text: 'Why does the switcher lag?' }, { text: 'how slow?', quote: 'The reload.' }] })
+    expect(again.asks[0].quote).toBeUndefined()
+    expect((await transcript(workspace.managerID!)).some((item) => item.text.startsWith('> The reload.\n\nhow slow?'))).toBe(true)
     expect((await spaces(workspace.projectID)).workspaces[0].screens[0].windows.filter((window) => window.ref === answer.id)).toHaveLength(1)
 
     // An artifact made otherwise becomes an answer window when asked in.
@@ -87,5 +107,37 @@ describe('asking from the screen', () => {
     // No screen named: the first one, where the window finds room.
     const elsewhere = (await json(await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'Is the PR merged?' }))).artifact
     expect((await spaces(workspace.projectID)).workspaces[0].screens[0].windows.some((window) => window.ref === elsewhere.id)).toBe(true)
+  })
+
+  it('says so in the window when the main session\'s turn fails, and asks again on Retry', async () => {
+    const asked = (await json(await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'FAIL on purpose', quote: 'the pods' }))).artifact as Artifact
+    const failed = await until(() => artifactNow(asked.id), (artifact) => !!artifact.failed, 'the failure')
+    expect(failed.failed!.text).toBe('Failed to authenticate. API Error: 401')
+    expect([thinking(failed), failure(failed)]).toEqual([false, 'Failed to authenticate. API Error: 401'])
+    // Retry: the same ask again, now, quote and all; no second ask in the list.
+    const again = (await json(await h.post(`/api/workspace/${workspace.id}/answer`, { retry: true, artifactID: asked.id }))).artifact as Artifact
+    expect(again.asks).toEqual([{ at: expect.any(Number), text: 'FAIL on purpose', quote: 'the pods' }])
+    expect(again.asks![0].at).toBeGreaterThan(asked.asks![0].at)
+    expect([again.failed, thinking(again)]).toEqual([undefined, true])
+    expect((await transcript(workspace.managerID!)).filter((item) => item.role === 'user' && item.text.startsWith('> the pods\n\nFAIL on purpose\n\n(Asked in answer window') && item.text.includes(': a new window.'))).toHaveLength(2)
+    await until(() => artifactNow(asked.id), (artifact) => !!artifact.failed, 'the second failure')
+    // Retry on a window with no ask, or none named, is an ask like any other: it needs words.
+    const plain = (await json(await h.post(`/api/workspace/${workspace.id}/artifact`, { title: 'Plain', content: 'x' }))).artifact
+    expect((await h.post(`/api/workspace/${workspace.id}/answer`, { retry: true, artifactID: plain.id })).status).toBe(400)
+    expect((await h.post(`/api/workspace/${workspace.id}/answer`, { retry: true })).status).toBe(400)
+  })
+
+  it('says a turn that died with a status in the window too', async () => {
+    const asked = (await json(await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'CRASHQUIET now' }))).artifact as Artifact
+    expect((await until(() => artifactNow(asked.id), (artifact) => !!artifact.failed, 'the failure')).failed!.text).toBe('Its process exited with status 3.')
+    // A retried ask that was the second in its window is worded as an edit.
+    await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'FAIL again', artifactID: asked.id })
+    await until(() => artifactNow(asked.id), (artifact) => (artifact.failed?.at ?? 0) > artifact.asks!.at(-1)!.at, 'the failure')
+    await h.post(`/api/workspace/${workspace.id}/answer`, { retry: true, artifactID: asked.id })
+    expect((await transcript(workspace.managerID!)).filter((item) => item.text.startsWith('FAIL again') && item.text.includes('rewrite it in place'))).toHaveLength(2)
+    // A window that failed before is left as it was when another turn fails.
+    const before = (await spaces(workspace.projectID)).artifacts.filter((artifact) => artifact.failed && artifact.id !== asked.id)
+    await until(() => artifactNow(asked.id), (artifact) => (artifact.failed?.at ?? 0) > artifact.asks!.at(-1)!.at, 'the failure')
+    expect((await spaces(workspace.projectID)).artifacts.filter((artifact) => artifact.failed && artifact.id !== asked.id)).toEqual(before)
   })
 })

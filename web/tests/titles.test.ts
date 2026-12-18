@@ -48,6 +48,8 @@ describe('titlePrompt', () => {
 
   it('shows every message of a short session with the latest marked, and the last reply when given', () => {
     expect(titlePrompt(['look around', 'now   fix\nthe test'], null).split('\n').slice(1)).toEqual(['- look around', 'LATEST: now fix the test'])
+    // An ask from an answer window is named by the person's words, not by the note on where to answer it.
+    expect(titlePrompt(['fix the upload test\n\n(Asked in answer window a1 "x": a new window. Answer by writing it.)'], null).split('\n').at(-1)).toBe('LATEST: fix the upload test')
     expect(titlePrompt(['one'], 'I fixed it').split('\n').slice(1)).toEqual(['LATEST: one', 'Last reply: I fixed it'])
   })
 

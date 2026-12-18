@@ -168,6 +168,8 @@ describe('a manager arranging its workspace', () => {
     const workspace = (await spaces())[0]
     const arrange = (args: Record<string, unknown>) => run('arrange_screen', { workspace: workspace.id, ...args })
     const windows = async (screen = 0) => (await spaces())[0].screens[screen].windows
+    expect((await windows()).map((window) => window.kind)).toEqual(['board'])   // its main session works out of sight until put on screen
+    await run('place_window', { workspace: workspace.id, kind: 'session', item: workspace.managerID })
     const board = (await windows()).find((window) => window.kind === 'board')!
     await arrange({ action: 'move_window', window: 'board', x: 40, w: 55 })
     expect((await windows()).find((window) => window.id === board.id)).toMatchObject({ x: 40, y: board.y, w: 55, h: board.h })

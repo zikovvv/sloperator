@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, newWorkspace, state, fromDock } from './helpers.ts'
+import { resetState, collectCoverage, open, newWorkspace, state, fromDock, showMain } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => { await resetState(page) })
 test.afterEach(async ({ page }) => {
@@ -11,6 +11,7 @@ const windowOf = (page: Page, title: string) => page.getByTestId('window').filte
 async function intoSpaces(page: Page) {
   await open(page)
   await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ spacesMode: true }) }) })
+  await showMain(page)
   await page.reload()
   await expect(windowOf(page, 'Main')).toBeVisible()
 }
@@ -88,7 +89,7 @@ test('a request that ended unanswered can be run again from its card', async ({ 
 test('the Sessions list only shows: clicking another workspace\'s manager moves nothing, renames no role and makes no session', async ({ page }) => {
   await intoSpaces(page)
   await newWorkspace(page, 'Infra')
-  await expect(windowOf(page, 'Infra')).toBeVisible()
+  await expect.poll(async () => (await state(page)).sessions.some((session: any) => session.role === 'manager' && session.title === 'Infra')).toBe(true)
   const belongs = async () => (await state(page)).sessions.map((session: any) => [session.id, session.title, session.workspaceID, session.role])
   const before = await belongs()
   const picker = page.getByTestId('picker')
@@ -104,7 +105,7 @@ test('the Sessions list only shows: clicking another workspace\'s manager moves 
   const shown = windowOf(page, 'Main')
   await expect(shown).toHaveCount(1)
   await expect(shown).toContainText('Main session of Main. Nothing asked yet: type below.')
-  await expect(windowOf(page, 'Infra')).toContainText('Main session of Infra. Nothing asked yet: type below.')
+  await expect(windowOf(page, 'Infra')).toHaveCount(0)   // Infra's main session works out of sight
   await page.reload()
   await expect(shown).toBeVisible()
   expect(await belongs()).toEqual(before)

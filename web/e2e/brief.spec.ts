@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, state } from './helpers.ts'
+import { resetState, collectCoverage, open, state, showMain } from './helpers.ts'
 
 const call = (page: Page, method: string, path: string, body: object) => page.evaluate(async ([method, path, body]) =>
   (await fetch(path as string, { method: method as string, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json(), [method, path, body] as const)
@@ -16,6 +16,7 @@ test('back in a workspace after a while: its brief and what happened since sit o
   await call(page, 'PUT', '/api/settings', { spacesMode: true })
   await page.evaluate(async (id) => { await fetch(`/api/project/${id}/spaces`) }, projectID)
   await call(page, 'POST', `/api/project/${projectID}/workspace`, { title: 'Release notes' })
+  await showMain(page)
   await page.reload()
   const main = (await state(page)).sessions.find((session: any) => session.role === 'manager' && session.title === 'Main')
   const ws = main.workspaceID as string

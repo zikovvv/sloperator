@@ -1,7 +1,7 @@
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, newWorkspace, openFreshSession, state, fromDock } from './helpers.ts'
+import { resetState, collectCoverage, open, newWorkspace, openFreshSession, state, fromDock, showMain } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => { await resetState(page) })
 test.afterEach(async ({ page }) => {
@@ -13,6 +13,7 @@ const windowOf = (page: Page, title: string) => page.getByTestId('window').filte
 async function intoSpaces(page: Page) {
   await open(page)
   await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ spacesMode: true }) }) })
+  await showMain(page)
   await page.reload()
   await expect(page.getByTestId('spaces')).toBeVisible()
   await expect(windowOf(page, 'Board')).toBeVisible()
@@ -46,7 +47,7 @@ test('a window let go stays where it was let go: its old place is never drawn in
   expect([...new Set(seen)]).toEqual([Math.round(kept.x)])
 })
 
-test('every workspace comes with its manager on screen, labelled, at Auto edits, before anything is asked', async ({ page }) => {
+test('every workspace comes with its manager, at Auto edits, before anything is asked; out of sight until put on screen', async ({ page }) => {
   await intoSpaces(page)
   const manager = windowOf(page, 'Main')
   await expect(manager).toBeVisible()
@@ -56,7 +57,8 @@ test('every workspace comes with its manager on screen, labelled, at Auto edits,
   await manager.getByLabel('Access mode').selectOption('safe')
   expect((await changed).request().postDataJSON()).toEqual({ accessMode: 'safe' })
   await newWorkspace(page, 'Infra')
-  await expect(windowOf(page, 'Infra').locator('.spaces-titlebar .spaces-icon')).toHaveAttribute('data-kind', 'manager')
+  await expect.poll(async () => (await state(page)).sessions.filter((session: any) => session.role === 'manager').length).toBe(2)
+  await expect(windowOf(page, 'Infra')).toHaveCount(0)
   expect((await state(page)).sessions.filter((session: any) => session.role === 'manager').map((session: any) => session.title).sort()).toEqual(['Infra', 'Main'])
 })
 

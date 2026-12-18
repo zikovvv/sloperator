@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, openFreshSession, state, fromDock } from './helpers.ts'
+import { resetState, collectCoverage, open, openFreshSession, state, fromDock, showMain } from './helpers.ts'
 
 const at = (...path: string[]) => join(process.env.E2E_REPO!, ...path)
 test.beforeEach(async ({ page }) => {
@@ -19,6 +19,7 @@ const windowOf = (page: Page, title: string) => page.getByTestId('window').filte
 async function intoSpaces(page: Page) {
   await open(page)
   await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ spacesMode: true }) }) })
+  await showMain(page)
   await page.reload()
   await expect(windowOf(page, 'Board')).toBeVisible()
 }

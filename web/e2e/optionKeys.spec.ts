@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open } from './helpers.ts'
+import { resetState, collectCoverage, open, showMain } from './helpers.ts'
 
 const settings = (page: Page, spacesMode: boolean) => page.evaluate(async (on) => {
   await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ spacesMode: on }) })
@@ -13,6 +13,7 @@ test.afterEach(async ({ page }) => { await settings(page, false); await collectC
 test('⌥ keys move between screens while typing in the main session, and the draft is kept', async ({ page }) => {
   await open(page)
   await settings(page, true)
+  await showMain(page)
   await page.reload()
   await page.getByRole('button', { name: 'New screen on the right' }).click()
   await expect(main(page)).toHaveAttribute('aria-label', 'Screen 2')

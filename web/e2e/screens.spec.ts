@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open } from './helpers.ts'
+import { resetState, collectCoverage, open, showMain } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => { await resetState(page) })
 test.afterEach(async ({ page }) => {
@@ -11,6 +11,7 @@ const windowOf = (page: Page, title: string) => page.getByTestId('window').filte
 async function intoSpaces(page: Page) {
   await open(page)
   await page.evaluate(async () => { await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ spacesMode: true }) }) })
+  await showMain(page)
   await page.reload()
   await expect(windowOf(page, 'Board')).toBeVisible()
 }

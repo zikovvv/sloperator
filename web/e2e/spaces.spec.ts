@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { resetState, collectCoverage, open, newWorkspace, state, fromDock } from './helpers.ts'
+import { resetState, collectCoverage, open, newWorkspace, state, fromDock, showMain } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => { await resetState(page) })
 test.afterEach(async ({ page }) => {
@@ -22,6 +22,8 @@ async function intoSpaces(page: Page) {
   await dialog.getByRole('button', { name: 'Done' }).click()
   expect((await (await saved).json())).toMatchObject({ spacesMode: true, mapMode: false })
   await expect(page.getByTestId('spaces')).toBeVisible()
+  await showMain(page)
+  await expect(page.getByTestId('window').filter({ has: page.locator('.spaces-titlebar .spaces-icon[data-kind="manager"]') })).toBeVisible()
 }
 
 test('Spaces: the board is the workspace memory; cards are added, moved and kept across a reload', async ({ page }) => {
@@ -250,7 +252,7 @@ test('Spaces: a second workspace with its own board and screens; the interface s
   await expect(page.getByTestId('titlebar')).toBeVisible()
 })
 
-test('Workspaces: "+" lands in its master\'s composer and the first message names it; right-click archives, the list brings it back, Delete asks', async ({ page }) => {
+test('Workspaces: "+" opens the box that asks its master, and the first ask names it; right-click archives, the list brings it back, Delete asks', async ({ page }) => {
   await intoSpaces(page)
   const created = page.waitForResponse((response) => /\/api\/project\/[^/]+\/workspace$/.test(response.url()))
   await page.getByRole('button', { name: 'New workspace', exact: true }).click()
@@ -262,7 +264,7 @@ test('Workspaces: "+" lands in its master\'s composer and the first message name
   await composer.fill('NAMEME fix the upload test')
   await composer.press('Enter')
   await expect(pill).toContainText('Named: fix the upload test')
-  await expect(windowOf(page, 'Named: fix the upload test')).toBeVisible()
+  await expect(page.getByTestId('answer-window')).toBeVisible()   // the ask's window; its master answers out of sight
   // Listed like sessions: newest first, with what its master said last.
   const list = async () => { await pill.click({ button: 'right' }); await page.getByRole('menuitem', { name: 'All workspaces…' }).click() }
   await list()

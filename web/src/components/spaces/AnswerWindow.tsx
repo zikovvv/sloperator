@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { thinking } from '../../../shared/answers.ts'
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
+import { answeredBy, failure, thinking } from '../../../shared/answers.ts'
 import type { Artifact } from '../../../shared/spaces.ts'
 import { diffAnswer } from '../../lib/answerDiff.ts'
 import { api } from '../../lib/api.ts'
+import { currentLook, useLook, type Look } from '../../lib/theme.ts'
 import { reportError } from '../../lib/toast.ts'
 
 const SEEN = 'orchestrator.answerSeen'
@@ -11,11 +12,44 @@ const seenOf = (): Record<string, number> => { try { return JSON.parse(localStor
 export const seenVersions = (id: string): number | undefined => seenOf()[id]
 export const markSeen = (id: string, count: number) => localStorage.setItem(SEEN, JSON.stringify({ ...seenOf(), [id]: count }))
 
-const escape = (text: string) => text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!)
-const waiting = (ask: string) => `<p style="color:#5b6661">Thinking about: ${escape(ask)}</p>`
+/** The app's theme as the page's variables, so an answer looks like the window around it. */
+export const themeOf = (look: Look) => `:root{${Object.entries(look.vars).map(([name, value]) => `${name}:${value}`).join(';')};`
+  + `--ui-font:${document.documentElement.style.getPropertyValue('--ui-font') || 'system-ui,-apple-system,sans-serif'};color-scheme:${look.light ? 'light' : 'dark'}}`
+/** How long a window waiting for its answer goes between looks of its own, in case the socket went quiet. */
+export const POLL_MS = 2000
+const latest = (artifact: Artifact) => Math.max(artifact.updatedAt, artifact.asks?.at(-1)?.at ?? 0, artifact.versions?.at(-1)?.at ?? 0, artifact.failed?.at ?? 0)
 
-/** A text box for an ask: Enter sends, Shift+Enter is a new line, Esc lets it go. */
-export function AskField({ placeholder, onSend, onCancel, autoFocus }: { placeholder: string; onSend: (text: string) => Promise<unknown>; onCancel?: () => void; autoFocus?: boolean }) {
+/** Inside the sandboxed page, which the app cannot read: it says what is selected, and hands the window's keys up. */
+export const PAGE_SCRIPT = `
+const look = () => setTimeout(() => {
+  const picked = getSelection(), text = picked.toString().trim()
+  if (!text) return parent.postMessage({ sloperator: 'select', text: '' }, '*')
+  const at = picked.getRangeAt(0).getBoundingClientRect()
+  parent.postMessage({ sloperator: 'select', text, x: at.left, y: at.bottom }, '*')
+})
+document.addEventListener('mouseup', look)
+document.addEventListener('dblclick', look)
+document.addEventListener('keyup', (event) => { if (event.shiftKey) look() })
+document.addEventListener('keydown', (event) => {
+  if (['[', ']', 'Escape'].includes(event.key) && !event.altKey && !event.metaKey) parent.postMessage({ sloperator: 'key', key: event.key }, '*')
+})
+addEventListener('message', (event) => {
+  if (event.source === parent && event.data && event.data.sloperator === 'theme') document.getElementById('sl-theme').textContent = event.data.css
+})
+addEventListener('load', () => parent.postMessage({ sloperator: 'size', w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight }, '*'))`
+
+export const QUOTE_TYPE = 'application/x-sloperator-quote'
+/** A quote carried by drag: text another place can read, and our own type so a drop knows it is a quote. */
+export function carryQuote(event: DragEvent, text: string) {
+  event.dataTransfer.setData('text/plain', text)
+  event.dataTransfer.setData(QUOTE_TYPE, text)
+  event.dataTransfer.effectAllowed = 'copy'
+}
+
+/** A text box for an ask: Enter sends, ⌘Enter queues, Shift+Enter is a new line, Esc lets it go. */
+export function AskField({ placeholder, onSend, onQueue, onCancel, autoFocus }: {
+  placeholder: string; onSend: (text: string) => Promise<unknown>; onQueue?: (text: string) => void; onCancel?: () => void; autoFocus?: boolean
+}) {
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -23,6 +57,7 @@ export function AskField({ placeholder, onSend, onCancel, autoFocus }: { placeho
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
     event.preventDefault()
     if (!text.trim() || sending) return
+    if ((event.metaKey || event.ctrlKey) && onQueue) { onQueue(text.trim()); setText(''); return }
     setSending(true)
     void onSend(text.trim()).then(() => setText(''), reportError).finally(() => setSending(false))
   }
@@ -30,51 +65,159 @@ export function AskField({ placeholder, onSend, onCancel, autoFocus }: { placeho
                    onChange={(event) => setText(event.target.value)} onKeyDown={onKey} />
 }
 
-/** An ask's box where the person double-clicked: Enter turns it into the answer window. */
-export function AskBox({ x, y, onSend, onClose }: { x: number; y: number; onSend: (text: string) => Promise<unknown>; onClose: () => void }) {
+/** An ask's box where the person double-clicked or dropped a quote: Enter turns it into the answer window. */
+export function AskBox({ x, y, quote, onSend, onClose }: { x: number; y: number; quote?: string; onSend: (text: string) => Promise<unknown>; onClose: () => void }) {
   return (
     <div className="ask-box" style={{ left: x, top: y }} data-testid="ask-box" role="dialog" aria-label="Ask">
-      <AskField placeholder="Ask anything… Enter sends, ⇧Enter a new line" autoFocus onCancel={onClose} onSend={(text) => onSend(text).then(onClose)} />
+      {quote && <blockquote className="answer-quote" title={quote}>{quote}</blockquote>}
+      <AskField placeholder={quote ? 'Ask about this… Enter makes a window' : 'Ask anything… Enter sends, ⇧Enter a new line'} autoFocus onCancel={onClose} onSend={(text) => onSend(text).then(onClose)} />
     </div>)
 }
 
+type Asked = { text: string; quote?: string }
+
+const QUOTE_BOX = 300
+/** Under the selection, kept inside the window. */
+function quoteBoxAt(picked: { x: number; y: number }, frame: HTMLIFrameElement) {
+  const room = frame.parentElement!.clientWidth
+  const width = Math.min(QUOTE_BOX, room - 8)
+  return { width, left: Math.max(4, Math.min(picked.x + frame.offsetLeft, room - width - 4)), top: picked.y + frame.offsetTop + 6 }
+}
+
 /** An answer as a page edited in place: what changed since last seen is marked, [ and ] step through its versions, Esc archives it. */
-export function AnswerWindow({ artifact, onArchive }: { artifact: Artifact; onArchive: () => void }) {
+export function AnswerWindow({ artifact: given, onArchive, onGrow }: {
+  artifact: Artifact; onArchive: () => void; /** Still as small as the ask: its first answer's page size, to grow to. */ onGrow?: (page: { w: number; h: number }) => void
+}) {
+  // What the socket brings, or what the window fetched itself while it waited, whichever is newer.
+  const [polled, setPolled] = useState<Artifact | null>(null)
+  const artifact = polled && polled.id === given.id && latest(polled) > latest(given) ? polled : given
   const versions = artifact.versions ?? []
   const count = versions.length
-  const [shown, setShown] = useState<number | null>(null)   // null: the latest
+  const [shown, setShown] = useState<number | null>(null)   // null: the latest, against what was seen
+  const [picked, setPicked] = useState<{ text: string; x: number; y: number } | null>(null)
+  const [queued, setQueued] = useState<Asked[]>([])
+  const [timeline, setTimeline] = useState(false)
+  const frame = useRef<HTMLIFrameElement>(null)
   // What the person had seen when they came: the diff is against that until they ask again.
   const base = useRef(seenVersions(artifact.id) ?? count)
   useEffect(() => { markSeen(artifact.id, count) }, [artifact.id, count])
   const at = shown ?? count - 1
   const from = shown === null ? (base.current > 0 && base.current < count ? base.current - 1 : null) : at > 0 ? at - 1 : null
-  const html = useMemo(() => (count ? diffAnswer(from === null ? null : versions[from].content, versions[at].content) : diffAnswer(null, waiting(artifact.asks?.at(-1)?.text ?? ''))),
-    [versions, count, from, at, artifact.asks])
+  // Built with the theme of the moment; a later theme goes in by message, so the page is not reloaded for it.
+  const html = useMemo(() => (count ? diffAnswer(from === null ? null : versions[from].content, versions[at].content, PAGE_SCRIPT, themeOf(currentLook())) : ''),
+    [versions, count, from, at])
+  const busy = thinking(artifact)
+  const failed = failure(artifact)
+  useEffect(() => {
+    if (!busy) return
+    const timer = setInterval(() => void api.artifact(artifact.id).then((reply) => setPolled(reply.artifact), () => {}), POLL_MS)
+    return () => clearInterval(timer)
+  }, [busy, artifact.id])
+  const look = useLook()
+  useEffect(() => { frame.current?.contentWindow?.postMessage({ sloperator: 'theme', css: themeOf(look) }, '*') }, [look])
+  const answered = answeredBy(artifact)
+
+  const send = (ask: Asked) => {
+    base.current = count
+    setShown(null)
+    setPicked(null)
+    return api.answer(artifact.workspaceID, { ...ask, artifactID: artifact.id })
+  }
+  // Queued asks go one at a time, each once the one before is answered; one sent counts as asked until the window says so.
+  const sending = useRef(false)
+  useEffect(() => { if (busy) sending.current = false }, [busy])
+  useEffect(() => {
+    if (busy || failed || sending.current || !queued.length) return
+    sending.current = true
+    setQueued((rest) => rest.slice(1))
+    void send(queued[0]).catch((error) => { sending.current = false; reportError(error) })
+  }, [busy, failed, queued])
   const step = (by: number) => {
     const next = Math.min(count - 1, Math.max(0, at + by))
     setShown(next === count - 1 ? null : next)
   }
+  const key = (name: string) => {
+    if (name === '[' || name === ']') step(name === ']' ? 1 : -1)
+    else if (picked) setPicked(null)
+    else onArchive()
+  }
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frame.current?.contentWindow || !event.data?.sloperator) return
+      if (event.data.sloperator === 'key') key(event.data.key)
+      else if (event.data.sloperator === 'size') grow(event.data)
+      else setPicked(event.data.text ? { text: event.data.text, x: event.data.x, y: event.data.y } : null)
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  })
+  const grow = (page: { w: number; h: number }) => {
+    if (!onGrow) return
+    // Only this change of size is animated: a window dragged follows the pointer at once.
+    const window_ = frame.current!.closest<HTMLElement>('.spaces-window')
+    window_?.setAttribute('data-growing', '')
+    setTimeout(() => window_?.removeAttribute('data-growing'), 700)
+    onGrow(page)
+  }
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if ((event.target as HTMLElement).closest('textarea')) return
-    if (event.key === '[' || event.key === ']') { event.preventDefault(); step(event.key === ']' ? 1 : -1) }
-    else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onArchive() }
+    if (!['[', ']', 'Escape'].includes(event.key)) return
+    event.preventDefault()
+    event.stopPropagation()
+    key(event.key)
   }
-  const busy = thinking(artifact)
+  const alert = failed && (
+    <div className="answer-failed" role="alert">
+      <span className="min-w-0 flex-1">{failed}</span>
+      <button className="chip-button" title="Ask the last ask again" onClick={() => void api.answer(artifact.workspaceID, { retry: true, artifactID: artifact.id }).catch(reportError)}>Retry</button>
+    </div>)
+  // No answer yet: as small as the ask, with what was asked and a line that says it is being thought about.
+  if (!count) {
+    const asked = artifact.asks?.at(-1)
+    return (
+      <div className="answer answer-compact" tabIndex={-1} onKeyDown={onKey} data-testid="answer-window">
+        {alert || <div className="answer-thinking" role="status">thinking</div>}
+        <p className="answer-asked">{asked?.quote && <i>“{asked.quote}”</i>}{asked?.text}</p>
+      </div>)
+  }
   return (
     <div className="answer" tabIndex={-1} onKeyDown={onKey} data-testid="answer-window">
       <div className="spaces-artifact-bar">
-        <span className={`h-1.5 w-1.5 rounded-full ${busy ? 'dot-running bg-accent' : 'bg-ok'}`} />
-        <span className="answer-route" title="Where the last ask went">{busy ? 'thinking…' : artifact.route ?? 'new window'}</span>
-        <span className="ml-auto text-ink-500">{count ? `v${at + 1} of ${count}${shown === null ? '' : ' · older'}` : 'no answer yet'}</span>
+        <span className={`h-1.5 w-1.5 rounded-full ${busy ? 'dot-running bg-accent' : failed ? 'bg-bad' : 'bg-ok'}`} />
+        <span className="answer-route" title="Where the last ask went">{busy ? 'thinking…' : failed ? 'failed' : artifact.route ?? 'new window'}</span>
+        {queued.length > 0 && <span className="answer-route" title={queued.map((ask) => ask.text).join('\n')}>{queued.length} queued</span>}
+        <span className="ml-auto text-ink-500">{`v${at + 1} of ${count}${at < count - 1 ? ' · older' : ''}`}</span>
         <button className="chip-button" aria-label="Older version" title="Older version ([)" disabled={at <= 0} onClick={() => step(-1)}>[</button>
         <button className="chip-button" aria-label="Newer version" title="Newer version (])" disabled={shown === null} onClick={() => step(1)}>]</button>
+        <button className="chip-button" aria-pressed={timeline} title="Your asks to this window: pick one to see what it changed" onClick={() => setTimeline(!timeline)}>Asks {artifact.asks?.length ?? 0}</button>
         <button className="chip-button" title="Put it in the archive (Esc); Artifacts brings it back" onClick={onArchive}>Archive</button>
       </div>
-      <iframe className="min-h-0 flex-1 bg-[#fff]" title="Answer" sandbox="allow-scripts" srcDoc={html} data-kind="html" />
-      <AskField placeholder="Ask about this… Enter sends" onSend={(text) => {
-        base.current = count
-        setShown(null)
-        return api.answer(artifact.workspaceID, { text, artifactID: artifact.id })
-      }} />
+      {alert}
+      <div className="answer-body">
+        {busy && <div className="answer-progress" role="status" aria-label="Thinking" />}
+        {timeline && (
+          <ol className="answer-timeline" aria-label="Your asks">
+            {(artifact.asks ?? []).map((ask, index) => {
+              const version = answered[index]
+              return (
+                <li key={ask.at}>
+                  <button aria-current={version !== null && version === at ? 'true' : undefined} disabled={version === null}
+                          title={version === null ? 'Not answered yet' : `Shows version ${version + 1} and what it changed`}
+                          onClick={() => setShown(version)}>
+                    {ask.quote && <i>“{ask.quote}”</i>}{ask.text}<small>{new Date(ask.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{version === null ? ' · waiting' : ` · v${version + 1}`}</small>
+                  </button>
+                </li>)
+            })}
+          </ol>)}
+        <iframe ref={frame} className="min-h-0 flex-1 bg-ink-950" title="Answer" sandbox="allow-scripts" srcDoc={html} data-kind="html" />
+        {picked && (
+          <div className="answer-quote-box" style={quoteBoxAt(picked, frame.current!)} data-testid="quote-box" role="dialog" aria-label="Ask about the quote">
+            <blockquote className="answer-quote" draggable title="Drag it out onto the screen for a window of its own" onDragStart={(event) => carryQuote(event, picked.text)}>⠿ {picked.text}</blockquote>
+            <AskField placeholder="Ask about this… Enter sends, ⌘Enter queues" autoFocus onCancel={() => setPicked(null)}
+                      onQueue={(text) => { setQueued((list) => [...list, { text, quote: picked.text }]); setPicked(null) }}
+                      onSend={(text) => send({ text, quote: picked.text })} />
+          </div>)}
+      </div>
+      <AskField placeholder="Ask about this… Enter sends, ⌘Enter queues" onQueue={(text) => setQueued((list) => [...list, { text }])} onSend={(text) => send({ text })} />
     </div>)
 }

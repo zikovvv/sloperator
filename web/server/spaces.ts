@@ -8,7 +8,7 @@ import {
   type Artifact, type ArtifactRun, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
 } from '../shared/spaces.ts'
 import { numberOf } from '../shared/artifactView.ts'
-import { ANSWER_RULES, answerRect, askMessage, askTitle, ROUTE_MAX, withVersion } from '../shared/answers.ts'
+import { ANSWER_RULES, answerRect, askMessage, askTitle, isAnswer, QUOTE_MAX, ROUTE_MAX, thinking, withVersion, type Ask } from '../shared/answers.ts'
 import { setBrief } from '../shared/brief.ts'
 import { isDue, runCommand } from './artifacts.ts'
 import type { AppState } from './state.ts'
@@ -108,7 +108,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     for (const { id } of spacesOf(projectID)) {
       const workspace = workspaceOf(id)   // as it is now: it may be gone, while another's was made
       if (!workspace || !born.has(id)) continue
-      await managerOf(workspace, false, workspace.screens[0].id).then(() => born.delete(id), deps.report)   // the workspaces show all the same
+      await managerOf(workspace, false).then(() => born.delete(id), deps.report)   // the workspaces show all the same; it gets no window
     }
     return spacesOf(projectID)
   }
@@ -150,6 +150,13 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   // Runs land often and are cheap to lose: their saves are gathered, at most one every 2 s.
   let saving: NodeJS.Timeout | null = null
   const saveSoon = () => { saving ??= setTimeout(() => { saving = null; deps.save() }, 2000) }
+  /** A main session's turn failed: the answer windows it was writing say so, with a way to ask again. */
+  function failedTurn(sessionID: string, why: string) {
+    const failed = { at: Date.now(), text: why.split('\n')[0].slice(0, 300) }
+    const managed = new Set(state.workspaces.filter((workspace) => workspace.managerID === sessionID).map((workspace) => workspace.id))
+    for (const artifact of state.artifacts) if (managed.has(artifact.workspaceID) && isAnswer(artifact) && thinking(artifact)) artifactChanged({ ...artifact, failed })
+  }
+
   function artifactChanged(artifact: Artifact, ran = false) {
     state.artifacts = state.artifacts.map((entry) => (entry.id === artifact.id ? artifact : entry))
     if (ran) saveSoon(); else deps.save()
@@ -406,19 +413,27 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   app.post('/api/workspace/:id/answer', guarded(async (request, response) => {
     const workspace = workspaceOf(request.params.id)
     if (!workspace) return fail(response, 404, 'No such workspace')
-    const said = text(request.body.text)
-    if (!said) return fail(response, 400, 'Ask something.')
-    const at = Date.now()
     const asked = request.body.artifactID ? artifactOf(request.body.artifactID) : null
     if (request.body.artifactID && asked?.workspaceID !== workspace.id) return fail(response, 404, 'No such answer window in this workspace.')
+    const at = Date.now()
+    // Retried: the last ask again, as if asked now, for a turn that failed.
+    const again = request.body.retry === true ? asked?.asks?.at(-1) : undefined
+    const said = again?.text ?? text(request.body.text)
+    if (!said) return fail(response, 400, 'Ask something.')
+    const quote = again ? again.quote ?? '' : text(request.body.quote).slice(0, QUOTE_MAX)
+    const ask: Ask = { at, text: said, ...(quote ? { quote } : {}) }
     let artifact: Artifact
-    if (asked) {
-      artifact = { ...asked, asks: [...(asked.asks ?? []), { at, text: said }], route: 'edited in place' }
+    if (again) {
+      const { failed: _failed, ...rest } = asked!
+      artifact = { ...rest, asks: [...asked!.asks!.slice(0, -1), ask] }
+      artifactChanged(artifact)
+    } else if (asked) {
+      artifact = { ...asked, asks: [...(asked.asks ?? []), ask], route: 'edited in place' }
       artifactChanged(artifact)
     } else {
       artifact = {
         id: crypto.randomUUID(), workspaceID: workspace.id, title: askTitle(said), description: said, command: null, worktreeID: null, every: 0, view: 'html',
-        watcherID: null, content: '', updatedAt: at, last: null, history: [], asks: [{ at, text: said }], versions: [], route: 'new window',
+        watcherID: null, content: '', updatedAt: at, last: null, history: [], asks: [ask], versions: [], route: 'new window',
       }
       state.artifacts.push(artifact)
       const screen = workspace.screens.find((entry) => entry.id === request.body.screenID) ?? workspace.screens[0]
@@ -427,7 +442,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     }
     // The main session routes and stays where it is: made here, it gets no window.
     const { session } = await managerOf(workspaceOf(workspace.id)!, false)
-    await deps.call('POST', `/api/session/${session.id}/send`, { text: askMessage(artifact, said, !!asked) })
+    await deps.call('POST', `/api/session/${session.id}/send`, { text: askMessage(artifact, said, !!asked && (!again || asked.asks!.length > 1), quote) })
     response.json({ artifact, sessionID: session.id })
   }))
 
@@ -633,5 +648,5 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     commit({ ...workspace, title: session.title })
   }
 
-  return { settle, vacated, titled, lookingAt: (workspaceID: string) => looking.get(workspaceID) ?? null, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }
+  return { settle, vacated, titled, failedTurn, lookingAt: (workspaceID: string) => looking.get(workspaceID) ?? null, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }
 }
