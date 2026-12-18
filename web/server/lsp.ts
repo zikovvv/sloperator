@@ -45,7 +45,10 @@ class Client {
   private openDocuments = new Map<string, number>()
   ready: Promise<void>
 
-  constructor(private workspace: string, executable: string, args: string[]) {
+  private workspace: string
+
+  constructor(workspace: string, executable: string, args: string[]) {
+    this.workspace = workspace
     this.child = spawn(executable, args, { cwd: workspace, env: agentEnv(), stdio: ['pipe', 'pipe', 'ignore'] })
     this.child.stdout!.on('data', (chunk: Buffer) => this.consume(chunk))
     this.child.on('exit', () => {

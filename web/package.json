@@ -20,8 +20,11 @@
     "test:coverage": "vitest run --coverage",
     "test:ui": "rm -rf .nyc_output && UI_COVERAGE=1 playwright test",
     "test:all": "bash scripts/test-all.sh",
+    "gate": "tsx scripts/gate.ts",
+    "test:full": "bash scripts/full-run.sh",
     "test:unit": "rm -rf coverage/unit && vitest run --coverage",
-    "test:report": "nyc report"
+    "test:report": "nyc report",
+    "look": "bash look/run.sh"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.6.0",

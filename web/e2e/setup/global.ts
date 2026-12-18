@@ -116,7 +116,11 @@ async function world(slot: number, usagePort: number) {
     ORCHESTRATOR_PROJECTS_DIR: join(stateDir, 'projects'),
     PORT: String(port),
   }
-  const server = spawn('npx', ['tsx', 'server/index.ts'], { env, stdio: ['ignore', 'ignore', 'pipe'], detached: true })
+  // Mapping (scripts/full-run.sh): plain Node strips the types in place, so V8's coverage keeps the source's offsets.
+  const mapping = process.env.GATE_MAP_DIR
+  const server = mapping
+    ? spawn('node', ['--no-warnings', 'server/index.ts'], { env: { ...env, NODE_V8_COVERAGE: join(mapping, '..', 'server-v8'), ORCHESTRATOR_COVERAGE_HOOK: '1' }, stdio: ['ignore', 'ignore', 'pipe'], detached: true })
+    : spawn('npx', ['tsx', 'server/index.ts'], { env, stdio: ['ignore', 'ignore', 'pipe'], detached: true })
   server.stderr.on('data', (chunk) => { try { process.stderr.write(`[server] ${chunk}`) } catch { /* detached */ } })
   await waitFor(`http://127.0.0.1:${port}/api/state`, 'server')
 

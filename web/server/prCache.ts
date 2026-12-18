@@ -36,11 +36,12 @@ export class PRCache {
   private entries = new Map<string, Entry>()
   private inFlight = new Map<string, Promise<Entry>>()
 
-  constructor(
-    private file: string,
-    private linearWorkspace: () => string | null,
-    private learnedWorkspace: (workspace: string) => void,
-  ) {
+  private file: string
+  private linearWorkspace: () => string | null
+  private learnedWorkspace: (workspace: string) => void
+
+  constructor(file: string, linearWorkspace: () => string | null, learnedWorkspace: (workspace: string) => void) {
+    this.file = file; this.linearWorkspace = linearWorkspace; this.learnedWorkspace = learnedWorkspace
     try {
       if (!existsSync(file)) return
       const stored = JSON.parse(readFileSync(file, 'utf8'))

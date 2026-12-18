@@ -1,3 +1,4 @@
+import { coverageHook } from './coverageHook.ts'
 import { isAside } from '../shared/quotes.ts'
 import express from 'express'
 import { WebSocketServer, type WebSocket } from 'ws'
@@ -773,6 +774,7 @@ export async function startServer(options: ServerOptions) {
   const staticRoot = process.env.SERVE_STATIC
   if (staticRoot) app.use(express.static(staticRoot))
 
+  coverageHook(app)
   app.get('/api/state', async (_request, response) => {
     if (await refreshBranches()) { saveState(state); pushState() }
     const { type: _type, ...snapshot } = stateEvent()
@@ -2516,8 +2518,11 @@ export async function startServer(options: ServerOptions) {
     socket.on('message', (raw) => {
       let message: any
       try { message = JSON.parse(String(raw)) } catch { return }
-      if (message.type === 'input') handle.process.write(String(message.data ?? ''))
-      else if (message.type === 'resize') handle.process.resize(Number(message.cols) || 80, Number(message.rows) || 24)
+      // A resize that lands after the shell ended throws (EBADF) and would take the whole server down.
+      try {
+        if (message.type === 'input') handle.process.write(String(message.data ?? ''))
+        else if (message.type === 'resize') handle.process.resize(Number(message.cols) || 80, Number(message.rows) || 24)
+      } catch { /* the shell is gone; its exit closes this socket */ }
     })
     socket.on('close', () => { subscription.dispose(); exit.dispose() })
   })

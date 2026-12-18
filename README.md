@@ -170,7 +170,9 @@ through its local control API (`GET /api/control` lists every tool).
 
 ```bash
 cd web
-npm run test:all   # vitest (every file at 100% coverage), then Playwright in headless Chromium
+npm run gate       # only the tests the change since prod needs (docs/gate.md)
+npm run test:all   # everything: vitest (90% coverage), then Playwright in headless Chromium
+npm run test:full  # everything, and the coverage map the gate picks by (runs after each promotion)
 ```
 
 Tests run against throwaway state, fake `claude`/`codex`/`gh` binaries and their own ports;

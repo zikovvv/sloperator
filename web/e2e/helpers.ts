@@ -1,4 +1,5 @@
-import { expect, type Page } from '@playwright/test'
+import { basename } from 'node:path'
+import { expect, test, type Page } from '@playwright/test'
 
 /** This worker's own server: each Playwright worker has one (e2e/setup/global.ts). */
 export const API = `http://127.0.0.1:${8797 + Number(process.env.TEST_PARALLEL_INDEX ?? 0)}`
@@ -26,11 +27,15 @@ export async function confirmDialog(page: Page, button = 'Delete') {
 }
 
 export async function collectCoverage(page: Page) {
+  if (process.env.GATE_MAP_DIR) {   // what the server ran for this spec (server/coverageHook.ts)
+    await fetch(`${API}/api/coverage-snapshot`, { method: 'POST', headers: { 'content-type': 'application/json', Origin: API }, body: JSON.stringify({ spec: basename(test.info().file) }) }).catch(() => {})
+  }
   const coverage = await page.evaluate(() => (window as any).__coverage__ ?? null)
   if (!coverage) return
   const { mkdirSync, writeFileSync } = await import('node:fs')
   mkdirSync('.nyc_output', { recursive: true })
-  writeFileSync(`.nyc_output/${Date.now()}-${Math.random().toString(36).slice(2)}.json`, JSON.stringify(coverage))
+  // Named by its spec, so the gate's map knows which spec ran what (scripts/gate.ts).
+  writeFileSync(`.nyc_output/${basename(test.info().file)}--${Date.now()}-${Math.random().toString(36).slice(2)}.json`, JSON.stringify(coverage))
 }
 
 /** The project header's ⋯ menu: the first Row actions button in the sidebar belongs to it. */

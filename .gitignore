@@ -9,3 +9,5 @@ web/test-results/
 web/.nyc_output/
 web/coverage/
 web/playwright-report/
+web/look-results/
+web/.gate/

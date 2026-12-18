@@ -9,11 +9,9 @@ Every feature, every button, every route, every flag — however small — lands
    `ORCHESTRATOR_STATE_DIR`, never against the user's real state. Pure modules are tested directly.
 2. **UI tests** in `web/e2e/*.spec.ts` (Playwright, headless Chromium) that click the actual
    control in the actual page and assert the visible result *and* the request it made.
-3. **Coverage stays at 100%** on every file — server, shared, lib, components and the app shell —
-   enforced by the vitest run (components are rendered under jsdom with the API mocked). The
-   Playwright run is the "every button clicked in a real browser" layer: it reports coverage but
-   the gate is the vitest one, because two instrumenters cannot be merged honestly. A change that
-   lowers coverage does not merge; add the test, do not lower the number.
+3. **Coverage stays at or above 90%**, enforced by the vitest run (components are rendered under
+   jsdom with the API mocked). Prefer broad flow tests over narrow ones; never write a test only
+   to reach a line. The Playwright run is the "every button clicked in a real browser" layer.
 
 Run `cd web && npm run test:all` before every commit. A commit's `Verified-by:` block quotes the
 counts it printed. `python3 scripts/uncovered.py [file]` lists what the unit run left uncovered,

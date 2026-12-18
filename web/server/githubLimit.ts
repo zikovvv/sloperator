@@ -24,7 +24,8 @@ export class GitHubLimit {
    * `gh api rate_limit`: GitHub keeps more than one hourly count for a token and reports only one of them there,
    * which can look fine while another (Actions, `/user`) is used up and comes back at another time.
    */
-  constructor(private headers: (quota: GitHubQuota) => Promise<string>) {}
+  private headers: (quota: GitHubQuota) => Promise<string>
+  constructor(headers: (quota: GitHubQuota) => Promise<string>) { this.headers = headers }
 
   heldUntil(quota: GitHubQuota): number | null {
     return this.until[quota] > Date.now() ? this.until[quota] : null
