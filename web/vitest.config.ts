@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config'
+import { workers } from './scripts/workers.ts'
 
 export default defineConfig({
   test: {
@@ -7,8 +8,8 @@ export default defineConfig({
     globalSetup: ['tests/setup/tempRoot.ts'],
     // Points every seam at throwaway dirs before any test module loads; see tests/setup/isolate.ts.
     setupFiles: ['tests/setup/isolate.ts'],
-    // Two workers at most: a full pool once made the user's laptop unusable.
-    maxWorkers: 2,
+    // Never the full pool: it once made the user's laptop unusable. UNIT_WORKERS, else by the load (scripts/workers.ts).
+    maxWorkers: workers().unit,
     minWorkers: 1,
     testTimeout: 30_000,
     hookTimeout: 60_000,

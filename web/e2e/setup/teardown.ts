@@ -7,9 +7,10 @@ export default async function globalTeardown() {
   if (!runDir) return
   try {
     const info = JSON.parse(readFileSync(join(runDir, 'orch-e2e.json'), 'utf8'))
-    for (const pid of [info.uiPid, info.serverPid]) { try { process.kill(pid, 'SIGTERM') } catch { /* gone */ } }
+    const pids = [info.uiPid, ...info.serverPids]
+    for (const pid of pids) { try { process.kill(pid, 'SIGTERM') } catch { /* gone */ } }
     await new Promise((resolve) => setTimeout(resolve, 1500))
-    for (const pid of [info.uiPid, info.serverPid]) { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } }
+    for (const pid of pids) { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } }
   } catch { /* nothing was started */ }
   rmSync(runDir, { recursive: true, force: true })
 }

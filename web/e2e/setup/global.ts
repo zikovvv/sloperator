@@ -1,3 +1,4 @@
+import type { FullConfig } from '@playwright/test'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:http'
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
@@ -8,11 +9,41 @@ import { join } from 'node:path'
  * Starts the real server (fake engines, throwaway state, a real temp git repo) and a Vite dev
  * server proxying to it, both on their own ports, so the UI tests click the real page.
  */
-export default async function globalSetup() {
+export default async function globalSetup(config: FullConfig) {
   // Everything this run creates under the temp directory, the server's and the browsers' files
   // included, goes in one folder that the teardown removes.
   const runDir = mkdtempSync(join(tmpdir(), 'orch-e2e-run-'))
   process.env.TMPDIR = runDir
+  const usageServer = createServer((_request, response) => {
+    response.setHeader('content-type', 'application/json')
+    response.end(JSON.stringify({ limits: [
+      { kind: 'session', group: 'session', percent: 30, resets_at: new Date(Date.now() + 4 * 3600e3).toISOString() },
+      { kind: 'weekly_all', group: 'weekly', percent: 43, resets_at: new Date(Date.now() + 26 * 3600e3).toISOString() },
+      { kind: 'weekly_scoped', group: 'weekly', percent: 56, scope: { model: { display_name: 'Fable' } }, resets_at: new Date(Date.now() + 26 * 3600e3).toISOString() },
+    ], extra_usage: { is_enabled: true, used_credits: 1234, monthly_limit: 15000, utilization: 8, decimal_places: 2 } }))
+  })
+  await new Promise<void>((resolve) => usageServer.listen(0, '127.0.0.1', resolve))
+  const usagePort = (usageServer.address() as any).port
+  // One world per worker, made side by side; they share the usage stub and one Vite.
+  const worlds = await Promise.all(Array.from({ length: config.workers }, (_, slot) => world(slot, usagePort)))
+
+  const ui = spawn('npx', ['vite', '--port', '5299', '--strictPort'],
+    { env: { ...worlds[0].env, API_PORT: '8797', E2E_SHARED_UI: '1', VITE_COVERAGE: process.env.UI_COVERAGE ? '1' : '' }, stdio: ['ignore', 'ignore', 'ignore'], detached: true })
+  await waitFor('http://localhost:5299/', 'vite')
+
+  process.env.UI_BASE_URL = 'http://localhost:5299'
+  worlds.forEach(({ repo, stateDir }, slot) => { process.env[`E2E_REPO_${slot}`] = repo; process.env[`E2E_STATE_DIR_${slot}`] = stateDir })
+  process.env.E2E_REPO = worlds[0].repo
+  process.env.E2E_STATE_DIR = worlds[0].stateDir
+  ;(globalThis as any).__e2e = { worlds, ui }
+  writeFileSync(join(runDir, 'orch-e2e.json'), JSON.stringify({ serverPids: worlds.map(({ server }) => server.pid), uiPid: ui.pid }))
+  process.env.E2E_RUN_DIR = runDir
+  ;(globalThis as any).__usageServer = usageServer
+}
+
+/** One worker's world: its own state, repositories and server, on 8797 + slot. */
+async function world(slot: number, usagePort: number) {
+  const port = 8797 + slot
   const stateDir = mkdtempSync(join(tmpdir(), 'orch-e2e-state-'))
   const repo = mkdtempSync(join(tmpdir(), 'orch-e2e-repo-'))
   const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
@@ -67,16 +98,6 @@ export default async function globalSetup() {
         secondary: { used_percent: 64, window_minutes: 10080, resets_at: Math.floor(Date.now() / 1000) + 50 * 3600 } },
     } },
   ].map((entry) => JSON.stringify(entry)).join('\n'))
-  const usageServer = createServer((_request, response) => {
-    response.setHeader('content-type', 'application/json')
-    response.end(JSON.stringify({ limits: [
-      { kind: 'session', group: 'session', percent: 30, resets_at: new Date(Date.now() + 4 * 3600e3).toISOString() },
-      { kind: 'weekly_all', group: 'weekly', percent: 43, resets_at: new Date(Date.now() + 26 * 3600e3).toISOString() },
-      { kind: 'weekly_scoped', group: 'weekly', percent: 56, scope: { model: { display_name: 'Fable' } }, resets_at: new Date(Date.now() + 26 * 3600e3).toISOString() },
-    ], extra_usage: { is_enabled: true, used_credits: 1234, monthly_limit: 15000, utilization: 8, decimal_places: 2 } }))
-  })
-  await new Promise<void>((resolve) => usageServer.listen(0, '127.0.0.1', resolve))
-  const usagePort = (usageServer.address() as any).port
 
   const env = {
     ...process.env,
@@ -93,29 +114,18 @@ export default async function globalSetup() {
     ORCHESTRATOR_BROWSE_HOME: stateDir,
     ORCHESTRATOR_CLAUDE_PROJECTS: join(claudeHome, 'projects'),
     ORCHESTRATOR_PROJECTS_DIR: join(stateDir, 'projects'),
-    PORT: '8797',
+    PORT: String(port),
   }
   const server = spawn('npx', ['tsx', 'server/index.ts'], { env, stdio: ['ignore', 'ignore', 'pipe'], detached: true })
   server.stderr.on('data', (chunk) => { try { process.stderr.write(`[server] ${chunk}`) } catch { /* detached */ } })
-  await waitFor('http://127.0.0.1:8797/api/state', 'server')
+  await waitFor(`http://127.0.0.1:${port}/api/state`, 'server')
 
-  const seed = await fetch('http://127.0.0.1:8797/api/project', {
-    method: 'POST', headers: { 'content-type': 'application/json', Origin: 'http://127.0.0.1:8797' },
+  const seed = await fetch(`http://127.0.0.1:${port}/api/project`, {
+    method: 'POST', headers: { 'content-type': 'application/json', Origin: `http://127.0.0.1:${port}` },
     body: JSON.stringify({ path: repo }),
   })
   if (!seed.ok) throw new Error(`seeding the project failed: ${seed.status}`)
-
-  const ui = spawn('npx', ['vite', '--port', '5299', '--strictPort'],
-    { env: { ...env, API_PORT: '8797', VITE_COVERAGE: process.env.UI_COVERAGE ? '1' : '' }, stdio: ['ignore', 'ignore', 'ignore'], detached: true })
-  await waitFor('http://localhost:5299/', 'vite')
-
-  process.env.UI_BASE_URL = 'http://localhost:5299'
-  process.env.E2E_REPO = repo
-  process.env.E2E_STATE_DIR = stateDir
-  ;(globalThis as any).__e2e = { server, ui, stateDir, repo }
-  writeFileSync(join(runDir, 'orch-e2e.json'), JSON.stringify({ serverPid: server.pid, uiPid: ui.pid }))
-  process.env.E2E_RUN_DIR = runDir
-  ;(globalThis as any).__usageServer = usageServer
+  return { server, env, stateDir, repo }
 }
 
 async function waitFor(url: string, name: string) {

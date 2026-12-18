@@ -175,6 +175,8 @@ npm run test:all   # vitest (every file at 100% coverage), then Playwright in he
 
 Tests run against throwaway state, fake `claude`/`codex`/`gh` binaries and their own ports;
 they never touch your real sessions. `CLAUDE.md` holds the rules changes are held to.
+`E2E_WORKERS` and `UNIT_WORKERS` set how many Playwright and vitest workers run; unset, they follow the load
+(3 and 4 below one busy core per core, 2 and 2 below a load of 20, else 1). Each Playwright worker has its own server.
 
 ## Layout
 

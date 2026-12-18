@@ -19,7 +19,7 @@
     "postinstall": "node scripts/fix-pty-helper.cjs",
     "test:coverage": "vitest run --coverage",
     "test:ui": "rm -rf .nyc_output && UI_COVERAGE=1 playwright test",
-    "test:all": "tsc --noEmit && npm run test:unit && npm run test:ui && nyc report",
+    "test:all": "bash scripts/test-all.sh",
     "test:unit": "rm -rf coverage/unit && vitest run --coverage",
     "test:report": "nyc report"
   },

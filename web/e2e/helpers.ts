@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test'
 
-export const API = 'http://127.0.0.1:8797'
+/** This worker's own server: each Playwright worker has one (e2e/setup/global.ts). */
+export const API = `http://127.0.0.1:${8797 + Number(process.env.TEST_PARALLEL_INDEX ?? 0)}`
 
 export async function state(page: Page) {
   return page.evaluate(async () => (await fetch('/api/state')).json())
