@@ -69,3 +69,36 @@ test('a detour answered in a new window links back, and the link brings the firs
   await expect.poll(async () => (await windows()).at(-1)).toBe(first)
   await expect(page).toHaveURL(/^[^#]*$/)   // the link did not navigate anywhere
 })
+
+test('after a reload the diff is still there, on the latest and on [; Diff turns it off and stays off', async ({ page }) => {
+  await open(page)
+  await call(page, 'PUT', '/api/settings', { spacesMode: true })
+  await page.reload()
+  const id = await ask(page, 'Why does the switcher lag?', 20)
+  const window = page.getByTestId('answer-window')
+  for (const [n, content] of ['<p>One.</p>', '<p>One.</p><p>Two.</p>', '<p>One.</p><p>Two.</p><p>Three.</p>'].entries()) {
+    if (n) {
+      await window.getByPlaceholder(/Ask about this/).fill(`and ${n}?`)
+      await window.getByPlaceholder(/Ask about this/).press('Enter')
+    }
+    await call(page, 'PATCH', `/api/artifact/${id}`, { content })
+    await expect(window).toContainText(`v${n + 1} of ${n + 1}`)
+  }
+  await page.reload()
+  const frame = page.getByTestId('answer-window').frameLocator('iframe')
+  await expect(frame.locator('.sl-new')).toHaveText(['Three.'])   // all seen: the latest against the one before it
+  await page.getByTestId('answer-window').locator('.spaces-artifact-bar').click()
+  await page.keyboard.press('[')
+  await expect(page.getByTestId('answer-window')).toContainText('v2 of 3')
+  await expect(frame.locator('.sl-new')).toHaveText(['Two.'])
+  const toggle = page.getByTestId('answer-window').getByRole('button', { name: 'Diff' })
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(frame.locator('.sl-new')).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByTestId('answer-window').getByRole('button', { name: 'Diff' })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByTestId('answer-window').frameLocator('iframe').locator('p')).toHaveCount(3)
+  await expect(page.getByTestId('answer-window').frameLocator('iframe').locator('.sl-new')).toHaveCount(0)
+  await page.getByTestId('answer-window').getByRole('button', { name: 'Diff' }).click()
+  await expect(page.getByTestId('answer-window').frameLocator('iframe').locator('.sl-new')).toHaveText(['Three.'])
+})

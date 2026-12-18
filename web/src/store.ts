@@ -36,10 +36,21 @@ export function useStore() {
   useEffect(() => {
     let closed = false
     let socket: WebSocket
+    let heard = Date.now(), every = 0
+    // A socket can die without closing (a proxy's broken pipe): when the server's beats stop, a new one is opened.
+    const watch = setInterval(() => {
+      if (!every || Date.now() - heard < every * 3) return
+      every = 0
+      socket.onclose = null
+      socket.close()
+      setStore((prev) => ({ ...prev, connected: false }))
+      connect()
+    }, 1000)
 
     const connect = () => {
       socket = new WebSocket(`ws://${location.host}/ws?page=${PAGE}`)
       socketRef.current = socket
+      heard = Date.now()
       // What changed while away is fetched again, not taken from these caches.
       socket.onopen = () => setStore((prev) => ({ ...prev, connected: true, workspaces: {}, artifacts: {} }))
       socket.onclose = () => {
@@ -47,7 +58,9 @@ export function useStore() {
         if (!closed) setTimeout(connect, 1000)
       }
       socket.onmessage = (message) => {
+        heard = Date.now()
         const event = JSON.parse(message.data) as ServerEvent
+        if (event.type === 'beat') { every = event.every; return }
         // Lines of a conversation go to whoever shows it, and leave the rest of the page alone.
         switch (event.type) {
           case 'append': changeStreamed(event.sessionID, (items) => [...items, event.item]); return
@@ -86,7 +99,7 @@ export function useStore() {
       }
     }
     connect()
-    return () => { closed = true; socket?.close() }
+    return () => { closed = true; clearInterval(watch); socket?.close() }
   }, [])
 
   return store

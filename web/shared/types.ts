@@ -154,6 +154,8 @@ export type ServerEvent =
   | { type: 'notify'; notice: import('./notices.ts').Notice }
   | { type: 'notices'; notices: import('./notices.ts').Notice[] }
   | { type: 'read'; ids: string[] }
+  /** The server is there; `every` ms another comes, and a page that hears none for three takes its socket for dead. */
+  | { type: 'beat'; every: number }
   | { type: 'board'; projectID: string; board: import('./board.ts').Board }
   | { type: 'workspaces'; projectID: string; workspaces: import('./spaces.ts').Workspace[] }
   | { type: 'artifact'; artifact: import('./spaces.ts').Artifact & { removed?: boolean } }

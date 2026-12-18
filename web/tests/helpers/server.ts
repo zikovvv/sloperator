@@ -42,12 +42,12 @@ export function makeRepo(): string {
  * Starts the real server in-process on a free port against a throwaway state directory.
  * The state module reads its directory at import time, so it is set before the dynamic import.
  */
-export async function startHarness(): Promise<Harness> {
+export async function startHarness(beatMs?: number): Promise<Harness> {
   const stateDir = mkdtempSync(join(tmpdir(), 'orch-state-'))
   process.env.ORCHESTRATOR_STATE_DIR = stateDir
   process.env.ORCHESTRATOR_WORKTREE_ROOT = join(stateDir, 'worktrees')
   const { startServer } = await import('../../server/app.ts')
-  const started = await startServer({ port: 0, background: false, signals: false })
+  const started = await startServer({ port: 0, background: false, signals: false, beatMs })
   const base = `http://127.0.0.1:${started.port}`
   // A connection of its own: a kept one can time out while the test blocks on git, and is then reused as it closes.
   const headers = { 'content-type': 'application/json', Origin: base, connection: 'close' }

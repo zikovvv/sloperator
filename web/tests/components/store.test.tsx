@@ -6,6 +6,32 @@ beforeEach(() => { vi.resetModules() })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('store', () => {
+  it('takes a socket that went quiet for dead: three beats missed, it opens a new one and fetches again', async () => {
+    const sockets: any[] = []
+    class FakeSocket { readyState = 1; onopen: any; onclose: any; onmessage: any; closed = 0; constructor(public url: string) { sockets.push(this) } send() {} close() { this.closed++ } }
+    vi.stubGlobal('WebSocket', FakeSocket)
+    vi.useFakeTimers()
+    const { useStore } = await import('../../src/store.ts')
+    const { result } = renderHook(() => useStore())
+    act(() => { sockets[0].onopen() })
+    act(() => { vi.advanceTimersByTime(5000) })
+    expect(sockets).toHaveLength(1)   // no beat heard yet: nothing to miss
+    const beat = () => act(() => { sockets.at(-1).onmessage({ data: JSON.stringify({ type: 'beat', every: 1000 }) }) })
+    beat()
+    for (let i = 0; i < 4; i++) { act(() => { vi.advanceTimersByTime(900) }); beat() }
+    expect(sockets).toHaveLength(1)   // beats keep coming
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(sockets).toHaveLength(1)   // two missed are not yet dead
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(sockets).toHaveLength(2)
+    expect([sockets[0].closed, sockets[0].onclose]).toEqual([1, null])   // its late close starts no second reconnect
+    expect(result.current.connected).toBe(false)
+    act(() => { sockets[1].onopen() })
+    expect(result.current.connected).toBe(true)
+    act(() => { vi.advanceTimersByTime(10_000) })
+    expect(sockets).toHaveLength(2)   // the new one has not beaten yet either
+  })
+
   it('applies every server event, reconnects after a close, and exposes the helpers', async () => {
     const sockets: any[] = []
     class FakeSocket { readyState = 1; onopen: any; onclose: any; onmessage: any; sent: string[] = []; constructor(public url: string) { sockets.push(this) } send(d: string) { this.sent.push(d) } close() {} }

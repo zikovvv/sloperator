@@ -55,6 +55,8 @@ import {
   type AgentEvent, type Usage,
 } from './engines.ts'
 
+/** How often every page hears from the server; tests set it shorter. */
+const BEAT_MS = Number(process.env.ORCHESTRATOR_BEAT_MS) || 15_000
 export interface ServerOptions {
   /** 0 picks a free port; tests use that. */
   port?: number
@@ -62,6 +64,8 @@ export interface ServerOptions {
   background?: boolean
   /** Skip installing SIGINT/SIGTERM handlers (tests own the process). */
   signals?: boolean
+  /** How often every page hears from the server, in ms. */
+  beatMs?: number
 }
 
 /** Builds and starts the orchestrator server. The CLI entry calls it once; tests call it per suite. */
@@ -131,6 +135,9 @@ export async function startServer(options: ServerOptions) {
   /** A turn this long was left to run: its end is called what it is. */
   const LONG_TURN_MS = Number(process.env.ORCHESTRATOR_LONG_TURN_MS ?? 5 * 60_000)
   const clients = new Set<WebSocket>()
+  /** Pages that answered the last ping. */
+  const alive = new Set<WebSocket>()
+  const beatMs = options.beatMs ?? BEAT_MS
 
   for (const session of state.sessions) transcripts.set(session.id, loadTranscript(session.id))
 
@@ -2555,9 +2562,12 @@ export async function startServer(options: ServerOptions) {
   wss.on('connection', (socket, request) => {
     const page = new URL(String(request.url), 'http://localhost').searchParams.get('page') ?? ''
     clients.add(socket)
+    alive.add(socket)
+    socket.on('pong', () => alive.add(socket))
     socket.send(JSON.stringify(stateEvent() satisfies ServerEvent))
     socket.send(JSON.stringify({ type: 'running', sessionIDs: [...running.keys()] } satisfies ServerEvent))
     socket.send(JSON.stringify({ type: 'notices', notices: state.notices } satisfies ServerEvent))
+    socket.send(JSON.stringify({ type: 'beat', every: beatMs } satisfies ServerEvent))
     socket.on('close', () => { clients.delete(socket); setAttention(page, null, false) })   // nobody is looking at a closed page
   })
 
@@ -2628,6 +2638,14 @@ export async function startServer(options: ServerOptions) {
   /** Checks GitHub for new comments on your pull requests now rather than at the next poll. */
   app.post('/api/github/poll', async (_request, response) => { await poll(true); response.json({ ok: true }) })
   // With background off (tests) the timers exist only to be cleared: they never fire on their own.
+  // A beat to every page, so one whose socket died silently notices; a page that answered no ping since the last is dropped.
+  const beat = setInterval(() => {
+    for (const client of clients) {
+      if (!alive.delete(client)) { client.terminate(); continue }
+      client.ping()
+      client.send(JSON.stringify({ type: 'beat', every: beatMs } satisfies ServerEvent))
+    }
+  }, beatMs)
   const githubTimer = setInterval(() => void poll(), options.background === false ? 1 << 30 : POLL_INTERVAL)
   const githubKickoff = setTimeout(() => void poll(), options.background === false ? 1 << 30 : 5000)
 
@@ -2647,6 +2665,7 @@ export async function startServer(options: ServerOptions) {
   /** Stops everything this server started: agents, shells, language servers, timers, sockets. */
   async function stop() {
     clearInterval(githubTimer)
+    clearInterval(beat)
     clearTimeout(githubKickoff)
     process.off('SIGINT', shutdown)
     process.off('SIGTERM', shutdown)

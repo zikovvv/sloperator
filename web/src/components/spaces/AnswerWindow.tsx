@@ -3,6 +3,7 @@ import { answeredBy, failure, thinking } from '../../../shared/answers.ts'
 import type { Artifact } from '../../../shared/spaces.ts'
 import { diffAnswer } from '../../lib/answerDiff.ts'
 import { api } from '../../lib/api.ts'
+import { useStoredValue } from '../../lib/resizable.ts'
 import { currentLook, useLook, type Look } from '../../lib/theme.ts'
 import { reportError } from '../../lib/toast.ts'
 
@@ -106,7 +107,10 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen }: {
   const base = useRef(seenVersions(artifact.id) ?? count)
   useEffect(() => { markSeen(artifact.id, count) }, [artifact.id, count])
   const at = shown ?? count - 1
-  const from = shown === null ? (base.current > 0 && base.current < count ? base.current - 1 : null) : at > 0 ? at - 1 : null
+  const [diffing, setDiffing] = useStoredValue(`orchestrator.answerDiff.${artifact.id}`, true)
+  // A version against the one before it; the latest against what was seen, else the one before it: never no diff when there is one.
+  const since = shown === null && base.current > 0 && base.current < count ? base.current - 1 : at - 1
+  const from = diffing && since >= 0 ? since : null
   // Built with the theme of the moment; a later theme goes in by message, so the page is not reloaded for it.
   const html = useMemo(() => (count ? diffAnswer(from === null ? null : versions[from].content, versions[at].content, PAGE_SCRIPT, themeOf(currentLook())) : ''),
     [versions, count, from, at])
@@ -194,6 +198,7 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen }: {
         <span className="ml-auto text-ink-500">{`v${at + 1} of ${count}${at < count - 1 ? ' · older' : ''}`}</span>
         <button className="chip-button" aria-label="Older version" title="Older version ([)" disabled={at <= 0} onClick={() => step(-1)}>[</button>
         <button className="chip-button" aria-label="Newer version" title="Newer version (])" disabled={shown === null} onClick={() => step(1)}>]</button>
+        <button className="chip-button" aria-pressed={diffing} title="Mark what changed: green new, removed in one fold on top" onClick={() => setDiffing(!diffing)}>Diff</button>
         <button className="chip-button" aria-pressed={timeline} title="Your asks to this window: pick one to see what it changed" onClick={() => setTimeline(!timeline)}>Asks {artifact.asks?.length ?? 0}</button>
         <button className="chip-button" title="Put it in the archive (Esc); Artifacts brings it back" onClick={onArchive}>Archive</button>
       </div>

@@ -213,6 +213,14 @@ closed word for word, so they carry no mark; a detour goes to a new window, the 
 links that bring the other window to the front, or onto this screen. Every workspace session is first told that the
 person sees only windows, that its transcript is a terse audit log, and the main session that it only routes.
 
+An older version ([ and ]) is shown against the one before it; the latest against what was seen when the window last
+asked, or against the one before it when everything was seen, so there is a diff whenever there is a previous version.
+"Diff" in the window bar turns the marks off and on, remembered per window.
+
+The server sends every page a beat (`{ type: 'beat', every }`, 15 s) and pings it; a page that hears no beat for three
+intervals takes its socket for dead (a proxy's broken pipe leaves it open but silent), opens a new one and fetches
+again, and the server drops a page that answered no ping. A waiting answer window's own poll is only the fallback.
+
 ## Briefs
 
 A workspace's main session keeps its brief with `set_brief` at the end of every turn: goal, now, running, needs you,

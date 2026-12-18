@@ -85,6 +85,7 @@ export default async function globalSetup() {
     ORCHESTRATOR_ENGINES_DIR: join(process.cwd(), 'tests/fixtures/engines'),
     ORCHESTRATOR_BIN_DIR: join(process.cwd(), 'tests/fixtures/bin'),
     ORCHESTRATOR_USAGE_URL: `http://127.0.0.1:${usagePort}/usage`,
+    ORCHESTRATOR_BEAT_MS: '1000',   // a page with a dead socket notices in 3 s
     ORCHESTRATOR_WHISPER_MODEL: model,
     ORCHESTRATOR_CLAUDE_HOME: claudeHome,
     ORCHESTRATOR_CODEX_HOME: codexHome,

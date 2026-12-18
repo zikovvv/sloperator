@@ -12,6 +12,24 @@ const PAGE = `<h1>Five screens lag</h1>${Array.from({ length: 8 }, (_, index) =>
 test.beforeEach(async ({ page }) => { await resetState(page) })
 test.afterEach(async ({ page }) => { await call(page, 'PUT', '/api/settings', { spacesMode: false }); await collectCoverage(page) })
 
+test('a socket that died without closing is noticed by its missing beats, replaced, and the page catches up', async ({ page }) => {
+  await open(page)
+  await call(page, 'PUT', '/api/settings', { spacesMode: true })
+  let opened = 0, mute = false
+  await page.routeWebSocket(/\/ws/, (socket) => {
+    const first = ++opened === 1
+    const server = socket.connectToServer()
+    server.onMessage((message) => { if (!(first && mute)) socket.send(message) })
+  })
+  await page.reload()
+  const main = await mainOf(page)
+  await expect(page.getByText(main.title).first()).toBeVisible()
+  mute = true   // the first socket goes silent, as one behind a proxy's broken pipe
+  await call(page, 'PATCH', `/api/workspace/${main.id}`, { title: 'Renamed while away' })
+  await expect(page.getByText('Renamed while away').first()).toBeVisible({ timeout: 8000 })
+  expect(opened).toBe(2)
+})
+
 test('a window waiting for its answer finds it even when the socket has gone quiet', async ({ page }) => {
   await open(page)
   let mute = false

@@ -114,6 +114,28 @@ describe('a window waiting for its answer', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it('always shows a diff when there is a version before: after a reload, on [ and ], and only while Diff is on, per window across reloads', () => {
+    const three = made(['<p>one</p>', '<p>one</p><p>two</p>', '<p>one</p><p>two</p><p>three</p>'], 3)
+    markSeen(three.id, 3)   // everything seen, as after a reload
+    const { unmount } = render(<AnswerWindow artifact={three} onArchive={() => {}} />)
+    expect(greens()).toEqual(['three'])   // the latest against the one before it
+    fireEvent.click(screen.getByRole('button', { name: 'Older version' }))
+    expect(greens()).toEqual(['two'])
+    fireEvent.click(screen.getByRole('button', { name: 'Older version' }))
+    expect(greens()).toEqual([])   // the first has nothing before it
+    fireEvent.click(screen.getByRole('button', { name: 'Newer version' }))
+    const toggle = screen.getByRole('button', { name: 'Diff' })
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(toggle)
+    expect(greens()).toEqual([])
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    unmount()
+    render(<AnswerWindow artifact={three} onArchive={() => {}} />)
+    expect(greens()).toEqual([])   // still off for this window
+    fireEvent.click(screen.getByRole('button', { name: 'Diff' }))
+    expect(greens()).toEqual(['three'])
+  })
+
   it('says a failure while still small; answered, it grows once, to the size of its page', async () => {
     const failed = { ...made([], 1), failed: { at: 2, text: 'Its process exited with status 3.' } }
     const { rerender } = render(<AnswerWindow artifact={failed} onArchive={() => {}} />)
