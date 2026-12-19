@@ -270,7 +270,14 @@ export const api = {
   tasks: () => json<TasksResponse>('/api/tasks'),
   killProcess: (pid: number) => json(`/api/tasks/process/${pid}`, { method: 'DELETE' }),
   terminals: (worktreeID: string) => json<{ terminals: TerminalInfo[] }>(`/api/worktree/${worktreeID}/terminals`),
-  openTerminal: (worktreeID: string, options: { ifNone?: boolean; login?: 'claude' | 'codex' } = {}) =>
+  accounts: () => json<AccountsReply>('/api/accounts'),
+  addAccount: (name: string) => post('/api/accounts', { name }) as Promise<AccountView>,
+  renameAccount: (id: string, name: string) => json(`/api/accounts/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) }),
+  removeAccount: (id: string) => json(`/api/accounts/${id}`, { method: 'DELETE' }),
+  signInAccount: (id: string) => post(`/api/accounts/${id}/sign-in`) as Promise<{ worktreeID: string; terminalID: string }>,
+  accountUsage: (id: string) => json<any>(`/api/accounts/${id}/usage`),
+  moveToAccount: (id: string, sessionIDs?: string[]) => post(`/api/accounts/${id}/move`, sessionIDs ? { sessionIDs } : {}) as Promise<{ moved: string[] }>,
+  openTerminal: (worktreeID: string, options: { ifNone?: boolean; login?: 'claude' | 'codex'; account?: string } = {}) =>
     post(`/api/worktree/${worktreeID}/terminals`, options) as Promise<TerminalInfo>,
   /** The last messages only, for a small window. */
   transcriptEnd: (id: string, tail = 12) => json<TranscriptItem[]>(`/api/transcript/${id}?tail=${tail}`),
@@ -303,3 +310,7 @@ export const api = {
 }
 
 export const readingAt = reads
+
+/** A Claude login as the app shows it: who is signed in there and how many sessions run on it. */
+export interface AccountView { id: string; name: string; email: string | null; organization: string | null; sessions: number }
+export interface AccountsReply { accounts: AccountView[]; defaultAccountID: string; limited: string[] }

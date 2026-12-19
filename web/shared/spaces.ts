@@ -102,6 +102,7 @@ export interface Card {
 export interface Workspace {
   id: string; projectID: string; title: string; color: string
   managerID: string | null
+  /** The Claude login its sessions run on, unless one is pinned. */ accountID?: string
   screens: Screen[]
   cards: Card[]
   createdAt: number

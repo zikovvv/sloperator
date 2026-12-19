@@ -8,6 +8,8 @@ import { api } from '../lib/api.ts'
 import { rank } from './CommandPalette.tsx'
 import { suggestBranchName } from '../lib/branchName.ts'
 import { quiet } from '../lib/quiet.ts'
+import { reportError } from '../lib/toast.ts'
+import { AccountsSettings } from './Accounts.tsx'
 
 /** Searchable branch field — a plain select is useless with a thousand refs. */
 export function BranchField({ branches, value, onChange, placeholder, allowNone, noneLabel }: {
@@ -357,6 +359,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         {settings.spacesMode && <DockSettingsRow dock={dockOf(settings.dock)} onChange={(change) => save({ dock: { ...dockOf(settings.dock), ...change } })} />}
 
         <AppearanceSettings />
+
+        <AccountsSettings settings={settings} save={save} onSignIn={(id) => void api.signInAccount(id).then(({ worktreeID, terminalID }) => {
+          window.dispatchEvent(new CustomEvent('orchestrator:place', { detail: { kind: 'terminal', ref: worktreeID, terminalID } }))
+          onClose()
+        }).catch(reportError)} />
 
         <label className="label">Worktree root</label>
         <input

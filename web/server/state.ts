@@ -3,7 +3,7 @@ import { DEFAULT_CLAUDE_PRICING, type ClaudePricing } from './usage.ts'
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { Project, Session, Stack, TranscriptItem, Worktree } from '../shared/types.ts'
+import type { ClaudeAccount, Project, Session, Stack, TranscriptItem, Worktree } from '../shared/types.ts'
 import type { Board } from '../shared/board.ts'
 import { dockOf, hideMain, toStatusWindows, type Artifact, type DockSettings, type Workspace } from '../shared/spaces.ts'
 
@@ -19,6 +19,8 @@ function defaultRoot(): string {
 const ROOT = process.env.ORCHESTRATOR_STATE_DIR ?? defaultRoot()
 const STATE = join(ROOT, 'state.json')
 const TRANSCRIPTS = join(ROOT, 'transcripts')
+/** Each Claude account's own config dir. */
+export const ACCOUNTS = join(ROOT, 'accounts')
 /** Screenshots of regions the person asked about, read by the main session. */
 export const SHOTS = join(ROOT, 'shots')
 
@@ -55,6 +57,9 @@ export interface AppSettings {
   /** Claude is told to answer in tables, diagrams and one-line elements. */
   visualAnswers: boolean
   dock: DockSettings
+  accounts: ClaudeAccount[]
+  /** New and unpinned sessions run on it; null is the machine's own login. */
+  defaultAccountID: string | null
 }
 
 export interface AppState {
@@ -98,6 +103,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   spacesMode: false,
   visualAnswers: false,
   dock: dockOf(null),
+  accounts: [],
+  defaultAccountID: null,
 }
 
 /** Missing keys fall back to defaults — never throw away someone's whole state file. */
@@ -119,6 +126,7 @@ function normalizeSession(raw: any): Session {
     ...(Array.isArray(raw.alwaysAllow) ? { alwaysAllow: raw.alwaysAllow } : {}),
     ...(raw.workspaceID ? { workspaceID: raw.workspaceID, role: raw.role ?? 'worker' } : {}),
     codexThreadID: raw.codexThreadID ?? null,
+    ...(typeof raw.accountID === 'string' ? { accountID: raw.accountID } : {}),
     isPinned: !!raw.isPinned,
     isArchived: !!raw.isArchived,
     titleIsManual: !!raw.titleIsManual,

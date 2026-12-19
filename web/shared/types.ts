@@ -45,6 +45,8 @@ export interface Session {
   effort?: string | null
   claudeSessionID?: string | null
   codexThreadID?: string | null
+  /** The Claude login it runs on: an account id, 'machine', or unset for its workspace's or the default. */
+  accountID?: string
   isPinned?: boolean
   isArchived?: boolean
   /** Typed by the person: never renamed on its own again, only when they ask. */
@@ -345,3 +347,6 @@ export interface PRConversations {
 }
 
 export type PRConversationResult = PRConversations | { ok: false; message: string }
+
+/** A Claude login of its own: a config dir Claude keeps its credentials for. No secret is stored here. */
+export interface ClaudeAccount { id: string; name: string; dir: string }

@@ -3,6 +3,7 @@ import type { Session } from '../../shared/types.ts'
 import { api } from '../lib/api.ts'
 import { reportError } from '../lib/toast.ts'
 import { ModelSelect } from './ModelSelect.tsx'
+import { AccountSelect } from './Accounts.tsx'
 
 export const EFFORTS: Record<Session['engine'], Array<string | null>> = {
   claude: [null, 'low', 'medium', 'high', 'xhigh', 'max'],
@@ -33,5 +34,6 @@ export function SessionControls({ session, catalog }: { session: Session; catalo
               onChange={(event) => set({ accessMode: event.target.value as Session['accessMode'] })}>
         {ACCESS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
+      <AccountSelect session={session} />
     </>)
 }

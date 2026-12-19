@@ -10,7 +10,7 @@ import type { AddressInfo } from 'node:net'
 import type { BackgroundTask, LiveMap, ServerEvent, Session, SessionActivity, TranscriptItem, Project, Worktree, FinishedTool, LayerPR, LayerResult, Stack } from '../shared/types.ts'
 import { subagentTranscripts } from './agents.ts'
 import {
-  loadState, saveState, loadTranscript, saveTranscript, RUNNING_RECORD, type AppState,
+  loadState, saveState, loadTranscript, saveTranscript, RUNNING_RECORD, ACCOUNTS, type AppState,
 } from './state.ts'
 import { pidIsAlive, readRunningRecord, reapOrphans, writeRunningRecord } from './orphans.ts'
 import * as gitService from './git.ts'
@@ -46,7 +46,7 @@ import { parseScene, type Scene } from '../shared/scene.ts'
 import { projectsDir } from './worktrees.ts'
 import { findClaudeSession, listClaudeSessions, placeForResume, transcriptOf, type ClaudeSession } from './claudeSessions.ts'
 import { addNode, addRegion, connect, dropTarget, disconnect, emptyBoard, moveNode, moveRegion, removeNode, removeRegion, resizeRegion, syncBoard, updateNode, updateRegion, type Board } from '../shared/board.ts'
-import type { PermissionDecision, PermissionRequest } from '../shared/types.ts'
+import type { ClaudeAccount, PermissionDecision, PermissionRequest } from '../shared/types.ts'
 import { bridgePrompt, composePrompt, parseComments } from './compose.ts'
 import { mountNotices, placeOf, setAttention } from './notices.ts'
 import { mountBrief } from './brief.ts'
@@ -55,6 +55,7 @@ import {
   claudeArgs, codexArgs, killTree, parseClaudeLine, parseCodexLine, spawnAgent, agentEnv, userMessage, interruptRequest, VISUAL_ANSWERS_PROMPT,
   type AgentEvent, type Usage,
 } from './engines.ts'
+import { accountOf, carryConversation, keychainService, makeAccountDir, MACHINE, whoIs } from './accounts.ts'
 
 /** How often every page hears from the server; tests set it shorter. */
 const BEAT_MS = Number(process.env.ORCHESTRATOR_BEAT_MS) || 15_000
@@ -490,6 +491,7 @@ export async function startServer(options: ServerOptions) {
         broadcast({ type: 'session', session })
         pushState()
         if (event.summary) append(session.id, { role: 'info', text: event.summary })
+        limited.delete(session.id)
         const turn = running.get(session.id)   // none when the session was deleted while its last line was on the way
         spaces.turnEnded(session.id, session.engine)
         // A main session's notice leads to a window it wrote (this turn's, else its latest), never to its chat.
@@ -508,6 +510,7 @@ export async function startServer(options: ServerOptions) {
         // Raised where the failure shows: on the answer window waiting for it, which has no toast over it while in view.
         const shownOn = spaces.failedTurn(session.id, event.message)
         notices.raise({ kind: 'error', title: `${session.title} failed`, body: event.message.split('\n')[0], sessionID: session.id, ...(shownOn ? { artifactID: shownOn } : {}) })
+        if (/(usage|rate|session|weekly) limit|limit (reached|exceeded)|out of (usage|credits)/i.test(event.message)) limited.add(session.id)
         if (/no conversation found/i.test(event.message)) {
           if (session.engine === 'claude') session.claudeSessionID = null
           else session.codexThreadID = null
@@ -586,7 +589,7 @@ export async function startServer(options: ServerOptions) {
 
   /** Visual answers, and for a workspace's session where it is and what it is for. */
   const appendedPrompt = (session: Session) => [workspacePrompt(state, session), state.settings.visualAnswers ? VISUAL_ANSWERS_PROMPT : ''].filter(Boolean).join('\n\n')
-  const settingsOf = (session: Session, worktreePath: string) => JSON.stringify([session.accessMode, session.model, session.effort, worktreePath, appendedPrompt(session)])
+  const settingsOf = (session: Session, worktreePath: string) => JSON.stringify([session.accessMode, session.model, session.effort, worktreePath, appendedPrompt(session), accountOf(state, session)?.dir ?? null])
 
   /** The session's Claude process, started if there is none fit for its thread and settings. */
   function claudeEngineFor(session: Session, worktree: Worktree): ClaudeEngine | null {
@@ -603,7 +606,10 @@ export async function startServer(options: ServerOptions) {
     }
     const token = crypto.randomUUID()
     const newID = crypto.randomUUID()
-    const child = spawnAgent(executable, claudeArgs(session, session.claudeSessionID ?? null, newID, `http://127.0.0.1:${PORT}/mcp/${token}`, appendedPrompt(session), `http://127.0.0.1:${PORT}/api/session/${session.id}/stop-check`), worktree.path, 'open')
+    // Another account resumes the same conversation: it is copied into that account's projects first.
+    const account = accountOf(state, session)
+    if (session.claudeSessionID) { try { carryConversation(state, session.claudeSessionID, account) } catch (error) { console.error('carrying the conversation failed', error) } }
+    const child = spawnAgent(executable, claudeArgs(session, session.claudeSessionID ?? null, newID, `http://127.0.0.1:${PORT}/mcp/${token}`, appendedPrompt(session), `http://127.0.0.1:${PORT}/api/session/${session.id}/stop-check`), worktree.path, 'open', account ? { CLAUDE_CONFIG_DIR: account.dir } : {})
     child.on('error', (error) => {
       append(session.id, { role: 'error', text: `Could not start claude: ${error.message}`, canRetry: true })
     })
@@ -879,7 +885,7 @@ export async function startServer(options: ServerOptions) {
   }
 
   const SESSION_PATCHABLE = [
-    'title', 'engine', 'accessMode', 'steeringMode', 'model', 'effort', 'isPinned', 'isArchived',
+    'title', 'engine', 'accessMode', 'steeringMode', 'model', 'effort', 'isPinned', 'isArchived', 'accountID',
   ] as const
 
   app.patch('/api/session/:id', (request, response) => {
@@ -1244,8 +1250,10 @@ export async function startServer(options: ServerOptions) {
     const login = request.body.login === 'claude' || request.body.login === 'codex' ? request.body.login as 'claude' | 'codex' : null
     const executable = login ? findExecutable(login) : null
     if (login && !executable) return response.status(400).json({ error: `Could not find \`${login}\` on PATH.` })
-    const command = login ? `'${executable}' ${login === 'claude' ? 'auth login' : 'login'}` : undefined
-    const title = login ? `Sign in to ${login === 'claude' ? 'Claude' : 'Codex'}` : String(request.body.title ?? `Terminal ${existing.length + 1}`)
+    // An account of its own signs in to its own config dir; the person types their credentials there, never to the app.
+    const account = login === 'claude' ? state.settings.accounts.find((entry) => entry.id === request.body.account) : undefined
+    const command = login ? `${account ? `CLAUDE_CONFIG_DIR='${account.dir}' ` : ''}'${executable}' ${login === 'claude' ? 'auth login' : 'login'}` : undefined
+    const title = login ? `Sign in to ${account ? account.name : login === 'claude' ? 'Claude' : 'Codex'}` : String(request.body.title ?? `Terminal ${existing.length + 1}`)
     const handle = openTerminal(worktree.id, worktree.path, title, command)
     response.json({ id: handle.id, worktreeID: handle.worktreeID, title: handle.title, pid: handle.process.pid })
   })
@@ -2490,6 +2498,68 @@ export async function startServer(options: ServerOptions) {
   app.get('/api/settings', (_request, response) => response.json(state.settings))
   /** The models each engine offers now, from the engines' own caches. */
   app.get('/api/models', (_request, response) => response.json(modelCatalog()))
+
+  /** Sessions whose last turn hit their account's limit: a click moves them to an account with room. */
+  const limited = new Set<string>()
+  const accountView = (account: ClaudeAccount | null) => ({ id: account?.id ?? MACHINE, name: account?.name ?? 'This Mac\'s login', ...whoIs(account?.dir ?? null),
+    sessions: state.sessions.filter((session) => !session.isArchived && session.engine === 'claude' && (accountOf(state, session)?.id ?? MACHINE) === (account?.id ?? MACHINE)).length })
+  app.get('/api/accounts', (_request, response) => {
+    response.json({ accounts: [accountView(null), ...state.settings.accounts.map(accountView)], defaultAccountID: state.settings.defaultAccountID ?? MACHINE,
+      limited: [...limited].filter((id) => state.sessions.some((session) => session.id === id)) })
+  })
+  app.post('/api/accounts', (request, response) => {
+    const name = String(request.body.name ?? '').trim().slice(0, 60)
+    if (!name) return response.status(400).json({ error: 'Name the account.' })
+    const id = crypto.randomUUID()
+    const account: ClaudeAccount = { id, name, dir: join(ACCOUNTS, id) }
+    makeAccountDir(account.dir)
+    state.settings.accounts = [...state.settings.accounts, account]
+    saveState(state); pushState()
+    response.json(accountView(account))
+  })
+  app.patch('/api/accounts/:id', (request, response) => {
+    const account = state.settings.accounts.find((entry) => entry.id === request.params.id)
+    if (!account) return response.status(404).json({ error: 'No such account' })
+    if (typeof request.body.name === 'string' && request.body.name.trim()) account.name = request.body.name.trim().slice(0, 60)
+    saveState(state); pushState()
+    response.json(accountView(account))
+  })
+  // Removing one keeps its folder and login: sessions on it go back to the default.
+  app.delete('/api/accounts/:id', (request, response) => {
+    state.settings.accounts = state.settings.accounts.filter((entry) => entry.id !== request.params.id)
+    if (state.settings.defaultAccountID === request.params.id) state.settings.defaultAccountID = null
+    for (const session of state.sessions) if (session.accountID === request.params.id) delete session.accountID
+    saveState(state); pushState()
+    response.json({ ok: true })
+  })
+  /** Signs an account in: Claude's own login, in a terminal of the home project, where the person answers it. */
+  app.post('/api/accounts/:id/sign-in', (request, response) => {
+    const account = state.settings.accounts.find((entry) => entry.id === request.params.id)
+    if (!account) return response.status(404).json({ error: 'No such account' })
+    const homeIDs = new Set(state.projects.filter((project) => project.isHome).map((project) => project.id))
+    const usable = state.worktrees.filter((worktree) => !worktree.isArchived && existsSync(worktree.path))
+    const worktree = usable.find((entry) => homeIDs.has(entry.projectID)) ?? usable[0]
+    if (!worktree) return response.status(400).json({ error: 'Add a project first: the sign-in runs in one of its terminals.' })
+    const executable = findExecutable('claude')
+    if (!executable) return response.status(400).json({ error: 'Could not find `claude` on PATH.' })
+    makeAccountDir(account.dir)
+    const handle = openTerminal(worktree.id, worktree.path, `Sign in to ${account.name}`, `CLAUDE_CONFIG_DIR='${account.dir}' '${executable}' auth login`)
+    response.json({ worktreeID: worktree.id, terminalID: handle.id })
+  })
+  app.get('/api/accounts/:id/usage', async (request, response) => {
+    const account = state.settings.accounts.find((entry) => entry.id === request.params.id)
+    if (request.params.id !== MACHINE && !account) return response.status(404).json({ error: 'No such account' })
+    response.json(await planUsage(keychainService(account?.dir ?? null)))
+  })
+  /** Moves sessions (those that hit a limit, unless named) to this account: each one's next turn runs there, its conversation kept. */
+  app.post('/api/accounts/:id/move', (request, response) => {
+    if (request.params.id !== MACHINE && !state.settings.accounts.some((entry) => entry.id === request.params.id)) return response.status(404).json({ error: 'No such account' })
+    const ids: string[] = Array.isArray(request.body.sessionIDs) ? request.body.sessionIDs : [...limited]
+    const moved = state.sessions.filter((session) => ids.includes(session.id))
+    for (const session of moved) { session.accountID = request.params.id; limited.delete(session.id); broadcast({ type: 'session', session }) }
+    saveState(state)
+    response.json({ moved: moved.map((session) => session.id) })
+  })
 
   app.put('/api/settings', (request, response) => {
     state.settings = { ...state.settings, ...(request.body) }

@@ -155,6 +155,13 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     window.addEventListener('orchestrator:ask-window', onAsk)
     return () => window.removeEventListener('orchestrator:ask-window', onAsk)
   }, [])
+  // Something outside Spaces (a sign-in from Settings) puts a window on this screen.
+  const placeRef = useRef<(kind: WindowKind, ref: string | null) => void>(() => {})
+  useEffect(() => {
+    const onPlace = (event: Event) => { const { kind, ref } = (event as CustomEvent<{ kind: WindowKind; ref: string }>).detail; placeRef.current(kind, ref) }
+    window.addEventListener('orchestrator:place', onPlace)
+    return () => window.removeEventListener('orchestrator:place', onPlace)
+  }, [])
   const lastLeft = useRef<number | null>(null)
   const [pillMenu, setPillMenu] = useState<{ x: number; y: number; id: string } | null>(null)
   const dock = useDock()
@@ -368,6 +375,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     go: (to, by) => to === NEW_SCREEN ? void addScreen(by < 0 ? 0 : index + 1) : look(to),
     neighbour: (by) => workspace?.screens[index + by]?.id ?? (growsPast(screen!) ? NEW_SCREEN : null) })
   /** On this screen where the settings say: its free part, a step from the window in front, or a screen of its own. What is here already only comes forward. */
+  placeRef.current = (kind, ref) => place(kind, ref)
   const place = (kind: WindowKind, ref: string | null) => {
     const front = screen!.windows.at(-1)
     const fresh = !!front && !screen!.windows.some((window) => window.kind === kind && window.ref === ref)
