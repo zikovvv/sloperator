@@ -54,7 +54,7 @@ document.addEventListener('contextmenu', (event) => {
   parent.postMessage({ sloperator: 'menu', x: event.clientX, y: event.clientY, text: selected || (block ? block.textContent.replace(/\\s+/g, ' ').trim() : '') }, '*')
 })
 document.addEventListener('keydown', (event) => {
-  if (['[', ']', 'Escape', 'r', 'R'].includes(event.key) && !event.altKey && !event.metaKey && !event.ctrlKey && !event.target.closest('input,textarea,[contenteditable]')) parent.postMessage({ sloperator: 'key', key: event.key }, '*')
+  if (['[', ']', 'Escape', 'r', 'R', 'z', 'Z'].includes(event.key) && !event.altKey && !event.metaKey && !event.ctrlKey && !event.target.closest('input,textarea,[contenteditable]')) parent.postMessage({ sloperator: 'key', key: event.key }, '*')
   if ((event.key === 'n' || event.key === 'N') && !event.altKey && !event.metaKey && !event.ctrlKey && !event.target.closest('input,textarea,[contenteditable]')) go(event.shiftKey ? -1 : 1)
 })
 // What changed, down the right edge: a map of the page with green and red ticks, the part on screen as a box to drag.
@@ -115,6 +115,7 @@ addEventListener('scroll', redraw); addEventListener('resize', redraw); document
 addEventListener('load', () => { document.body.append(map, pointer); draw() })
 addEventListener('message', (event) => {
   if (event.source === parent && event.data && event.data.sloperator === 'theme') document.getElementById('sl-theme').textContent = event.data.css
+  if (event.source === parent && event.data && event.data.sloperator === 'fold') for (const fold of document.querySelectorAll('details:not(.sl-gone)')) fold.open = event.data.open
   if (event.source === parent && event.data && event.data.sloperator === 'show-change') { const first = changes()[0]; if (first) scrollTo({ top: topOf(first) - 30, behavior: 'smooth' }) }
 })
 addEventListener('load', () => parent.postMessage({ sloperator: 'size', w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight }, '*'))`
@@ -228,6 +229,10 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen, unsiz
     setQueued((rest) => rest.slice(1))
     void send(queued[0]).catch((error) => { sending.current = false; reportError(error) })
   }, [busy, failed, queued])
+  // Collapse all or expand all changes only the view; it is kept for this window until a new version comes.
+  const [folded, setFolded] = useStoredValue<{ open: boolean; count: number } | null>(`orchestrator.answerFold.${artifact.id}`, null)
+  const post = (open: boolean) => frame.current?.contentWindow?.postMessage({ sloperator: 'fold', open }, '*')
+  const fold = (open: boolean) => { setFolded({ open, count }); post(open) }
   const step = (by: number) => {
     const next = Math.min(count - 1, Math.max(0, at + by))
     setShown(next === count - 1 ? null : next)
@@ -235,6 +240,7 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen, unsiz
   const key = (name: string) => {
     if (name === '[' || name === ']') step(name === ']' ? 1 : -1)
     else if (name === 'r' || name === 'R') { if (count && !busy) setRerouting(true) }
+    else if (name === 'z' || name === 'Z') fold(name === 'Z')
     else if (picked) setPicked(null)
     else onArchive()
   }
@@ -244,7 +250,7 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen, unsiz
       if (event.data.sloperator === 'touched') touched()
       else if (event.data.sloperator === 'menu') setMenu({ x: event.data.x, y: event.data.y, text: event.data.text })
       else if (event.data.sloperator === 'key') key(event.data.key)
-      else if (event.data.sloperator === 'size') grow(event.data)
+      else if (event.data.sloperator === 'size') { grow(event.data); if (folded && folded.count === count) post(folded.open) }
       else if (event.data.sloperator === 'window') onOpen?.(event.data.id)
       else setPicked(event.data.text ? { text: event.data.text, x: event.data.x, y: event.data.y } : null)
     }
@@ -275,7 +281,7 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen, unsiz
   }
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if ((event.target as HTMLElement).closest('textarea')) return
-    if (!['[', ']', 'Escape', 'r', 'R'].includes(event.key) || event.metaKey || event.ctrlKey || event.altKey) return
+    if (!['[', ']', 'Escape', 'r', 'R', 'z', 'Z'].includes(event.key) || event.metaKey || event.ctrlKey || event.altKey) return
     event.preventDefault()
     event.stopPropagation()
     key(event.key)
@@ -303,6 +309,8 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen, unsiz
         <span className="ml-auto text-ink-500">{`v${at + 1} of ${count}${at < count - 1 ? ' · older' : ''}`}</span>
         <button className="chip-button" aria-label="Older version" title="Older version ([)" disabled={at <= 0} onClick={() => step(-1)}>[</button>
         <button className="chip-button" aria-label="Newer version" title="Newer version (])" disabled={shown === null} onClick={() => step(1)}>]</button>
+        <button className="chip-button" aria-label="Collapse all" title="Collapse every chapter (z)" onClick={() => fold(false)}>Collapse</button>
+        <button className="chip-button" aria-label="Expand all" title="Expand every chapter (Shift+Z)" onClick={() => fold(true)}>Expand</button>
         <button className="chip-button" aria-pressed={diffing} title="Mark what changed: green new, removed in one fold on top" onClick={() => setDiffing(!diffing)}>Diff</button>
         <button className="chip-button" aria-pressed={timeline} title="Your asks to this window: pick one to see what it changed" onClick={() => setTimeline(!timeline)}>Asks {artifact.asks?.length ?? 0}</button>
         <button className="chip-button" title="Put it in the archive (Esc); Artifacts brings it back" onClick={onArchive}>Archive</button>

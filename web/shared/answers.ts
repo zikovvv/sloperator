@@ -93,12 +93,16 @@ export const ROUTER_ONLY = 'As the main session you never do heavy work yourself
 
 export const ANSWER_RULES = 'Answer windows: the person asks by double-clicking a screen, and each ask reaches you naming its window. You are the router. '
   + 'Answer every ask by writing that window\'s artifact with update_artifact as one whole HTML page, never in chat; reply in chat with one line. '
-  + 'Write the page like a rich, short report, never a bare page: each answer is a chapter, <details open class="chapter" data-n="1"><summary>1. Title</summary>...</details>, the first line in it the answer in a sentence; '
-  + 'a table for anything with two attributes or more, inline SVG diagrams for structure, flows and numbers, CSS animation (@keyframes) where something changes over time, '
-  + 'short labels, never a wall of text. The window gives the page the app\'s own theme: colour it only with its variables, as rgb(var(--ink-950)) for the page, '
+  + 'The person reads collapsed headlines and skims; walls of text are not read. Each answer is a chapter: '
+  + '<details open class="chapter" data-n="1"><summary>1. HEADLINE</summary><div class="tldr">TL;DR</div>BREAKDOWN</details>. '
+  + 'HEADLINE: 3-12 words that state the conclusion, so it reads collapsed ("Socket dies silently, heartbeat fixes it"), never a topic ("Answer", "Update", "Analysis"). '
+  + 'TL;DR: the answer in one or two sentences, at most 240 characters. BREAKDOWN, visual first: a table for any comparison or anything with two attributes or more, '
+  + 'a list for steps, inline SVG for flows, structures and numbers, CSS animation (@keyframes) where something changes over time, <div class="callout"> for a decision or a warning, '
+  + 'numbers over adjectives; paragraphs only as short glue (at most 350 characters, never three in a row). The app rejects a chapter that breaks these rules and says what to change. '
+  + 'The window gives the page the app\'s own theme: colour it only with its variables, as rgb(var(--ink-950)) for the page, '
   + '--ink-900 to --ink-800 for panels and borders, --ink-100 to --ink-300 for words, --accent, and --ok, --warn, --bad for meaning; never hard-coded colours, no font size or background on body. '
   + 'A later ask in a window, routed roughly so: (1) it refines what the page says: edit the page in place, and prefer this whenever it fits; '
-  + '(2) it is unrelated or purely additive: call append_chapter(artifact, title, html) with only the new chapter\'s body; the app puts it at the end, numbered after the last, and closes the earlier ones untouched. Never update_artifact for this: update_artifact is only for refining the page in place; '
+  + '(2) it is unrelated or purely additive: call append_chapter(artifact, title, tldr, html) with only the new chapter\'s headline, TL;DR and breakdown; the app puts it at the end, numbered after the last, and closes the earlier ones untouched. Never update_artifact for this: update_artifact is only for refining the page in place; '
   + '(3) it is a detour with a big answer or one the person will likely come back to: make a new window (add_artifact, view html, beside the window asked in), answer there with '
   + '<a href="#window:ASKED_IN_ID">back to TITLE</a> on top, add <a href="#window:NEW_ID">TITLE</a> to the window asked in, and set that one\'s route to "new window". '
   + 'Set the route of the window you wrote to "edited in place" or "new chapter"; the first answer in a new window leaves its route "new window". The window shows the person what changed. '
@@ -120,8 +124,82 @@ function chaptersOf(html: string): Array<{ start: number; tag: string }> {
   }
   return found
 }
+const GENERIC = new Set(['answer', 'answers', 'update', 'updates', 'analysis', 'summary', 'response', 'result', 'results', 'findings', 'overview', 'details',
+  'notes', 'info', 'information', 'question', 'questions', 'follow', 'up', 'followup', 'chapter', 'new', 'more', 'reply', 'output', 'report', 'status', 'misc', 'other',
+  'tldr', 'breakdown', 'part', 'section', 'explanation', 'the', 'a', 'an', 'to', 'your', 'my', 'our', 'on', 'about', 'of', 'for', 'this', 'that', 'and', 'ask', 're'])
+const textOf = (html: string) => html.replace(/<(script|style|svg)\b[\s\S]*?<\/\1\s*>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/gi, 'x').replace(/\s+/g, ' ').trim()
+/** A chapter's title without the number the app puts before it. */
+export const bareTitle = (title: string) => title.trim().replace(/^\d+[a-z]?[.)]\s*/i, '')
+
+/** Why a chapter title is no headline, or null. */
+export function titleProblem(title: string): string | null {
+  const words = bareTitle(title).split(/\s+/).filter(Boolean)
+  const example = 'a headline that says the conclusion, as "Socket dies silently, heartbeat fixes it"'
+  if (words.length < 3 || words.length > 12) return `The title "${title}" has ${words.length} word${words.length === 1 ? '' : 's'}: give ${example}, 3 to 12 words.`
+  if (words.every((word) => GENERIC.has(word.toLowerCase().replace(/[^a-z0-9]/g, '')) || /^\d*$/.test(word.replace(/[^a-z0-9]/gi, ''))))
+    return `The title "${title}" names a topic, not what was found: give ${example}.`
+  return null
+}
+
+/** Why a TL;DR is not one or two short sentences, or null. */
+export function tldrProblem(tldr: string): string | null {
+  const plain = textOf(tldr)
+  if (!plain) return 'A TL;DR is required: one or two sentences with the answer, at most 240 characters.'
+  if (plain.length > 240) return `The TL;DR is ${plain.length} characters: cut it to at most 240, one or two sentences with the answer.`
+  if ((plain.match(/[.!?]+(?=\s+[A-Z(]|\s*$)/g) ?? []).length > 2) return 'The TL;DR has more than two sentences: keep the answer in one or two.'
+  return null
+}
+
+const VISUAL = /<(table|ul|ol|svg|figure|details|blockquote|aside|pre|img|video|dl|li|td|th)\b|<\/(li|td|th|ul|ol|table|details|figure|blockquote|aside|summary|dl)\s*>|class\s*=\s*["'][^"']*\b(callout|tldr|card|grid|steps)\b/i
+/** Why a breakdown reads as a wall of text, with what to change, or null. */
+export function bodyProblem(html: string): string | null {
+  const source = html.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, '')
+  const paragraphs = [...source.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p\s*>/gi)].map((match) => ({ start: match.index!, end: match.index! + match[0].length, length: textOf(match[1]).length }))
+  const long = paragraphs.findIndex((paragraph) => paragraph.length > 350)
+  if (long !== -1) return `Paragraph ${long + 1} is ${paragraphs[long].length} characters: split it, or turn it into a list or a table (at most 350 characters a paragraph).`
+  let run = 0
+  for (let index = 1; index <= paragraphs.length; index += 1) {
+    const joined = index < paragraphs.length && !VISUAL.test(source.slice(paragraphs[index - 1].end, paragraphs[index].start))
+    if (joined) { run += 1; continue }
+    if (run >= 3) return `Paragraphs ${index - run}-${index} come one after another with nothing between: turn them into a table or a list, or put a diagram or a callout between them.`
+    run = 0
+  }
+  const words = textOf(source).length
+  if (words > 1200 && !/<(table|ul|ol|svg)\b/i.test(source)) return `This is ${words} characters of text with no table, list or diagram: put what compares in a table, steps in a list, a flow or structure in an inline SVG.`
+  return null
+}
+
+const escapeText = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+/** The page's outermost chapters, whole, with their titles. */
+export function chapterBlocks(html: string): Array<{ html: string; title: string; inner: string }> {
+  const blocks: Array<{ html: string; title: string; inner: string }> = []
+  let depth = 0, start = 0
+  for (const match of html.matchAll(/<details\b[^>]*>|<\/details\s*>/gi)) {
+    if (match[0][1] !== '/') { if (depth === 0) start = match.index!; depth += 1; continue }
+    depth = Math.max(0, depth - 1)
+    if (depth) continue
+    const whole = html.slice(start, match.index! + match[0].length)
+    const summary = /<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i.exec(whole)
+    blocks.push({ html: whole, title: summary ? textOf(summary[1]) : '', inner: summary ? whole.slice(summary.index + summary[0].length) : whole })
+  }
+  return blocks
+}
+const hasTldr = (html: string) => /class\s*=\s*["'][^"']*\btldr\b/i.test(html)
+/** Why a whole answer page written by update_artifact breaks the rules; chapters it left as they were are not judged again. */
+export function pageProblem(before: string, after: string): string | null {
+  if (!hasTldr(after)) return 'The page needs a TL;DR callout, <div class="tldr">the answer in one or two sentences</div>, at the top of each chapter.'
+  const chapters = chapterBlocks(after)
+  if (!chapters.length) return before === after ? null : bodyProblem(after)
+  for (const chapter of chapters.filter((chapter) => !before.includes(chapter.html))) {
+    const where = `Chapter "${chapter.title}": `
+    const problem = titleProblem(chapter.title) ?? (hasTldr(chapter.inner) ? null : 'it needs a <div class="tldr">…</div> right under its <summary>.') ?? bodyProblem(chapter.inner)
+    if (problem) return where + problem
+  }
+  return null
+}
+
 /** A new chapter at the end, numbered after the last; earlier chapters only lose `open`, nothing else of them changes. */
-export function appendChapter(html: string, title: string, body: string): { content: string; n: number } {
+export function appendChapter(html: string, title: string, tldr: string, body: string): { content: string; n: number } {
   const chapters = chaptersOf(html)
   const numbers = chapters.map(({ tag }) => Number(/data-n="(\d+)"/.exec(tag)?.[1] ?? NaN)).filter((n) => !Number.isNaN(n))
   const n = numbers.length ? Math.max(...numbers) + 1 : chapters.length + 1
@@ -130,7 +208,7 @@ export function appendChapter(html: string, title: string, body: string): { cont
     const shut = tag.replace(/\s+open(=(""|"open"|'open'|open))?(?=[\s>])/i, '')
     if (shut !== tag) closed = closed.slice(0, start) + shut + closed.slice(start + tag.length)
   }
-  const chapter = `<details open class="chapter" data-n="${n}"><summary>${n}. ${escapeHTML(title.trim())}</summary>${body}</details>`
+  const chapter = `<details open class="chapter" data-n="${n}"><summary>${n}. ${escapeHTML(bareTitle(title))}</summary><div class="tldr">${escapeText(tldr.trim())}</div>${body}</details>`
   const end = closed.search(/<\/body\s*>/i)
   return { content: end === -1 ? `${closed}${closed && !closed.endsWith('\n') ? '\n' : ''}${chapter}` : `${closed.slice(0, end)}${chapter}${closed.slice(end)}`, n }
 }

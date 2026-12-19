@@ -8,7 +8,7 @@ import {
   type Artifact, type ArtifactRun, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
 } from '../shared/spaces.ts'
 import { numberOf } from '../shared/artifactView.ts'
-import { ANSWER_RULES, ROUTER_ONLY, WINDOWS_ONLY, answerRect, appendChapter, askMessage, askTitle, currentAsk, isAnswer, QUOTE_MAX, ROUTE_MAX, failure, thinking, withVersion, type Ask } from '../shared/answers.ts'
+import { ANSWER_RULES, ROUTER_ONLY, WINDOWS_ONLY, answerRect, appendChapter, bodyProblem, tldrProblem, titleProblem, askMessage, askTitle, currentAsk, isAnswer, QUOTE_MAX, ROUTE_MAX, failure, thinking, withVersion, type Ask } from '../shared/answers.ts'
 import { setBrief } from '../shared/brief.ts'
 import { isDue, runCommand } from './artifacts.ts'
 import { SHOTS, type AppState } from './state.ts'
@@ -725,9 +725,10 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   app.post('/api/artifact/:id/chapter', (request, response) => {
     const artifact = artifactOf(request.params.id)
     if (!artifact) return fail(response, 404, 'No such artifact')
-    const title = text(request.body.title), body = typeof request.body.html === 'string' ? request.body.html : ''
-    if (!title || !body.trim()) return fail(response, 400, 'A chapter needs a title and html.')
-    const { content, n } = appendChapter(artifact.content, title, body)
+    const title = text(request.body.title) ?? '', tldr = text(request.body.tldr) ?? '', body = typeof request.body.html === 'string' ? request.body.html : ''
+    const problem = titleProblem(title) ?? tldrProblem(tldr) ?? (body.trim() ? bodyProblem(body) : 'A chapter needs its breakdown in html.')
+    if (problem) return fail(response, 400, `${problem} Nothing was written: call append_chapter again with that fixed.`)
+    const { content, n } = appendChapter(artifact.content, title, tldr, body)
     const at = Date.now()
     artifactChanged({ ...artifact, content, view: 'html', route: 'new chapter', ...withVersion(artifact, content, at), updatedAt: at })
     answerAsk(artifact.id)

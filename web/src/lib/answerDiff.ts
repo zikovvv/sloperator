@@ -21,6 +21,9 @@ details[open]>*:not(summary){animation:sl-in .25s ease-out}
 table{border-collapse:collapse;margin:8px 0}td,th{border:1px solid rgb(var(--ink-800));padding:4px 10px;text-align:left}
 th{background:rgb(var(--ink-850));color:rgb(var(--ink-100));font-weight:600}
 svg{max-width:100%}
+.tldr,.callout{border-left:3px solid rgb(var(--accent));background:rgb(var(--accent) / .12);border-radius:6px;padding:6px 10px;margin:4px 0 10px;color:rgb(var(--ink-100))}
+.tldr{font-weight:500}.tldr::before{content:'TL;DR';font-weight:700;font-size:11px;letter-spacing:.04em;color:rgb(var(--accent));margin-right:8px}
+.callout.warn{border-color:rgb(var(--warn));background:rgb(var(--warn) / .1)}.callout.bad{border-color:rgb(var(--bad));background:rgb(var(--bad) / .1)}
 .sl-new{background:rgb(var(--ok) / .16);border-radius:3px;animation:sl-glow 1.2s ease-out}
 .sl-new[class]{background-image:linear-gradient(rgb(var(--ok) / .16),rgb(var(--ok) / .16))!important;box-shadow:inset 3px 0 rgb(var(--ok) / .7)!important}
 .sl-gone{border-color:rgb(var(--bad) / .35);background:rgb(var(--bad) / .06);padding:0 10px;margin:0 0 10px}

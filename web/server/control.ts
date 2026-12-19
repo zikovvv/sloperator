@@ -1,4 +1,5 @@
 import { documentOf, documentRef, isMarkdown, pathWithin } from '../shared/documents.ts'
+import { isAnswer, pageProblem } from '../shared/answers.ts'
 import { limitNote } from '../shared/githubLimit.ts'
 import type { DiffFile, Project, Session, Stack, Worktree } from '../shared/types.ts'
 import { isAside } from '../shared/quotes.ts'
@@ -858,6 +859,9 @@ CONTROL_OPERATIONS.push(
       const artifact = artifactOf(context, args.artifact)
       const body: Record<string, unknown> = {}
       for (const key of ['content', 'title', 'description', 'view', 'command', 'route']) if (args[key] !== undefined) body[key] = String(args[key])
+      // An answer window's page is held to the same rules as append_chapter, so the person can read it collapsed.
+      const problem = body.content !== undefined && isAnswer(artifact) && (body.view ?? artifact.view) === 'html' ? pageProblem(artifact.content, String(body.content)) : null
+      if (problem) throw new Error(`${problem} Nothing was written: call update_artifact again with that fixed.`)
       if (args.every !== undefined) body.every = args.every
       const { artifact: changed } = await context.call('PATCH', `/api/artifact/${artifact.id}`, body)
       return describeArtifact(changed)
@@ -867,13 +871,17 @@ CONTROL_OPERATIONS.push(
     name: 'append_chapter',
     freeWhen: () => true,
     description: 'Answers an unrelated or additive ask in an answer window: adds one chapter at the end of its page, numbered after the last, and closes the earlier chapters without changing them. '
-      + 'Give only the new chapter\'s title and its body html (the first line the answer in a sentence). It answers the ask, as update_artifact does; use update_artifact only to refine the page in place.',
-    inputSchema: { type: 'object', required: ['artifact', 'title', 'html'], properties: {
-      artifact: text('Artifact id, start of one, or its title.'), title: text('The chapter\'s title, without a number.'), html: text('The chapter\'s body, html.'),
+      + 'It answers the ask, as update_artifact does; use update_artifact only to refine the page in place. It is rejected, with what to change, when the title is a topic instead of a headline, '
+      + 'the TL;DR is long, or the html is a wall of text (a paragraph over 350 characters, three paragraphs in a row, or over 1,200 characters with no table, list or SVG).',
+    inputSchema: { type: 'object', required: ['artifact', 'title', 'tldr', 'html'], properties: {
+      artifact: text('Artifact id, start of one, or its title.'),
+      title: text('3-12 words stating the conclusion, so it reads collapsed ("Socket dies silently, heartbeat fixes it"); no number.'),
+      tldr: text('The answer in one or two sentences, at most 240 characters; shown as a callout at the top.'),
+      html: text('The breakdown, visual first: tables, lists, inline SVG, <div class="callout">; short paragraphs only as glue.'),
     } },
     run: async (args, context) => {
       const artifact = artifactOf(context, args.artifact)
-      const { artifact: changed, chapter } = await context.call('POST', `/api/artifact/${artifact.id}/chapter`, { title: String(args.title ?? ''), html: String(args.html ?? '') })
+      const { artifact: changed, chapter } = await context.call('POST', `/api/artifact/${artifact.id}/chapter`, { title: String(args.title ?? ''), tldr: String(args.tldr ?? ''), html: String(args.html ?? '') })
       return { chapter, ...describeArtifact(changed) }
     },
   },
