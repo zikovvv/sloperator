@@ -492,7 +492,9 @@ export async function startServer(options: ServerOptions) {
         if (event.summary) append(session.id, { role: 'info', text: event.summary })
         const turn = running.get(session.id)   // none when the session was deleted while its last line was on the way
         spaces.turnEnded(session.id, session.engine)
-        const answered = turn && spaces.answeredBy(session.id, turn.startedAt)
+        // A main session's notice leads to a window it wrote (this turn's, else its latest), never to its chat.
+        const manages = state.workspaces.some((workspace) => workspace.managerID === session.id)
+        const answered = turn && (spaces.answeredBy(session.id, turn.startedAt) ?? (manages ? spaces.answeredBy(session.id, 0) : undefined))
         notices.raise({ ...(answered ? { artifactID: answered } : {}),
           kind: turn && Date.now() - turn.startedAt >= LONG_TURN_MS ? 'long' : 'answer', title: `${session.title} finished`, sessionID: session.id,
           body: itemsOf(session.id).findLast((item) => item.role === 'assistant' && (!turn || item.timestamp >= turn.startedAt))?.text ?? event.summary ?? 'The turn finished.',

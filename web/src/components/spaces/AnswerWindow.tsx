@@ -115,6 +115,7 @@ addEventListener('scroll', redraw); addEventListener('resize', redraw); document
 addEventListener('load', () => { document.body.append(map, pointer); draw() })
 addEventListener('message', (event) => {
   if (event.source === parent && event.data && event.data.sloperator === 'theme') document.getElementById('sl-theme').textContent = event.data.css
+  if (event.source === parent && event.data && event.data.sloperator === 'show-change') { const first = changes()[0]; if (first) scrollTo({ top: topOf(first) - 30, behavior: 'smooth' }) }
 })
 addEventListener('load', () => parent.postMessage({ sloperator: 'size', w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight }, '*'))`
 
@@ -249,6 +250,17 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen, unsiz
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
   })
+  // A notice led here: its newest change is scrolled to and outlined again.
+  useEffect(() => {
+    const onShow = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== artifact.id) return
+      setShown(null)
+      if (count) setLooked(count - 1)
+      setTimeout(() => frame.current?.contentWindow?.postMessage({ sloperator: 'show-change' }, '*'), 300)
+    }
+    window.addEventListener('orchestrator:show-change', onShow)
+    return () => window.removeEventListener('orchestrator:show-change', onShow)
+  }, [artifact.id, count])
   // Only a version that arrived while it was open may size it: never one stepped back to, a reload or a re-render.
   const sizedFor = useRef(unsized ? 0 : count)
   const grow = (page: { w: number; h: number }) => {

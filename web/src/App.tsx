@@ -262,10 +262,11 @@ export default function App() {
     const target = store.sessions.find((entry) => entry.id === notice.sessionID)
     if (notice.sessionID && !target) { toast('That session is gone.', 'info'); return }
     const { where } = notice
-    if (spacesMode && where && (target ? where.windowID : notice.tab === 'github')) {
+    // To the window that changed, never to a session's transcript.
+    if (spacesMode && where && (where.windowID || target || notice.tab === 'github')) {
       setMapProjectID(where.projectID); closeWindow()
-      setGoingTo({ workspaceID: where.workspaceID, windowID: where.windowID, sessionID: target?.id ?? null })
-    } else if (target) openSession(target.id)
+      setGoingTo({ workspaceID: where.workspaceID, windowID: where.windowID, sessionID: target?.id ?? null, github: !where.windowID && notice.tab === 'github' })
+    } else if (target && !spacesMode) openSession(target.id)
     else if (notice.tab === 'github') setTab('github')
   }
   const goToLatest = () => {

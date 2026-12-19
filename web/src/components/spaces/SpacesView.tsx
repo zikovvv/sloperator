@@ -83,7 +83,7 @@ const editable = (target: EventTarget | null) => {
 }
 
 /** Where a notice leads: a window, or the pull requests of the project when it is about no session. */
-export interface GoTo { workspaceID: string | null; windowID: string | null; sessionID: string | null }
+export interface GoTo { workspaceID: string | null; windowID: string | null; sessionID: string | null; github?: boolean }
 
 /**
  * Spaces: a project's work as workspaces, each with screens of windows put where you left them.
@@ -273,15 +273,33 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     if (!goingTo || !screen || goingTo === arrived.current) return
     arrived.current = goingTo
     onArrived()
-    if (!goingTo.sessionID) { place('prs', null); return }
+    if (goingTo.github) { place('prs', null); return }
     const all = workspaces.flatMap((home) => home.screens.flatMap((entry) => entry.windows.map((window) => ({ home, entry, window }))))
     const found = all.find(({ window }) => window.id === goingTo.windowID) ?? all.find(({ window }) => window.kind === 'session' && window.ref === goingTo.sessionID)
-    if (!found) { onOpenSession(goingTo.sessionID); return }
+    if (found) { bringUp(found); return }
+    if (goingTo.sessionID) showSession(goingTo.sessionID, goingTo.workspaceID)
+  })
+  type Found = { home: Workspace; entry: Workspace['screens'][number]; window: SpaceWindow }
+  /** To a window, wherever it is: its workspace and screen come up, it comes to the front, and an answer shows its newest change. */
+  const bringUp = (found: Found) => {
     used(found.window.id)
     setRemembered((current) => ({ workspaceID: found.home.id, screen: { ...current.screen, [found.home.id]: found.entry.id } }))
     setOverview(null)
     if (found.entry.windows.at(-1) !== found.window) void api.workspaceOp(found.home.id, { op: 'raise_window', id: found.window.id }).catch(reportError)
-  })
+    if (found.window.kind === 'artifact') setTimeout(() => window.dispatchEvent(new CustomEvent('orchestrator:show-change', { detail: found.window.ref })), 500)
+  }
+  /** A session's own window (its status, its decision card), never its transcript: put on its workspace's screen when it has none. */
+  const showSession = (sessionID: string, workspaceID?: string | null) => {
+    const all = workspaces.flatMap((home) => home.screens.flatMap((entry) => entry.windows.map((window) => ({ home, entry, window }))))
+    const found = all.find(({ window }) => window.kind === 'session' && window.ref === sessionID)
+    if (found) { bringUp(found); return }
+    const home = workspaces.find((entry) => entry.id === workspaceID) ?? workspaces.find((entry) => entry.id === sessions.find((one) => one.id === sessionID)?.workspaceID) ?? workspace
+    if (!home) return
+    const screenID = (typeof remembered.screen[home.id] === 'string' && home.screens.some((entry) => entry.id === remembered.screen[home.id]) ? remembered.screen[home.id] : home.screens[0].id) as string
+    setRemembered((current) => ({ workspaceID: home.id, screen: { ...current.screen, [home.id]: screenID } }))
+    setOverview(null)
+    void api.workspaceOp(home.id, { op: 'place', kind: 'session', ref: sessionID, screenID }).catch(reportError)
+  }
 
   const look = (screenID: string) => setRemembered((current) => ({ ...current, screen: { ...current.screen, [workspace!.id]: screenID } }))
   const go = (next: number) => look(workspace!.screens[Math.max(0, Math.min(workspace!.screens.length - 1, next))].id)
@@ -542,7 +560,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
             <AskField placeholder={`Ask about ${path.split('/').at(-1)}… Enter sends`} onSend={ask} />
           </div>) : <Gone what="This worktree" />
       }
-      case 'tickets': return <Tickets sessions={projectSessions} workspaces={workspaces} onShow={(id) => setReading(id)} />
+      case 'tickets': return <Tickets sessions={projectSessions} workspaces={workspaces} onShow={(id) => showSession(id)} />
       case 'browser': return <Browser url={window.url ?? ''} onBrowse={(url) => void op({ op: 'browse', id: window.id, url })} />
       default: return <div className="h-full overflow-auto" data-scroll><Tasks onOpenSession={(id) => place('session', id)} onStopSession={(id) => void api.stop(id).catch(reportError)} /></div>
     }
