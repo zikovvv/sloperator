@@ -1,12 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useEffect, useRef, useState } from 'react'
 import { NOTICE_KINDS, type Notice } from '../../shared/notices.ts'
 import type { Toast } from '../lib/toast.ts'
 import { NoticeLine } from './NoticeCenter.tsx'
 
 const SHOWN_MS = 8000
+const EDGE = 16
 type Shown = Toast | { id: string; notice: Notice }
+type Corner = 'top-right' | 'bottom-right' | 'top-left' | 'bottom-left'
+export const CORNERS: Corner[] = ['top-right', 'bottom-right', 'top-left', 'bottom-left']
 
-/** Top right: what the app has to say, and what happened in a session that is not in front of you; a click goes there. */
+/** The corner where a stack this size covers the least of the windows on screen; top right when it covers none there. */
+export function clearCorner(size: { w: number; h: number }, view: { w: number; h: number }, windows: Array<{ left: number; top: number; right: number; bottom: number }>, top = 48): Corner {
+  const covered = (corner: Corner) => {
+    const left = corner.endsWith('right') ? view.w - EDGE - size.w : EDGE
+    const y = corner.startsWith('top') ? top : view.h - EDGE - size.h
+    return windows.reduce((sum, box) => sum + Math.max(0, Math.min(box.right, left + size.w) - Math.max(box.left, left)) * Math.max(0, Math.min(box.bottom, y + size.h) - Math.max(box.top, y)), 0)
+  }
+  return CORNERS.reduce((best, corner) => (covered(corner) < covered(best) ? corner : best))
+}
+
+/** Top right, or the corner that covers no window: what the app has to say, and what happened in a session that is not in front of you; a click goes there. */
 export function Toasts({ kindOf, onGo }: { kindOf: (notice: Notice) => string; onGo: (notice: Notice) => void }) {
   const [toasts, setToasts] = useState<Shown[]>([])
   const drop = (id: string) => setToasts((current) => current.filter((entry) => entry.id !== id))
@@ -21,9 +34,20 @@ export function Toasts({ kindOf, onGo }: { kindOf: (notice: Notice) => string; o
     window.addEventListener('orchestrator:notice', onNotice)
     return () => { window.removeEventListener('orchestrator:toast', onToast); window.removeEventListener('orchestrator:notice', onNotice) }
   }, [])
+  const stack = useRef<HTMLDivElement>(null)
+  const [corner, setCorner] = useState<Corner>('top-right')
+  // Every toast or notice, whatever raised it: the stack moves off the windows rather than over them.
+  useLayoutEffect(() => {
+    if (!stack.current) return
+    const box = stack.current.getBoundingClientRect()
+    const windows = [...document.querySelectorAll('.spaces-window')].map((window) => window.getBoundingClientRect())
+    setCorner(clearCorner({ w: Math.max(box.width, 360), h: Math.max(box.height, 80) }, { w: innerWidth, h: innerHeight }, windows))
+  }, [toasts])
   if (!toasts.length) return null
+  const [vertical, side] = corner.split('-')
   return (
-    <div className="pointer-events-none fixed right-4 top-12 z-[60] flex w-[360px] flex-col gap-2" role="status" aria-live="polite">
+    <div ref={stack} className={`pointer-events-none fixed z-[60] flex w-[360px] flex-col gap-2 ${side === 'right' ? 'right-4' : 'left-4'} ${vertical === 'top' ? 'top-12' : 'bottom-4'}`}
+         data-corner={corner} data-testid="toasts" role="status" aria-live="polite">
       {toasts.map((entry) => (
         <div key={entry.id} data-status={'notice' in entry ? NOTICE_KINDS[entry.notice.kind].status : undefined}
              className={`toast pointer-events-auto rounded-lg border px-3 py-2 text-[12px] shadow-xl ${

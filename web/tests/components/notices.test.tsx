@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Notice } from '../../shared/notices.ts'
 import { Bell, NoticeCenter } from '../../src/components/NoticeCenter.tsx'
-import { Toasts } from '../../src/components/Toasts.tsx'
+import { clearCorner, Toasts } from '../../src/components/Toasts.tsx'
 
 afterEach(() => { cleanup(); vi.useRealTimers() })
 const where = { projectID: 'p', project: 'acme', workspaceID: 'w', workspace: 'Main', screenID: 's', screen: 'Screen 2', windowID: 'x' }
@@ -61,6 +61,25 @@ describe('the list of everything that happened', () => {
 })
 
 describe('a toast of something that happened', () => {
+  it.each([
+    ['top right when nothing is there', [], 'top-right'],
+    ['below, on the right, when a window is top right', [{ left: 900, top: 40, right: 1400, bottom: 400 }], 'bottom-right'],
+    ['top left when the right side is full', [{ left: 900, top: 0, right: 1440, bottom: 900 }], 'top-left'],
+    ['the corner it covers least when all are taken', [{ left: 0, top: 0, right: 1440, bottom: 880 }, { left: 0, top: 0, right: 300, bottom: 900 }], 'bottom-right'],
+  ])('moves off the windows: %s', (_name, windows, corner) => expect(clearCorner({ w: 360, h: 200 }, { w: 1440, h: 900 }, windows)).toBe(corner))
+
+  it('the stack takes that corner when it shows', () => {
+    const window_ = document.createElement('div')
+    window_.className = 'spaces-window'
+    window_.getBoundingClientRect = () => ({ left: 0, top: 0, right: 2000, bottom: 300, width: 2000, height: 300, x: 0, y: 0, toJSON: () => ({}) })
+    document.body.append(window_)
+    render(<Toasts kindOf={() => 'Main'} onGo={() => {}} />)
+    act(() => { window.dispatchEvent(new CustomEvent('orchestrator:toast', { detail: { id: 't1', text: 'Saved.' } })) })
+    expect(screen.getByTestId('toasts').dataset.corner).toBe('bottom-right')
+    expect(screen.getByTestId('toasts').className).toContain('bottom-4')
+    window_.remove()
+  })
+
   it('stands top right with where it was, leads there on a click, and at most five stand at once', () => {
     vi.useFakeTimers()
     const onGo = vi.fn()

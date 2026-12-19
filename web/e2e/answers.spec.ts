@@ -70,6 +70,13 @@ test('a main session whose turn fails says so in the window, out of sight itself
   await expect(window.getByRole('status')).toHaveCount(0)   // the failure, not a thinking line
   await page.waitForTimeout(500)
   await expect(page.locator('.toast')).toHaveCount(0)   // shown in the window in view: no toast over it
+  // Any other toast, whatever raised it, stands in a corner off the windows.
+  await call(page, 'POST', `/api/workspace/${main.id}/answer`, { text: 'Top right', screenID: main.screens[0].id, x: 99, y: 6 })
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('orchestrator:toast', { detail: { id: 'tx', text: 'Something else happened.' } })))
+  const toast = (await page.locator('.toast').boundingBox())!
+  for (const box of await page.locator('.spaces-window').evaluateAll((all) => all.map((element) => element.getBoundingClientRect().toJSON()))) {
+    expect(toast.x + toast.width <= box.left || toast.x >= box.right || toast.y + toast.height <= box.top || toast.y >= box.bottom).toBe(true)
+  }
   const retried = page.waitForRequest((request) => request.url().endsWith('/answer'))
   await window.getByRole('button', { name: 'Retry' }).click()
   expect((await retried).postDataJSON()).toEqual({ retry: true, artifactID: expect.any(String) })
