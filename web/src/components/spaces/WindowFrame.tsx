@@ -7,6 +7,7 @@ import { loadTranscript } from '../../store.ts'
 import { mergeTranscript, useStreamed } from '../../lib/transcript.ts'
 import { calls } from '../../../shared/notices.ts'
 import { WindowIcon, type WindowStatus } from './WindowIcon.tsx'
+import { ContextMenu } from '../ContextMenu.tsx'
 
 type Mode = 'move' | Edge
 /** Each edge and corner that pulls; the bottom right one is drawn. */
@@ -61,6 +62,7 @@ export function WindowFrame({ window, title, kind, status = 'idle', quoteTarget,
 }) {
   const [live, setLive] = useState<Rect | null>(null)
   const [menu, setMenu] = useState(false)
+  const [titleMenu, setTitleMenu] = useState<{ x: number; y: number } | null>(null)
   const drag = useRef<{ mode: Mode; x: number; y: number; from: Rect; width: number; height: number; moved: boolean } | null>(null)
   const full = !!window.full
   const rect = full ? WHOLE : live ?? window
@@ -132,6 +134,7 @@ export function WindowFrame({ window, title, kind, status = 'idle', quoteTarget,
          style={{ left: `${rect.x - (shift ?? 0) * 100}%`, top: `${rect.y}%`, width: `${rect.w}%`, height: `${rect.h}%`, zIndex: z, ...(spread && { transform: `translate(calc(${spread.x}px - ${(rect.x / rect.w) * 100}%), calc(${spread.y}px - ${(rect.y / rect.h) * 100}%)) scale(${spread.scale})` }) }}
          onPointerDownCapture={() => { if (!top) onRaise() }}>
       <div className="spaces-titlebar" onPointerDown={start('move')} onPointerMove={move} onPointerUp={end} onPointerCancel={giveUp}
+           onContextMenu={(event) => { event.preventDefault(); setTitleMenu({ x: event.clientX, y: event.clientY }) }}
            onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button')) onFill(!full) }}>
         <WindowIcon kind={kind} status={status} />
         <span className="truncate font-semibold" title={title}>{title}</span>
@@ -146,6 +149,12 @@ export function WindowFrame({ window, title, kind, status = 'idle', quoteTarget,
               <button key={screen.id} role="menuitem" onClick={() => { setMenu(false); onSend(screen.id) }}>To {screen.title}</button>))}
           </div>)}
       </div>
+      {titleMenu && <ContextMenu x={titleMenu.x} y={titleMenu.y} onClose={() => setTitleMenu(null)} items={[
+        { label: full ? 'Back to its own size' : 'Fill the screen', run: () => onFill(!full) },
+        ...others.map((screen) => ({ label: `Move to ${screen.title}`, run: () => onSend(screen.id) })),
+        { label: 'Copy title', run: () => void navigator.clipboard.writeText(title) },
+        { label: 'Close', run: onClose },
+      ]} />}
       <div className="spaces-window-body" ref={body}>{children}</div>
       {!full && EDGES.map(([edge, from]) => (
         <div key={edge} className="spaces-grip" data-edge={edge} aria-label={`Resize${from}`} onPointerDown={start(edge)} onPointerMove={move} onPointerUp={end} onPointerCancel={end} />))}

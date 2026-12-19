@@ -1,4 +1,4 @@
-import { ContextMenu } from '../ContextMenu.tsx'
+import { ContextMenu, type MenuItem } from '../ContextMenu.tsx'
 import type { ReviewComment } from '../Chat.tsx'
 import { documentOf, documentRef, isMarkdown } from '../../../shared/documents.ts'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -159,11 +159,15 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   const placeRef = useRef<(kind: WindowKind, ref: string | null) => void>(() => {})
   useEffect(() => {
     const onPlace = (event: Event) => { const { kind, ref } = (event as CustomEvent<{ kind: WindowKind; ref: string }>).detail; placeRef.current(kind, ref) }
+    const onCreate = (event: Event) => createRef.current((event as CustomEvent<string>).detail)
     window.addEventListener('orchestrator:place', onPlace)
-    return () => window.removeEventListener('orchestrator:place', onPlace)
+    window.addEventListener('orchestrator:create', onCreate)
+    return () => { window.removeEventListener('orchestrator:place', onPlace); window.removeEventListener('orchestrator:create', onCreate) }
   }, [])
+  const createRef = useRef<(what: string) => void>(() => {})
   const lastLeft = useRef<number | null>(null)
   const [pillMenu, setPillMenu] = useState<{ x: number; y: number; id: string } | null>(null)
+  const [crumbMenu, setCrumbMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const dock = useDock()
   // Windows in the order they were last used here, for the dock's "the one before".
   const recent = useRef<string[]>([])
@@ -645,6 +649,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
     else if (app === 'browser' && byUse('browser').length) goTo(byUse('browser')[0].window.id)
     else place(app as WindowKind, null)
   }
+  createRef.current = (what) => create(what)
   const create = (what: string) => {
     if (what === 'session') setStarting({})
     else if (what === 'artifact') setDialog({})
@@ -684,7 +689,13 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
               <AlertDot status={alertInWorkspace(workspace)} where="Here" />
             </button>)}
           <span className="spaces-crumb-sep" aria-hidden>›</span>
-          <button className="spaces-crumb" aria-label={`Screen ${screen.title}`} title="This workspace's screens: the switcher (⌥↑)" onClick={(event) => openSwitcher('screen', event.currentTarget)}
+          <button className="spaces-crumb" aria-label={`Screen ${screen.title}`} title="This workspace's screens: the switcher (⌥↑). Right-click for more" onClick={(event) => openSwitcher('screen', event.currentTarget)}
+                  onContextMenu={(event) => { event.preventDefault(); setCrumbMenu({ x: event.clientX, y: event.clientY, items: [
+                    { label: 'All screens', run: () => openSwitcher('screen', null) },
+                    { label: 'New screen after this one', run: () => void addScreen(index + 1) },
+                    { label: 'Remove this screen', run: () => removeScreen(screen) },
+                    { label: 'This screen\'s windows', run: () => setOverview('expose') },
+                  ] }) }}
                   data-status={alertOn(screen)}>
             <span key={screen.id + screen.title} className="spaces-crumb-name">{index + 1}. {screen.title}</span><AlertDot status={alertOn(screen)} where={screen.title} />
           </button>
@@ -695,6 +706,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
               <WorkspaceList projectID={project.id} workspaces={all} sessions={projectSessions} current={workspace.id} stateOf={(session) => (asking.has(session.id) ? 'asks' : running.has(session.id) ? 'working' : 'idle')}
                              onChoose={(id) => { setMenu(null); choose(id) }} onRestore={(id) => { setMenu(null); void archive(id, false).then((done) => { if (done) choose(id) }) }} />
             </div>)}
+          {crumbMenu && <ContextMenu x={crumbMenu.x} y={crumbMenu.y} items={crumbMenu.items} onClose={() => setCrumbMenu(null)} />}
           {pillMenu && (
             <ContextMenu x={pillMenu.x} y={pillMenu.y} onClose={() => setPillMenu(null)} items={[
               { label: 'Rename', run: () => { choose(pillMenu.id); setRenaming(true) } },

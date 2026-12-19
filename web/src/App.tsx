@@ -30,6 +30,7 @@ import type { PRRow, Session, TranscriptItem, Worktree } from '../shared/types.t
 import { mergeTranscript, useStreamed } from './lib/transcript.ts'
 import { quiet } from './lib/quiet.ts'
 import { MapView } from './components/map/MapView.tsx'
+import { GlobalMenu } from './components/GlobalMenu.tsx'
 import { SpacesView, type GoTo } from './components/spaces/SpacesView.tsx'
 import type { Board } from '../shared/board.ts'
 import { unreadBySession, type Notice } from '../shared/notices.ts'
@@ -90,8 +91,10 @@ export default function App() {
     const apply = (next: { mapMode?: boolean; spacesMode?: boolean }) => { setMapMode(!!next.mapMode); setSpacesMode(!!next.spacesMode) }
     void api.settings().then(apply).catch(quiet)
     const onSettings = (event: Event) => apply((event as CustomEvent<{ mapMode?: boolean; spacesMode?: boolean }>).detail)
+    const openSettings = () => setSettingsOpen(true)
     window.addEventListener('orchestrator:settings', onSettings)
-    return () => window.removeEventListener('orchestrator:settings', onSettings)
+    window.addEventListener('orchestrator:open-settings', openSettings)
+    return () => { window.removeEventListener('orchestrator:settings', onSettings); window.removeEventListener('orchestrator:open-settings', openSettings) }
   }, [setMapMode, setSpacesMode])
   const [mapProjectID, setMapProjectID] = useStoredValue<string | null>('orchestrator.mapProject', null)
   const [mapMenu, setMapMenu] = useState(false)
@@ -590,6 +593,7 @@ export default function App() {
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {noticesOpen && <NoticeCenter notices={store.notices} kindOf={kindOfNotice} onGo={goToNotice} onReadAll={() => void api.readNotices().catch(reportError)} onClose={() => setNoticesOpen(false)} />}
       <Toasts kindOf={kindOfNotice} onGo={goToNotice} />
+      <GlobalMenu />
       <SelectionBar nameOf={(id) => store.sessions.find((entry) => entry.id === id)?.title} windows={spacesMode} />
     </>)
 
