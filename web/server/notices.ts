@@ -23,7 +23,7 @@ export const desktopChannel: Channel = {
   },
 }
 
-export interface Raised { kind: NoticeKind; title: string; body: string; sessionID?: string; projectID?: string; tab?: Notice['tab'] }
+export interface Raised { kind: NoticeKind; title: string; body: string; sessionID?: string; projectID?: string; tab?: Notice['tab']; /** Shown on this artifact's window rather than the session's. */ artifactID?: string }
 
 export function mountNotices(app: express.Express, { state, save, broadcast, placeOf, report }: {
   state: AppState
@@ -94,7 +94,8 @@ export function placeOf(state: AppState, raised: Raised, lookingAt: (workspaceID
   const project = state.projects.find((entry) => entry.id === projectID)
   if (!project) return null
   const shown = state.workspaces.flatMap((workspace) => workspace.screens.flatMap((screen) => {
-    const window = session && screen.windows.find((entry) => entry.kind === 'session' && entry.ref === session.id)
+    const window = raised.artifactID ? screen.windows.find((entry) => entry.kind === 'artifact' && entry.ref === raised.artifactID)
+      : session && screen.windows.find((entry) => entry.kind === 'session' && entry.ref === session.id)
     return window ? [{ workspace, screen, window }] : []
   }))
   const at = shown.find((entry) => lookingAt(entry.workspace.id) === entry.screen.id) ?? shown[0]

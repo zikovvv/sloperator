@@ -151,10 +151,13 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   let saving: NodeJS.Timeout | null = null
   const saveSoon = () => { saving ??= setTimeout(() => { saving = null; deps.save() }, 2000) }
   /** A main session's turn failed: the answer windows it was writing say so, with a way to ask again. */
-  function failedTurn(sessionID: string, why: string) {
+  /** Puts a failed turn on the answer windows waiting for it; says which, the latest asked first, so the notice points there. */
+  function failedTurn(sessionID: string, why: string): string[] {
     const failed = { at: Date.now(), text: why.split('\n')[0].slice(0, 300) }
     const managed = new Set(state.workspaces.filter((workspace) => workspace.managerID === sessionID).map((workspace) => workspace.id))
-    for (const artifact of state.artifacts) if (managed.has(artifact.workspaceID) && isAnswer(artifact) && thinking(artifact)) artifactChanged({ ...artifact, failed })
+    const waiting = state.artifacts.filter((artifact) => managed.has(artifact.workspaceID) && isAnswer(artifact) && thinking(artifact))
+    for (const artifact of waiting) artifactChanged({ ...artifact, failed })
+    return waiting.sort((a, b) => b.asks!.at(-1)!.at - a.asks!.at(-1)!.at).map((artifact) => artifact.id)   // the latest ask first
   }
 
   function artifactChanged(artifact: Artifact, ran = false) {

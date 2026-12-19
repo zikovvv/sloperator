@@ -136,6 +136,10 @@ describe('asking from the screen', () => {
     const failed = await until(() => artifactNow(asked.id), (artifact) => !!artifact.failed, 'the failure')
     expect(failed.failed!.text).toBe('Failed to authenticate. API Error: 401')
     expect([thinking(failed), failure(failed)]).toEqual([false, 'Failed to authenticate. API Error: 401'])
+    // Its notice points at the answer window that shows it, so no toast covers that window while it is in view.
+    const window = (await spaces(workspace.projectID)).workspaces[0].screens.flatMap((screen) => screen.windows.map((entry) => ({ ...entry, screenID: screen.id }))).find((entry) => entry.ref === asked.id)!
+    const notice = (await json(await h.get('/api/notices'))).notices.findLast((entry: { kind: string }) => entry.kind === 'error')
+    expect(notice.where).toMatchObject({ screenID: window.screenID, windowID: window.id })
     // Retry: the same ask again, now, quote and all; no second ask in the list.
     const again = (await json(await h.post(`/api/workspace/${workspace.id}/answer`, { retry: true, artifactID: asked.id }))).artifact as Artifact
     expect(again.asks).toEqual([{ at: expect.any(Number), text: 'FAIL on purpose', quote: 'the pods' }])

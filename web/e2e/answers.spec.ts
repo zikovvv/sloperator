@@ -68,6 +68,8 @@ test('a main session whose turn fails says so in the window, out of sight itself
   const window = answerWindow(page)
   await expect(window.getByRole('alert')).toContainText('Failed to authenticate')
   await expect(window.getByRole('status')).toHaveCount(0)   // the failure, not a thinking line
+  await page.waitForTimeout(500)
+  await expect(page.locator('.toast')).toHaveCount(0)   // shown in the window in view: no toast over it
   const retried = page.waitForRequest((request) => request.url().endsWith('/answer'))
   await window.getByRole('button', { name: 'Retry' }).click()
   expect((await retried).postDataJSON()).toEqual({ retry: true, artifactID: expect.any(String) })

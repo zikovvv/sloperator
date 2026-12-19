@@ -35,11 +35,11 @@ let asking = 'In three short chapters'
 /** The window of the ask now under way, found by its title: the order on the page is not the order they were made. */
 const newest = (page: Page) => page.locator('.spaces-window').filter({ has: page.locator('.spaces-titlebar', { hasText: asking }) }).getByTestId('answer-window')
 async function askOnScreen(page: Page, text: string, x: number, y: number) {
-  // Answer windows grow to their pages: ask where none is (and below the toasts), the spot given if it is free.
+  // Answer windows grow to their pages: ask where none is, the spot given if it is free.
   const boxes = await page.locator('.spaces-window').evaluateAll((all) => all.map((window) => window.getBoundingClientRect().toJSON() as DOMRect))
   const stage = (await page.getByTestId('screen').boundingBox())!
   const free = (px: number, py: number) => !boxes.some((box) => stage.x + px > box.left - 20 && stage.x + px < box.right + 20 && stage.y + py > box.top - 20 && stage.y + py < box.bottom + 20)
-  const spots = [[x, y], ...[0.6, 0.8, 0.4].flatMap((fy) => [0.85, 0.1, 0.7, 0.3].map((fx) => [stage.width * fx, stage.height * fy]))]
+  const spots = [[x, y], ...[0.1, 0.3, 0.5, 0.7, 0.9].flatMap((fy) => [0.85, 0.1, 0.5, 0.3, 0.7].map((fx) => [stage.width * fx, stage.height * fy]))]
   ;[x, y] = spots.find(([px, py]) => free(px, py)) ?? [x, y]
   await page.getByTestId('screen').dblclick({ position: { x, y } })
   await page.getByPlaceholder(/Ask anything/).fill(text)

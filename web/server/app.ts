@@ -501,8 +501,9 @@ export async function startServer(options: ServerOptions) {
         if (interrupted.has(session.id)) break   // we asked it to stop; the reason is already in the log
         running.get(session.id)!.reported = true   // every engine's failure comes inside a turn
         append(session.id, { role: 'error', text: event.message, engine: session.engine, canRetry: true })
-        notices.raise({ kind: 'error', title: `${session.title} failed`, body: event.message.split('\n')[0], sessionID: session.id })
-        spaces.failedTurn(session.id, event.message)
+        // Raised where the failure shows: on the answer window waiting for it, which has no toast over it while in view.
+        const [shownOn] = spaces.failedTurn(session.id, event.message)
+        notices.raise({ kind: 'error', title: `${session.title} failed`, body: event.message.split('\n')[0], sessionID: session.id, ...(shownOn ? { artifactID: shownOn } : {}) })
         if (/no conversation found/i.test(event.message)) {
           if (session.engine === 'claude') session.claudeSessionID = null
           else session.codexThreadID = null
@@ -567,8 +568,8 @@ export async function startServer(options: ServerOptions) {
         text: `Process exited with status ${code}${detail ? `\n${detail}` : ''}`,
         canRetry: true,
       })
-      notices.raise({ kind: 'error', title: `${session.title} failed`, body: `Its process exited with status ${code}.`, sessionID })
-      spaces.failedTurn(sessionID, `Its process exited with status ${code}.`)
+      const [shownOn] = spaces.failedTurn(sessionID, `Its process exited with status ${code}.`)
+      notices.raise({ kind: 'error', title: `${session.title} failed`, body: `Its process exited with status ${code}.`, sessionID, ...(shownOn ? { artifactID: shownOn } : {}) })
     }
     const [start, end] = await Promise.all([turn.before, snapshotTree(worktree.path)])
     // A report on background work started after that work changed files: its snapshot would show nothing, so it keeps the last real turn.
