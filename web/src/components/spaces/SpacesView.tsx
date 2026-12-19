@@ -17,7 +17,7 @@ import { BriefCard } from './Brief.tsx'
 import { SessionsPanel } from './SessionsPanel.tsx'
 import { Tickets, WorkerWindow } from './WorkerWindow.tsx'
 import { AnswerWindow, AskBox, AskField, QUOTE_TYPE } from './AnswerWindow.tsx'
-import { asksHere, clearOf, grownRect } from '../../../shared/answers.ts'
+import { ANSWER_SIZE, asksHere, grownRect } from '../../../shared/answers.ts'
 import { readStored, writeStored } from '../../lib/resizable.ts'
 import { setInView } from '../../lib/notice.ts'
 import { quiet } from '../../lib/quiet.ts'
@@ -484,13 +484,13 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       case 'artifact': {
         const artifact = artifactOf(window.ref)
         if (artifact && asksHere(artifact)) {
-          // It fits itself to each new page, only ever growing, until the person resizes it.
+          // A new page may make it bigger, in place, until the person resizes it; nothing else moves or sizes it.
           const grow = (page: { w: number; h: number }) => {
             const box = stage.current!.getBoundingClientRect()
-            const rect = clearOf(grownRect(window, page, { w: box.width, h: box.height }), screen!.windows.filter((other) => other.id !== window.id))
-            if (rect.x !== window.x || rect.y !== window.y || rect.w !== window.w || rect.h !== window.h) void op({ op: 'move_window', id: window.id, ...rect })
+            const rect = grownRect(window, page, { w: box.width, h: box.height })
+            if (rect.w !== window.w || rect.h !== window.h) void op({ op: 'move_window', id: window.id, ...rect })
           }
-          return <AnswerWindow artifact={artifact} onArchive={() => void op({ op: 'close_window', id: window.id })} onGrow={sizedByHand(window.id) ? undefined : grow} onOpen={openArtifact} />
+          return <AnswerWindow artifact={artifact} onArchive={() => void op({ op: 'close_window', id: window.id })} onGrow={sizedByHand(window.id) || window.full ? undefined : grow} unsized={window.w <= ANSWER_SIZE.w && window.h <= ANSWER_SIZE.h} onOpen={openArtifact} />
         }
         return artifact ? <ArtifactPane artifact={artifact} looking={!fullSessionID} onEdit={() => setDialog({ artifact })} onQuote={(at) => setQuoting({ artifact, ...at })} /> : <Gone what="This artifact" />
       }

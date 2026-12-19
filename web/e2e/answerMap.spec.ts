@@ -116,3 +116,46 @@ test('an answer window fits itself to each new page, only growing, until the per
   await expect(rule).toHaveClass(/sl-new/)
   expect(await rule.evaluate((element) => getComputedStyle(element).boxShadow)).toContain('inset')
 })
+
+test('a window stays where the person put it: stepping versions, a new version, a reload never move it', async ({ page }) => {
+  await open(page)
+  await call(page, 'PUT', '/api/settings', { spacesMode: true })
+  await page.reload()
+  const main = await mainOf(page)
+  const id = (await call(page, 'POST', `/api/workspace/${main.id}/answer`, { text: 'Where?', screenID: main.screens[0].id, x: 40, y: 10 }) as any).artifact.id
+  const frame = page.locator('.spaces-window').filter({ has: page.getByTestId('answer-window') })
+  const page_ = page.getByTestId('answer-window').frameLocator('iframe')
+  for (const [at, content] of [['1', '<h1>One</h1>'], ['2', `<h1>Two</h1>${filler(1, 6)}`], ['3', `<h1>Three</h1>${filler(1, 3)}`]] as const) {
+    await call(page, 'PATCH', `/api/artifact/${id}`, { content })
+    await expect(page.getByTestId('answer-window')).toContainText(`v${at} of ${at}`)
+  }
+  await page.waitForTimeout(800)
+  // Dragged by its title bar to a place of the person's own.
+  const bar = (await frame.locator('.spaces-titlebar').boundingBox())!
+  await page.mouse.move(bar.x + 40, bar.y + bar.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(bar.x + 40 - 250, bar.y + bar.height / 2 + 160, { steps: 8 })
+  await page.mouse.up()
+  await page.waitForTimeout(800)
+  const placed = (await frame.boundingBox())!
+  const where = async () => { const box = (await frame.boundingBox())!; return [Math.round(box.x), Math.round(box.y)] }
+  const put = [Math.round(placed.x), Math.round(placed.y)]
+
+  await page_.locator('h1').click()
+  for (const key of ['[', '[', ']', '[', ']', ']']) { await page_.locator('body').press(key); await page.waitForTimeout(250) }
+  expect(await where()).toEqual(put)
+  await page_.locator('body').press('[')   // browsing an older one when a new version comes: still not moved, nor sized
+  const size = (await frame.boundingBox())!
+  await call(page, 'PATCH', `/api/artifact/${id}`, { content: `<h1>Four</h1>${filler(1, 30)}` })
+  await expect(page.getByTestId('answer-window')).toContainText('of 4')
+  await page.waitForTimeout(800)
+  expect(await where()).toEqual(put)
+  expect(Math.round((await frame.boundingBox())!.height)).toBe(Math.round(size.height))
+  await page_.locator('body').press(']'); await page_.locator('body').press(']')
+  await page.waitForTimeout(800)
+  expect(await where()).toEqual(put)
+  await page.reload()
+  await expect(page.getByTestId('answer-window')).toContainText('of 4')
+  await page.waitForTimeout(800)
+  expect(await where()).toEqual(put)
+})

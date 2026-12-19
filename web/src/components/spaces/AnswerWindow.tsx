@@ -168,7 +168,8 @@ function quoteBoxAt(picked: { x: number; y: number }, frame: HTMLIFrameElement) 
 }
 
 /** An answer as a page edited in place: what changed since last seen is marked, [ and ] step through its versions, Esc archives it. */
-export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen }: {
+export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen, unsized }: {
+  /** Still the size of its ask: its first page may size it, whenever it is first shown. */ unsized?: boolean
   artifact: Artifact; onArchive: () => void; /** A link to another window, by its artifact's id. */ onOpen?: (artifactID: string) => void; /** Still as small as the ask: its first answer's page size, to grow to. */ onGrow?: (page: { w: number; h: number }) => void
 }) {
   // What the socket brings, or what the window fetched itself while it waited, whichever is newer.
@@ -248,8 +249,11 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen }: {
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
   })
+  // Only a version that arrived while it was open may size it: never one stepped back to, a reload or a re-render.
+  const sizedFor = useRef(unsized ? 0 : count)
   const grow = (page: { w: number; h: number }) => {
-    if (!onGrow) return
+    if (!onGrow || shown !== null || count <= sizedFor.current) return
+    sizedFor.current = count
     // Only this change of size is animated: a window dragged follows the pointer at once.
     const window_ = frame.current!.closest<HTMLElement>('.spaces-window')
     window_?.setAttribute('data-growing', '')

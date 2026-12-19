@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { ANSWER_RULES, answeredBy, clearOf, grownRect, answerRect, askMessage, askTitle, failure, isAnswer, thinking, VERSIONS_KEPT, withVersion } from '../shared/answers.ts'
+import { ANSWER_RULES, answeredBy, grownRect, answerRect, askMessage, askTitle, failure, isAnswer, thinking, VERSIONS_KEPT, withVersion } from '../shared/answers.ts'
 import type { Artifact, Workspace } from '../shared/spaces.ts'
 import { startHarness, type Harness } from './helpers/server.ts'
 
@@ -9,14 +9,10 @@ describe('answer windows, the pure parts', () => {
     expect(askTitle('x'.repeat(80))).toBe(`${'x'.repeat(59)}…`)
     expect(answerRect(10, 20)).toEqual({ x: 10, y: 20, w: 26, h: 16 })
     expect(answerRect(95, -5)).toEqual({ x: 74, y: 0, w: 26, h: 16 })
-    // Grown to its answer: as tall as the page and wide enough, at most most of the screen, moved in to stay on it.
+    // Grown to its answer: as tall as the page and wide enough, never moved: only the room where it is counts.
     expect(grownRect({ x: 10, y: 20, w: 26, h: 16 }, { w: 300, h: 400 }, { w: 1000, h: 1000 })).toEqual({ x: 10, y: 20, w: 40, h: 49 })
-    expect(grownRect({ x: 70, y: 70, w: 26, h: 16 }, { w: 900, h: 2000 }, { w: 1000, h: 1000 })).toEqual({ x: 30, y: 20, w: 70, h: 80 })
+    expect(grownRect({ x: 70, y: 70, w: 26, h: 16 }, { w: 900, h: 2000 }, { w: 1000, h: 1000 })).toEqual({ x: 70, y: 70, w: 30, h: 30 })
     expect(grownRect({ x: 0, y: 0, w: 55, h: 30 }, { w: 10, h: 10 }, { w: 1000, h: 1000 })).toEqual({ x: 0, y: 0, w: 55, h: 30 })
-    // Grown over another window, it moves to cover the least of it, its title bar most of all.
-    expect(clearOf({ x: 10, y: 10, w: 40, h: 40 }, [])).toEqual({ x: 10, y: 10, w: 40, h: 40 })
-    expect(clearOf({ x: 30, y: 10, w: 40, h: 40 }, [{ x: 0, y: 20, w: 50, h: 80 }])).toEqual({ x: 50, y: 10, w: 40, h: 40 })
-    expect(clearOf({ x: 40, y: 0, w: 60, h: 60 }, [{ x: 0, y: 20, w: 70, h: 80 }])).toEqual({ x: 40, y: 30, w: 60, h: 60 })
     expect(answerRect(undefined, 3)).toBeUndefined()
     expect(answerRect(Number.NaN, 3)).toBeUndefined()
     expect(askMessage({ id: 'a1', title: 'Lag' }, 'why?', false)).toMatch(/^why\?\n\n\(Asked in answer window a1 "Lag": a new window\./)

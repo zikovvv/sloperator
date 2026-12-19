@@ -215,20 +215,27 @@ describe('a window waiting for its answer', () => {
 
   it('says a failure while still small; answered, it grows once, to the size of its page', async () => {
     const failed = { ...made([], 1), failed: { at: 2, text: 'Its process exited with status 3.' } }
-    const { rerender } = render(<AnswerWindow artifact={failed} onArchive={() => {}} />)
+    const onGrow = vi.fn()
+    const { rerender } = render(<div className="spaces-window"><AnswerWindow artifact={failed} onArchive={() => {}} onGrow={onGrow} /></div>)
     expect(screen.getByRole('alert').textContent).toContain('status 3')
     expect(screen.queryByRole('status')).toBeNull()
-    const onGrow = vi.fn()
     rerender(<div className="spaces-window"><AnswerWindow artifact={made(['<p>a</p>'], 1)} onArchive={() => {}} onGrow={onGrow} /></div>)
     fromPage({ sloperator: 'size', w: 300, h: 500 })
     expect(onGrow).toHaveBeenCalledWith(expect.objectContaining({ w: 300, h: 500 }))
+    fromPage({ sloperator: 'size', w: 310, h: 510 })   // the same version again (a re-render, a theme): not again
+    expect(onGrow).toHaveBeenCalledTimes(1)
     expect(document.querySelector('.spaces-window')!.hasAttribute('data-growing')).toBe(true)
     await act(async () => { await new Promise((done) => setTimeout(done, 750)) })
     expect(document.querySelector('.spaces-window')!.hasAttribute('data-growing')).toBe(false)   // only that change of size was animated
     cleanup()
-    // Out of a window, or already grown: the size is not acted on.
+    // Shown again with the version it already had (a reload, another screen): not sized; still the size of its ask: sized once.
     render(<AnswerWindow artifact={made(['<p>a</p>'], 1)} onArchive={() => {}} onGrow={onGrow} />)
     fromPage({ sloperator: 'size', w: 1, h: 1 })
+    expect(onGrow).toHaveBeenCalledTimes(1)
+    cleanup()
+    render(<AnswerWindow artifact={made(['<p>a</p>'], 1)} onArchive={() => {}} onGrow={onGrow} unsized />)
+    fromPage({ sloperator: 'size', w: 1, h: 1 })
+    expect(onGrow).toHaveBeenCalledTimes(2)
     cleanup()
     render(<AnswerWindow artifact={made(['<p>a</p>'], 1)} onArchive={() => {}} />)
     fromPage({ sloperator: 'size', w: 2, h: 2 })

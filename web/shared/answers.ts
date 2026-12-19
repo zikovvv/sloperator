@@ -50,19 +50,10 @@ export function answerRect(x: unknown, y: unknown): { x: number; y: number; w: n
 /** Grown to fit its answer: as tall as the page, up to most of the screen, wide enough for it, and moved in to stay on screen. */
 export function grownRect(rect: { x: number; y: number; w: number; h: number }, page: { w: number; h: number }, stage: { w: number; h: number }) {
   const round = (value: number) => Math.round(value * 10) / 10
-  const w = round(Math.min(70, Math.max(40, rect.w, ((page.w + 40) / stage.w) * 100)))
-  const h = round(Math.min(80, Math.max(rect.h, ((page.h + 90) / stage.h) * 100)))
-  return { x: Math.min(rect.x, 100 - w), y: Math.min(rect.y, 100 - h), w, h }
-}
-
-type Box = { x: number; y: number; w: number; h: number }
-const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
-/** Where a grown window covers the least of the others, their title bars most of all (in percent of the screen); nearest its own spot on a tie. */
-export function clearOf(rect: Box, others: Box[]): Box {
-  const cost = (at: Box) => others.reduce((sum, other) => sum + overlap(at, other) + 5 * overlap(at, { ...other, h: Math.min(other.h, 8) }), 0)
-  const spots = Array.from({ length: 21 }, (_, i) => Array.from({ length: 21 }, (_, j) => ({ ...rect, x: Math.min(i * 5, 100 - rect.w), y: Math.min(j * 5, 100 - rect.h) }))).flat()
-  const far = (at: Box) => Math.hypot(at.x - rect.x, at.y - rect.y)
-  return [rect, ...spots].reduce((best, at) => { const by = cost(at) - cost(best); return by < -0.01 || (Math.abs(by) <= 0.01 && far(at) < far(best)) ? at : best })
+  // Its size only, in the room it has where it is: a window's place is the person's.
+  const w = round(Math.max(rect.w, Math.min(70, 100 - rect.x, Math.max(40, ((page.w + 40) / stage.w) * 100))))
+  const h = round(Math.max(rect.h, Math.min(80, 100 - rect.y, ((page.h + 90) / stage.h) * 100)))
+  return { x: rect.x, y: rect.y, w, h }
 }
 
 /** What the main session gets: the person's words first, so a first ask still names the workspace. */
