@@ -1,6 +1,6 @@
 import type express from 'express'
-import { existsSync } from 'node:fs'
-import { basename } from 'node:path'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import type { ServerEvent, Session, Worktree } from '../shared/types.ts'
 import {
   addScreen, besideRect, WINDOWS, fillScreen, browseWindow, pageAddress, ARTIFACT_VIEWS, boardText, moveCard, moveScreen, moveWindowToScreen, newWorkspace, NEW_WORKSPACE_TITLE, orderWindows, placeWindow, pruneWorkspace,
@@ -11,7 +11,7 @@ import { numberOf } from '../shared/artifactView.ts'
 import { ANSWER_RULES, ROUTER_ONLY, WINDOWS_ONLY, answerRect, askMessage, askTitle, currentAsk, isAnswer, QUOTE_MAX, ROUTE_MAX, failure, thinking, withVersion, type Ask } from '../shared/answers.ts'
 import { setBrief } from '../shared/brief.ts'
 import { isDue, runCommand } from './artifacts.ts'
-import type { AppState } from './state.ts'
+import { SHOTS, type AppState } from './state.ts'
 import { findClaudeSession } from './claudeSessions.ts'
 import { currentBranch } from './git.ts'
 import { DEFAULT_SESSION_TITLE, titleFromMessage } from './titles.ts'
@@ -60,6 +60,8 @@ const SCREENS_PROMPT = 'Your conversation is in a window on one of this workspac
   + 'notify tells the person something while your turn goes on, when they asked to be told or should not wait for the end.'
 
 /** What a session in a workspace is told on top of everything else: where it is and what keeps the state. */
+const SHOT_MAX = 3_000_000
+
 export function workspacePrompt(state: AppState, session: Session): string {
   const projectID = state.worktrees.find((entry) => entry.id === session.worktreeID)?.projectID
   if (state.projects.find((project) => project.id === projectID)?.isHome) return GLOBAL_MANAGER_PROMPT
@@ -171,7 +173,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     return latest(now.filter((entry) => failure(entry)), (entry) => entry.asks!.at(-1)!.at)
   }
   /** The answer window a finished turn wrote last, since it started: its notice points there. */
-  const answeredBy = (sessionID: string, since: number) => latest(answersOf(sessionID).filter((entry) => (entry.versions?.at(-1)?.at ?? 0) >= since), (entry) => entry.versions!.at(-1)!.at)
+  const answeredBy = (sessionID: string, since: number) => latest(answersOf(sessionID).filter((entry) => !!entry.versions?.length && entry.versions.at(-1)!.at >= since), (entry) => entry.versions!.at(-1)!.at)
 
   /** Answered in a window (written, or a window made beside it): its ask closes and the next one in that window goes. */
   function answerAsk(artifactID: string) {
@@ -188,7 +190,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     if (waiting === -1) return
     const ask = asks[waiting]
     const sessionID = ask.sessionID ?? workspaceOf(artifact.workspaceID)?.managerID
-    if (sessionID) void deps.call('POST', `/api/session/${sessionID}/send`, { text: askMessage(next, ask.text, true, ask.quote) }).catch(deps.report)
+    if (sessionID) void deps.call('POST', `/api/session/${sessionID}/send`, { text: askMessage(next, ask.text, true, ask.quote, ask.shot) }).catch(deps.report)
   }
   /** Gives up on an ask: the window shows why, with Retry. */
   function failAsk(artifact: Artifact, why: string) {
@@ -485,6 +487,17 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   }))
 
   /** An ask from the screen: a new answer window at the point asked, or another ask in one; its main session writes the answer. */
+  /** A region's screenshot, kept as a file the main session can read; null when it is not one. */
+  const saveShot = (given: unknown): string | undefined | null => {
+    if (given === undefined) return undefined
+    const match = typeof given === 'string' ? given.match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/) : null
+    if (!match || (given as string).length > SHOT_MAX) return null
+    mkdirSync(SHOTS, { recursive: true })
+    const file = join(SHOTS, `${crypto.randomUUID()}.${match[1] === 'png' ? 'png' : 'jpg'}`)
+    writeFileSync(file, Buffer.from(match[2], 'base64'))
+    return file
+  }
+
   app.post('/api/workspace/:id/answer', guarded(async (request, response) => {
     const workspace = workspaceOf(request.params.id)
     if (!workspace) return fail(response, 404, 'No such workspace')
@@ -497,9 +510,12 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     const said = again?.text ?? text(request.body.text)
     if (!said) return fail(response, 400, 'Ask something.')
     const quote = again ? again.quote ?? '' : text(request.body.quote).slice(0, QUOTE_MAX)
+    const shot = again ? again.shot : saveShot(request.body.shot)
+    if (shot === null) return fail(response, 400, 'A screenshot is a PNG or JPEG data URL under 3 MB.')
+    
     // One ask at a time per window: a later one waits until the one before it is answered in a window.
     const waits = !!asked && !again && !!currentAsk(asked) && !failure(asked)
-    const ask: Ask = { at, text: said, ...(quote ? { quote } : {}), open: true, ...(waits ? { queued: true } : {}) }
+    const ask: Ask = { at, text: said, ...(quote ? { quote } : {}), ...(shot ? { shot } : {}), open: true, ...(waits ? { queued: true } : {}) }
     let artifact: Artifact
     if (again) {
       const { failed: _failed, ...rest } = asked!
@@ -527,7 +543,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     ask.sessionID = session.id
     deps.save()
     if (waits) return response.json({ artifact, sessionID: session.id })
-    const told = askMessage(artifact, said, !!asked && (!again || asked.asks!.length > 1), quote)
+    const told = askMessage(artifact, said, !!asked && (!again || asked.asks!.length > 1), quote, shot)
     await deps.call('POST', `/api/session/${session.id}/send`, { text: reroute ? `${told}\n\n(Re-routed by the person: answer it as "${reroute}" instead of "${asked!.route ?? 'new window'}", and set the route to match.)` : told })
     response.json({ artifact, sessionID: session.id })
   }))

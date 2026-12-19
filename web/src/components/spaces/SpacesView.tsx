@@ -17,6 +17,7 @@ import { BriefCard } from './Brief.tsx'
 import { SessionsPanel } from './SessionsPanel.tsx'
 import { Tickets, WorkerWindow } from './WorkerWindow.tsx'
 import { AnswerWindow, AskBox, AskField, QUOTE_TYPE } from './AnswerWindow.tsx'
+import { regionShot } from '../../lib/shot.ts'
 import { ANSWER_SIZE, asksHere, grownRect } from '../../../shared/answers.ts'
 import { readStored, writeStored } from '../../lib/resizable.ts'
 import { setInView } from '../../lib/notice.ts'
@@ -140,7 +141,9 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
   /** The brief over the main session, with what happened since the person was last here. */
   const [briefing, setBriefing] = useState<{ workspaceID: string; since: number | null } | null>(null)
   /** An ask's box, in px within the screen, where it was double-clicked or where the pointer last was. */
-  const [askAt, setAskAt] = useState<{ x: number; y: number; quote?: string } | null>(null)
+  const [askAt, setAskAt] = useState<{ x: number; y: number; quote?: string; shot?: string } | null>(null)
+  // ⌥R: a region of the screen dragged out, its picture asked about.
+  const [marking, setMarking] = useState<{ from?: { x: number; y: number }; to?: { x: number; y: number } } | null>(null)
   const pointer = useRef<{ x: number; y: number } | null>(null)
   // Text selected anywhere, asked about in a window of its own: the box opens under the selection.
   useEffect(() => {
@@ -388,6 +391,11 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
       if (event.code === 'KeyA') {
         take()
         askHere(pointer.current)
+        return
+      }
+      if (event.code === 'KeyR') {
+        take()
+        setMarking((on) => (on ? null : {}))
         return
       }
       if (event.code === 'KeyI') {
@@ -754,10 +762,16 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
           </>)}
         </ScreenSlide>
         {quoting && <ContextMenu x={quoting.x} y={quoting.y} items={quoteMenu()} onClose={() => setQuoting(null)} />}
+        {marking && <RegionLayer marking={marking} onMark={setMarking} onDone={(region) => {
+          setMarking(null)
+          const box = stage.current!.getBoundingClientRect()
+          void regionShot(stage.current!, { left: box.left + region.x, top: box.top + region.y, width: region.w, height: region.h })
+            .then((shot) => setAskAt({ x: region.x, y: Math.min(region.y + region.h + 6, box.height - 120), shot }), reportError)
+        }} />}
         {askAt && (
-          <AskBox x={askAt.x} y={askAt.y} quote={askAt.quote} onClose={() => setAskAt(null)} onSend={(text) => {
+          <AskBox x={askAt.x} y={askAt.y} quote={askAt.quote} shot={askAt.shot} onClose={() => setAskAt(null)} onSend={(text) => {
             const box = stage.current!.getBoundingClientRect()
-            return api.answer(workspace.id, { text, ...(askAt.quote ? { quote: askAt.quote } : {}), screenID: screen.id, x: (askAt.x / box.width) * 100, y: (askAt.y / box.height) * 100 })
+            return api.answer(workspace.id, { text, ...(askAt.quote ? { quote: askAt.quote } : {}), ...(askAt.shot ? { shot: askAt.shot } : {}), screenID: screen.id, x: (askAt.x / box.width) * 100, y: (askAt.y / box.height) * 100 })
           }} />)}
         {/* Its main session is on another screen: the brief comes to this one. */}
         {briefing?.workspaceID === workspace.id && !screen.windows.some((window) => window.kind === 'session' && window.ref === workspace.managerID) && (
@@ -887,3 +901,24 @@ function NewSessionDialog({ worktrees, card, onClose, onStart }: {
     </div>)
 }
 
+
+type Point = { x: number; y: number }
+/** Over the whole screen while ⌥R is on, frames included: drag out a region, Esc or a click leaves. */
+export function RegionLayer({ marking, onMark, onDone }: { marking: { from?: Point; to?: Point }; onMark: (next: { from?: Point; to?: Point } | null) => void; onDone: (region: { x: number; y: number; w: number; h: number }) => void }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onMark(null) } }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  })
+  const at = (event: React.PointerEvent) => { const box = event.currentTarget.getBoundingClientRect(); return { x: event.clientX - box.left, y: event.clientY - box.top } }
+  const { from, to } = marking
+  const rect = from && to ? { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), w: Math.abs(to.x - from.x), h: Math.abs(to.y - from.y) } : null
+  return (
+    <div className="region-layer" data-testid="region-layer" aria-label="Drag over what to ask about; Esc leaves"
+         onPointerDown={(event) => { (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId); const point = at(event); onMark({ from: point, to: point }) }}
+         onPointerMove={(event) => { if (from) onMark({ from, to: at(event) }) }}
+         onPointerUp={() => { if (rect && rect.w > 12 && rect.h > 12) onDone(rect); else onMark(null) }}>
+      {rect ? <div className="region-mark" data-testid="region-mark" style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }} />
+        : <p className="region-hint">Drag over what to ask about · Esc leaves</p>}
+    </div>)
+}

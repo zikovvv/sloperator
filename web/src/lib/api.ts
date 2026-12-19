@@ -137,7 +137,7 @@ export const api = {
   workspaceOp: (id: string, change: Record<string, unknown>) => post(`/api/workspace/${id}/op`, change) as Promise<{ workspace: Workspace }>,
   askWorkspace: (id: string, text: string, screenID?: string, place = true) => post(`/api/workspace/${id}/ask`, { text, screenID, place }) as Promise<{ sessionID: string }>,
   /** retry: the window's last ask again, after its turn failed. */
-  answer: (id: string, body: { text?: string; retry?: boolean; reroute?: string; quote?: string; artifactID?: string; screenID?: string; x?: number; y?: number }) => post(`/api/workspace/${id}/answer`, body) as Promise<{ artifact: Artifact; sessionID: string }>,
+  answer: (id: string, body: { text?: string; retry?: boolean; reroute?: string; shot?: string; quote?: string; artifactID?: string; screenID?: string; x?: number; y?: number }) => post(`/api/workspace/${id}/answer`, body) as Promise<{ artifact: Artifact; sessionID: string }>,
   workspaceManager: (id: string, fresh: boolean, screenID?: string) => post(`/api/workspace/${id}/manager`, { fresh, screenID }) as Promise<{ session: Session; workspace: Workspace }>,
   workspaceSession: (id: string, body: Record<string, unknown>) => post(`/api/workspace/${id}/session`, body) as Promise<{ session: Session; cardID: string | null; workspace: Workspace }>,
   projectActivity: (projectID: string) => json<{ sessions: Record<string, { at: number | null; messages: number; last: string | null }> }>(`/api/project/${projectID}/activity`),

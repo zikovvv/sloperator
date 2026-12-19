@@ -262,6 +262,11 @@ In an answer window R (not while typing) offers the other routes; one picked sen
 person wants it routed (`reroute` on `POST /api/workspace/:id/answer`). A detour window the main session makes with
 `add_artifact` `beside` lands beside the window asked in, on its screen (`besideRect`).
 
+⌥R marks a region: drag over any part of the screen, windows and their pages included, and the ask box
+opens under it with a picture of the region (`src/lib/shot.ts`: the DOM drawn into an SVG, answer pages
+inlined, then a PNG). The picture goes with the ask (`shot` on `POST /api/workspace/:id/answer`), is kept
+in the state directory's `shots/`, and the main session is told to read that file first.
+
 ## Quotes
 
 Selecting words anywhere that says what it is (`data-quote-label`: a message, a document, an artifact; editors report

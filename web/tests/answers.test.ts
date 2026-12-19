@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ANSWER_RULES, answeredBy, grownRect, answerRect, askMessage, askTitle, failure, isAnswer, thinking, VERSIONS_KEPT, withVersion } from '../shared/answers.ts'
 import type { Artifact, Workspace } from '../shared/spaces.ts'
@@ -138,6 +139,22 @@ describe('asking from the screen', () => {
       (found) => !!found, 'the finished notice')
     const window = (await spaces(workspace.projectID)).workspaces[0].screens.flatMap((screen) => screen.windows.map((entry) => ({ ...entry, screenID: screen.id }))).find((entry) => entry.ref === asked.id)!
     expect(notice.where).toMatchObject({ screenID: window.screenID, windowID: window.id })
+  })
+
+  it('a region\'s picture is kept as a file the main session is told to read; a retry keeps it; anything else is refused', async () => {
+    const png = `data:image/png;base64,${Buffer.from('fake png').toString('base64')}`
+    expect((await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'x', shot: 'data:text/html;base64,AAAA' })).status).toBe(400)
+    expect((await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'x', shot: `data:image/png;base64,${'A'.repeat(3_000_001)}` })).status).toBe(400)
+    const asked = (await json(await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'FAIL what is this?', shot: png }))).artifact as Artifact
+    const file = asked.asks![0].shot!
+    expect(file).toMatch(/[/\\]shots[/\\][\w-]+\.png$/)
+    expect(readFileSync(file, 'utf8')).toBe('fake png')
+    expect((await transcript(workspace.managerID!)).findLast((item) => item.role === 'user')!.text).toContain(`The region of the screen they marked is the screenshot ${file}: read it first.`)
+    await until(() => artifactNow(asked.id), (artifact) => !!artifact.failed, 'the failure')
+    const again = (await json(await h.post(`/api/workspace/${workspace.id}/answer`, { retry: true, artifactID: asked.id }))).artifact as Artifact
+    expect(again.asks!.at(-1)!.shot).toBe(file)
+    const jpeg = (await json(await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'and this?', shot: 'data:image/jpeg;base64,AAAA' }))).artifact as Artifact
+    expect(jpeg.asks![0].shot).toMatch(/\.jpg$/)
   })
 
   it('says so in the window when the main session\'s turn fails, and asks again on Retry', async () => {

@@ -11,6 +11,7 @@ export const SHORTCUTS: Array<[string, string]> = [
   ['Esc', 'Close what is open'],
   ['⌥`', 'Back to the workspace before; again, with ⌥ held, further back'],
   ['⌥I', 'The workspace\'s brief and what happened since you looked'],
+  ['⌥R', 'Drag out a region of the screen and ask about its picture'],
   ['⌥A, or double-click the screen', 'Ask: the answer comes as a window, edited in place'],
   ['[ ]', 'In an answer window: older and newer versions; Esc archives it'],
   ['⌥← ⌥→', 'The screen beside this one; past the ends, a new one'],

@@ -3,6 +3,7 @@ import type { Artifact } from './spaces.ts'
 /** Windows, not sessions: an ask becomes an HTML window that the workspace's main session edits in place. */
 export interface Ask {
   at: number; text: string; /** What the person selected and asked about. */ quote?: string
+  /** A screenshot of the region they marked, a file the main session reads. */ shot?: string
   /** The session it was given to. */ sessionID?: string
   /** Not yet answered in a window; false once it is. Unset on asks from before T51, read off the versions. */ open?: boolean
   /** Waiting for the ask before it in the same window: given to the session only once that one is answered. */ queued?: boolean
@@ -68,9 +69,10 @@ export function grownRect(rect: { x: number; y: number; w: number; h: number }, 
 }
 
 /** What the main session gets: the person's words first, so a first ask still names the workspace. */
-export function askMessage(artifact: Pick<Artifact, 'id' | 'title'>, said: string, edit: boolean, quote?: string): string {
+export function askMessage(artifact: Pick<Artifact, 'id' | 'title'>, said: string, edit: boolean, quote?: string, shot?: string): string {
   const quoted = quote ? `${quote.split('\n').map((line) => `> ${line}`).join('\n')}\n\n` : ''
-  return `${quoted}${said}\n\n(Asked in answer window ${artifact.id} "${artifact.title}": ${edit ? 'a later ask there' : 'a new window'}. Answer by writing that artifact with update_artifact, routed as the answer-window rules say.)`
+  const marked = shot ? ` The region of the screen they marked is the screenshot ${shot}: read it first.` : ''
+  return `${quoted}${said}\n\n(Asked in answer window ${artifact.id} "${artifact.title}": ${edit ? 'a later ask there' : 'a new window'}.${marked} Answer by writing that artifact with update_artifact, routed as the answer-window rules say.)`
 }
 
 /** The person's words of an ask, without the note on where to answer it: what a namer should read. */

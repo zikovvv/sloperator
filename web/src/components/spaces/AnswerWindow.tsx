@@ -147,11 +147,12 @@ export function AskField({ placeholder, onSend, onQueue, onCancel, autoFocus }: 
 }
 
 /** An ask's box where the person double-clicked or dropped a quote: Enter turns it into the answer window. */
-export function AskBox({ x, y, quote, onSend, onClose }: { x: number; y: number; quote?: string; onSend: (text: string) => Promise<unknown>; onClose: () => void }) {
+export function AskBox({ x, y, quote, shot, onSend, onClose }: { x: number; y: number; quote?: string; shot?: string; onSend: (text: string) => Promise<unknown>; onClose: () => void }) {
   return (
     <div className="ask-box" style={{ left: x, top: y }} data-testid="ask-box" role="dialog" aria-label="Ask">
       {quote && <blockquote className="answer-quote" title={quote}>{quote}</blockquote>}
-      <AskField placeholder={quote ? 'Ask about this… Enter makes a window' : 'Ask anything… Enter sends, ⇧Enter a new line'} autoFocus onCancel={onClose} onSend={(text) => onSend(text).then(onClose)} />
+      {shot && <img className="ask-shot" src={shot} alt="The region asked about" />}
+      <AskField placeholder={quote || shot ? 'Ask about this… Enter makes a window' : 'Ask anything… Enter sends, ⇧Enter a new line'} autoFocus onCancel={onClose} onSend={(text) => onSend(text).then(onClose)} />
     </div>)
 }
 

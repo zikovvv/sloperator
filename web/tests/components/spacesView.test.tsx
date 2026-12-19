@@ -32,6 +32,7 @@ const artifact = (id: string, over: Partial<Artifact> = {}): Artifact => ({
   id, workspaceID: 'ws', title: `Art ${id}`, description: '', command: 'echo 1', worktreeID: null, every: 30, view: 'auto', watcherID: null, content: '',
   updatedAt: 1, last: { at: Date.now(), ok: true, output: `output of ${id}`, exitCode: 0, ms: 1 }, history: [], ...over,
 })
+let shotFails = false
 const win = (id: string, kind: SpaceWindow['kind'], ref: string | null): SpaceWindow => ({ id, kind, ref, x: 1, y: 1, w: 30, h: 30 })
 const workspaceOf = (over: Partial<Workspace> = {}): Workspace => ({
   id: 'ws', projectID: 'p', title: 'Main', color: '#e08a45', managerID: 'm', createdAt: 1, cards: [{ id: 'c1', title: 'Sweep', detail: '', column: 'doing', sessionID: 's1', updatedAt: 1, by: 'person' }],
@@ -62,6 +63,7 @@ async function mount(over: Record<string, any> = {}, impl: Record<string, any> =
   }
   const api = new Proxy({}, { get: (_t, key: string) => (...args: any[]) => { calls.push([key, args]); return (impl[key] ?? defaults[key])?.(...args) ?? Promise.resolve({}) } })
   vi.doMock('../../src/lib/api.ts', () => ({ api }))
+  vi.doMock('../../src/lib/shot.ts', () => ({ regionShot: async () => (shotFails ? Promise.reject(new Error('no picture')) : 'data:image/png;base64,AAAA') }))
   vi.doMock('../../src/store.ts', () => ({ loadTranscript: async () => [] }))
   vi.doMock('../../src/components/Chat.tsx', () => ({ toolSummary: () => 'tool', Chat: (props: any) => (
     <div data-testid="chat">{props.session.title}<span data-testid="pictures">{props.resolveImage('shot.png')} {props.resolveImage('/abs.png')}</span><button onClick={() => props.onOpenFile('a.py')}>open-file</button><button onClick={props.onContinue}>continue</button>
@@ -490,6 +492,47 @@ describe('Spaces', () => {
     const shown = screen.getByTestId('answer-window')
     expect(shown.textContent).toContain('v1 of 1')
     expect(within(shown).getByPlaceholderText(/Ask about this/)).toBeTruthy()
+  })
+
+  it('⌥R marks a region of the screen: its picture goes with the ask; Esc, a click or a failed picture leaves', async () => {
+    const { calls } = await mount()
+    const mark = (from: [number, number], to: [number, number]) => {
+      const layer = screen.getByTestId('region-layer')
+      fireEvent.pointerDown(layer, { clientX: from[0], clientY: from[1] })
+      fireEvent.pointerMove(layer, { clientX: to[0], clientY: to[1] })
+      fireEvent.pointerUp(layer)
+    }
+    fireEvent.keyDown(window, { key: '®', code: 'KeyR', altKey: true })
+    expect(screen.getByTestId('region-layer').textContent).toContain('Drag over what to ask about')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByTestId('region-layer')).toBeNull()
+    fireEvent.keyDown(window, { key: '®', code: 'KeyR', altKey: true })
+    fireEvent.keyDown(window, { key: '®', code: 'KeyR', altKey: true })   // again: off
+    expect(screen.queryByTestId('region-layer')).toBeNull()
+    fireEvent.keyDown(window, { key: '®', code: 'KeyR', altKey: true })
+    mark([10, 10], [14, 14])   // a click, not a region
+    expect(screen.queryByTestId('region-layer')).toBeNull()
+    fireEvent.keyDown(window, { key: '®', code: 'KeyR', altKey: true })
+    fireEvent.pointerMove(screen.getByTestId('region-layer'), { clientX: 50, clientY: 50 })   // not pressed: nothing drawn
+    expect(screen.queryByTestId('region-mark')).toBeNull()
+    const layer = screen.getByTestId('region-layer')
+    fireEvent.pointerDown(layer, { clientX: 110, clientY: 90 })
+    fireEvent.pointerMove(layer, { clientX: 10, clientY: 10 })
+    expect(screen.getByTestId('region-mark').style.width).toBe('100px')
+    fireEvent.pointerUp(layer)
+    const box = within(await screen.findByTestId('ask-box'))
+    expect(box.getByRole('img', { name: 'The region asked about' }).getAttribute('src')).toBe('data:image/png;base64,AAAA')
+    fireEvent.change(box.getByPlaceholderText(/Ask about this/), { target: { value: 'what is this?' } })
+    await act(async () => { fireEvent.keyDown(box.getByPlaceholderText(/Ask about this/), { key: 'Enter' }) })
+    expect(calls.filter(([name]) => name === 'answer').map(([, args]) => args[1])).toEqual([expect.objectContaining({ text: 'what is this?', shot: 'data:image/png;base64,AAAA' })])
+    shotFails = true
+    const heard: string[] = []
+    window.addEventListener('orchestrator:toast', (event) => heard.push((event as CustomEvent).detail.text))
+    fireEvent.keyDown(window, { key: '®', code: 'KeyR', altKey: true })
+    mark([10, 10], [110, 90])
+    await waitFor(() => expect(heard.some((text) => text.includes('no picture'))).toBe(true))
+    expect(screen.queryByTestId('ask-box')).toBeNull()
+    shotFails = false
   })
 
   it('asks from the screen: double-click or ⌥A opens a box where you are, Enter makes the answer window, which archives to the shelf', async () => {

@@ -566,6 +566,10 @@ em[data-status] { color: var(--status); }
 .tickets-session { @apply mb-2 rounded-lg border border-lift/10 bg-ink-900/60; }
 .tickets-head { @apply flex w-full items-center gap-2 px-2 pt-1.5 text-left text-ink-100 hover:text-accent; }
 .tickets-head small { @apply text-[10px] text-ink-400; }
+.region-layer { @apply absolute inset-0 z-[70] cursor-crosshair; background: rgb(0 0 0 / .18); }
+.region-mark { @apply absolute rounded-sm border-2 border-accent; background: rgb(var(--accent) / .08); box-shadow: 0 0 0 9999px rgb(0 0 0 / .25); }
+.region-hint { @apply pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 rounded-full bg-ink-900/90 px-3 py-1 text-[12px] text-ink-100; }
+.ask-shot { @apply mb-1.5 max-h-40 w-full rounded border border-lift/10 object-contain; }
 .worker-decision { @apply mx-2 mb-2 max-h-[60%] overflow-auto; }
 .worker-head { @apply flex items-center gap-2 px-2.5 pt-2; }
 .worker-status { @apply rounded-full border border-lift/10 px-2 py-0.5 text-[11px] text-ink-300; }

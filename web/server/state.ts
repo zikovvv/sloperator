@@ -19,6 +19,8 @@ function defaultRoot(): string {
 const ROOT = process.env.ORCHESTRATOR_STATE_DIR ?? defaultRoot()
 const STATE = join(ROOT, 'state.json')
 const TRANSCRIPTS = join(ROOT, 'transcripts')
+/** Screenshots of regions the person asked about, read by the main session. */
+export const SHOTS = join(ROOT, 'shots')
 
 import { modelCatalog } from './models.ts'
 
