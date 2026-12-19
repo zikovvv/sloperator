@@ -122,7 +122,9 @@ PLIST
     git -C "$PROD" merge-base --is-ancestor "$FROM" HEAD && { say "already has everything on $FROM"; exit 0; }
     # Nothing reaches the person unseen: the look check (docs/look-check.md) must have passed on this very commit, from a clean tree.
     WANT=$(git -C "$REPO" rev-parse "$FROM"); VERDICT="$REPO/web/look-results/verdict.json"
-    { [ -f "$VERDICT" ] && grep -q "\"commit\": \"$WANT\"" "$VERDICT" && grep -q '"clean": true' "$VERDICT" && grep -q '"pass": true' "$VERDICT"; } \
+    # LOOK_WAIVED="why": the person said to ship without it; the reason goes in the log.
+    [ -n "${LOOK_WAIVED:-}" ] && say "look check waived on ${WANT:0:7}: $LOOK_WAIVED"
+    [ -n "${LOOK_WAIVED:-}" ] || { [ -f "$VERDICT" ] && grep -q "\"commit\": \"$WANT\"" "$VERDICT" && grep -q '"clean": true' "$VERDICT" && grep -q '"pass": true' "$VERDICT"; } \
       || die "no passing look check on ${WANT:0:7}: run 'npm run look' in web/ on that commit, fix what it fails (docs/look-check.md)"
     # A change of how it is built or run needs the whole job anew; one the server loads restarts the server. Both end running turns.
     ANEW=$(echo "$CHANGED" | grep -E '^web/(package|vite\.config|scripts/prod|tailwind|postcss)' || true)

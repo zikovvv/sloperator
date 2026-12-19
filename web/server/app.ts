@@ -491,6 +491,7 @@ export async function startServer(options: ServerOptions) {
         pushState()
         if (event.summary) append(session.id, { role: 'info', text: event.summary })
         const turn = running.get(session.id)   // none when the session was deleted while its last line was on the way
+        spaces.turnEnded(session.id, session.engine)
         const answered = turn && spaces.answeredBy(session.id, turn.startedAt)
         notices.raise({ ...(answered ? { artifactID: answered } : {}),
           kind: turn && Date.now() - turn.startedAt >= LONG_TURN_MS ? 'long' : 'answer', title: `${session.title} finished`, sessionID: session.id,
@@ -600,7 +601,7 @@ export async function startServer(options: ServerOptions) {
     }
     const token = crypto.randomUUID()
     const newID = crypto.randomUUID()
-    const child = spawnAgent(executable, claudeArgs(session, session.claudeSessionID ?? null, newID, `http://127.0.0.1:${PORT}/mcp/${token}`, appendedPrompt(session)), worktree.path, 'open')
+    const child = spawnAgent(executable, claudeArgs(session, session.claudeSessionID ?? null, newID, `http://127.0.0.1:${PORT}/mcp/${token}`, appendedPrompt(session), `http://127.0.0.1:${PORT}/api/session/${session.id}/stop-check`), worktree.path, 'open')
     child.on('error', (error) => {
       append(session.id, { role: 'error', text: `Could not start claude: ${error.message}`, canRetry: true })
     })

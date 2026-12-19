@@ -1,7 +1,12 @@
 import type { Artifact } from './spaces.ts'
 
 /** Windows, not sessions: an ask becomes an HTML window that the workspace's main session edits in place. */
-export interface Ask { at: number; text: string; /** What the person selected and asked about. */ quote?: string }
+export interface Ask {
+  at: number; text: string; /** What the person selected and asked about. */ quote?: string
+  /** The session it was given to. */ sessionID?: string
+  /** Not yet answered in a window; false once it is. Unset on asks from before T51, read off the versions. */ open?: boolean
+  /** Waiting for the ask before it in the same window: given to the session only once that one is answered. */ queued?: boolean
+}
 export interface AnswerVersion { at: number; content: string }
 
 export const VERSIONS_KEPT = 50
@@ -21,7 +26,13 @@ export function answeredBy(artifact: Pick<Artifact, 'asks' | 'versions'>): Array
 
 /** Asked after its last version: the main session or a worker is on it. */
 type Waiting = Pick<Artifact, 'asks' | 'versions' | 'failed'>
-const askedSince = (artifact: Waiting) => { const at = artifact.asks?.at(-1)?.at ?? 0; return at > (artifact.versions?.at(-1)?.at ?? 0) ? at : null }
+const askedSince = (artifact: Waiting) => {
+  if (artifact.asks?.some((ask) => ask.open !== undefined)) return artifact.asks.find((ask) => ask.open)?.at ?? null
+  const at = artifact.asks?.at(-1)?.at ?? 0
+  return at > (artifact.versions?.at(-1)?.at ?? 0) ? at : null
+}
+/** The ask its session is on now: the oldest open one that was given to it. */
+export const currentAsk = (artifact: Pick<Artifact, 'asks'>) => artifact.asks?.find((ask) => ask.open && !ask.queued)
 /** Why the last ask got no answer: its turn failed after it was asked. */
 export const failure = (artifact: Waiting): string | null => {
   const since = askedSince(artifact)

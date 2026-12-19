@@ -58,8 +58,10 @@ export const VISUAL_ANSWERS_PROMPT =
   + 'moving to where a value goes), and '
   + 'keep your chat reply to a two-line summary that says the presentations are on the map.'
 
-export function claudeArgs(session: Session, resumeID: string | null, newID: string, promptHost?: string, appendPrompt = '') {
+export function claudeArgs(session: Session, resumeID: string | null, newID: string, promptHost?: string, appendPrompt = '', stopCheck?: string) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
+  // A turn cannot end while an ask from a window is unanswered there: the app says so, and Claude carries on.
+  if (stopCheck) args.push('--settings', JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: `curl -s -m 10 '${stopCheck}' || echo '{}'`, timeout: 15 }] }] } }))
   if (appendPrompt) args.push('--append-system-prompt', appendPrompt)
   // The orchestrator's own tools reach every session. Both flags take lists, so an option must follow.
   if (promptHost) {

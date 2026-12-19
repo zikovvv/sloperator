@@ -8,7 +8,7 @@ import {
   type Artifact, type ArtifactRun, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
 } from '../shared/spaces.ts'
 import { numberOf } from '../shared/artifactView.ts'
-import { ANSWER_RULES, ROUTER_ONLY, WINDOWS_ONLY, answerRect, askMessage, askTitle, isAnswer, QUOTE_MAX, ROUTE_MAX, failure, thinking, withVersion, type Ask } from '../shared/answers.ts'
+import { ANSWER_RULES, ROUTER_ONLY, WINDOWS_ONLY, answerRect, askMessage, askTitle, currentAsk, isAnswer, QUOTE_MAX, ROUTE_MAX, failure, thinking, withVersion, type Ask } from '../shared/answers.ts'
 import { setBrief } from '../shared/brief.ts'
 import { isDue, runCommand } from './artifacts.ts'
 import type { AppState } from './state.ts'
@@ -79,6 +79,10 @@ export function workspacePrompt(state: AppState, session: Session): string {
 
 export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   const { state } = deps
+  // Asks left open by a turn that is gone (a restart, or from before asks were tracked) can never be answered: Retry.
+  for (const artifact of state.artifacts) {
+    if (isAnswer(artifact) && thinking(artifact)) Object.assign(artifact, { failed: { at: Date.now(), text: 'The turn it was asked in ended without an answer here. Retry asks again.' } })
+  }
   /** One run at a time per artifact; a second look waits for the run under way. */
   const inflight = new Map<string, Promise<void>>()
   /** When a watcher was last asked, per artifact, so one look does not ask twice. */
@@ -168,6 +172,65 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   }
   /** The answer window a finished turn wrote last, since it started: its notice points there. */
   const answeredBy = (sessionID: string, since: number) => latest(answersOf(sessionID).filter((entry) => (entry.versions?.at(-1)?.at ?? 0) >= since), (entry) => entry.versions!.at(-1)!.at)
+
+  /** Answered in a window (written, or a window made beside it): its ask closes and the next one in that window goes. */
+  function answerAsk(artifactID: string) {
+    const artifact = artifactOf(artifactID)
+    const current = artifact && currentAsk(artifact)
+    if (!artifact || !current) return
+    nudges.delete(`${artifact.id}:${current.at}`)
+    const asks = artifact.asks!.map((entry) => (entry === current ? { ...entry, open: false } : entry))
+    const waiting = asks.findIndex((entry) => entry.open && entry.queued)
+    if (waiting !== -1) asks[waiting] = { ...asks[waiting], queued: false, at: Date.now() }
+    const { failed: _failed, ...rest } = artifact
+    const next = { ...rest, asks }
+    artifactChanged(next)
+    if (waiting === -1) return
+    const ask = asks[waiting]
+    const sessionID = ask.sessionID ?? workspaceOf(artifact.workspaceID)?.managerID
+    if (sessionID) void deps.call('POST', `/api/session/${sessionID}/send`, { text: askMessage(next, ask.text, true, ask.quote) }).catch(deps.report)
+  }
+  /** Gives up on an ask: the window shows why, with Retry. */
+  function failAsk(artifact: Artifact, why: string) {
+    artifactChanged({ ...artifact, failed: { at: Date.now(), text: why } })
+  }
+  /** The asks a session was given and has not answered in a window yet. */
+  const unanswered = (sessionID: string) => state.artifacts.filter((artifact) => { const ask = currentAsk(artifact); return ask?.sessionID === sessionID && !failure(artifact) })
+  const blockReason = (artifacts: Artifact[]) => artifacts.map((artifact) => {
+    const ask = currentAsk(artifact)!
+    const quoted = ask.quote ? `\n> ${ask.quote.split('\n').join('\n> ')}\n` : ''
+    return `Ask ${artifact.asks!.indexOf(ask) + 1} on window "${artifact.title}" (artifact ${artifact.id}) is not answered. Answer in a window: update this one with update_artifact, or create a new one with add_artifact beside ${artifact.id}; the person never reads your transcript.${quoted}\nThe ask: ${ask.text}`
+  }).join('\n\n')
+  const nudges = new Map<string, number>()
+  /** How often a turn may end with an ask still open before it is given up on. */
+  const NUDGE_MAX = { claude: 6, codex: 3 }
+  /** Counts one more turn end for each open ask; those past the cap fail. What is left is still to answer. */
+  function stillOpen(sessionID: string, cap: number): Artifact[] {
+    return unanswered(sessionID).filter((artifact) => {
+      const key = `${artifact.id}:${currentAsk(artifact)!.at}`
+      const count = (nudges.get(key) ?? 0) + 1
+      nudges.set(key, count)
+      if (count <= cap) return true
+      failAsk(artifact, 'Its session ended its turn without answering in this window. Retry asks again.')
+      return false
+    })
+  }
+
+  // Claude's Stop hook: the turn cannot end while an ask it was given has no answer in a window.
+  app.get('/api/session/:id/stop-check', (request, response) => {
+    const open = stillOpen(request.params.id, NUDGE_MAX.claude)
+    response.json(open.length ? { decision: 'block', reason: blockReason(open) } : {})
+  })
+
+  /** A turn ended: Codex, which has no hooks, is told again; whatever Claude left open fails. */
+  function turnEnded(sessionID: string, engine: string) {
+    if (engine === 'codex') {
+      const open = stillOpen(sessionID, NUDGE_MAX.codex)
+      if (open.length) setTimeout(() => void deps.call('POST', `/api/session/${sessionID}/send`, { text: blockReason(open) }).catch(deps.report), 300)
+      return
+    }
+    for (const artifact of unanswered(sessionID)) if (Date.now() - currentAsk(artifact)!.at > 2000) failAsk(artifact, 'Its session ended its turn without answering in this window. Retry asks again.')
+  }
 
   function artifactChanged(artifact: Artifact, ran = false) {
     state.artifacts = state.artifacts.map((entry) => (entry.id === artifact.id ? artifact : entry))
@@ -430,20 +493,24 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     const at = Date.now()
     // Retried: the last ask again, as if asked now, for a turn that failed. Re-routed: the same, answered another way.
     const reroute = typeof request.body.reroute === 'string' ? text(request.body.reroute).slice(0, ROUTE_MAX) : ''
-    const again = request.body.retry === true || reroute ? asked?.asks?.at(-1) : undefined
+    const again = request.body.retry === true || reroute ? (asked?.asks?.find((entry) => entry.open) ?? asked?.asks?.at(-1)) : undefined
     const said = again?.text ?? text(request.body.text)
     if (!said) return fail(response, 400, 'Ask something.')
     const quote = again ? again.quote ?? '' : text(request.body.quote).slice(0, QUOTE_MAX)
-    const ask: Ask = { at, text: said, ...(quote ? { quote } : {}) }
+    // One ask at a time per window: a later one waits until the one before it is answered in a window.
+    const waits = !!asked && !again && !!currentAsk(asked) && !failure(asked)
+    const ask: Ask = { at, text: said, ...(quote ? { quote } : {}), open: true, ...(waits ? { queued: true } : {}) }
     let artifact: Artifact
     if (again) {
       const { failed: _failed, ...rest } = asked!
-      artifact = { ...rest, asks: [...asked!.asks!.slice(0, -1), ask] }
+      artifact = { ...rest, asks: asked!.asks!.map((entry) => (entry === again ? ask : entry)) }
       artifactChanged(artifact)
     } else if (asked) {
       // A page written before anyone asked in it keeps that page as its first version.
       const first = !asked.asks?.length && asked.content ? { versions: [{ at: asked.updatedAt, content: asked.content }] } : {}
-      artifact = { ...asked, ...first, asks: [...(asked.asks ?? []), ask], route: 'edited in place' }
+      // Asked again after a failure: what failed is let go, the new ask goes now.
+      const before = failure(asked) ? (asked.asks ?? []).map((entry) => (entry.open ? { ...entry, open: false, queued: false } : entry)) : asked.asks ?? []
+      artifact = { ...asked, ...first, asks: [...before, ask], route: 'edited in place' }
       artifactChanged(artifact)
     } else {
       artifact = {
@@ -457,6 +524,9 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     }
     // The main session routes and stays where it is: made here, it gets no window.
     const { session } = await managerOf(workspaceOf(workspace.id)!, false)
+    ask.sessionID = session.id
+    deps.save()
+    if (waits) return response.json({ artifact, sessionID: session.id })
     const told = askMessage(artifact, said, !!asked && (!again || asked.asks!.length > 1), quote)
     await deps.call('POST', `/api/session/${session.id}/send`, { text: reroute ? `${told}\n\n(Re-routed by the person: answer it as "${reroute}" instead of "${asked!.route ?? 'new window'}", and set the route to match.)` : told })
     response.json({ artifact, sessionID: session.id })
@@ -589,6 +659,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
         ? placeWindow(workspace, near.screen.id, { id: crypto.randomUUID(), kind: 'artifact', ref: artifact.id }, besideRect(near.window, WINDOWS.artifact.size))
         : placeOn(workspace, request.body.screenID, 'artifact', artifact.id))
       deps.broadcast({ type: 'artifact', artifact })
+      if (near) answerAsk(request.body.besideID)
       response.json({ artifact, workspace: next })
     } catch (error) {
       fail(response, 400, (error as Error).message)
@@ -627,7 +698,8 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
       const at = Date.now()
       const next = { ...artifact, ...fields, ...withVersion(artifact, fields.content, at), ...(rerun ? { last: null, history: [] } : {}), updatedAt: at }
       artifactChanged(next)
-      response.json({ artifact: next })
+      if (fields.content !== undefined) answerAsk(next.id)
+      response.json({ artifact: artifactOf(next.id) ?? next })
     } catch (error) {
       fail(response, 400, (error as Error).message)
     }
@@ -671,5 +743,5 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     commit({ ...workspace, title: session.title })
   }
 
-  return { settle, vacated, titled, failedTurn, answeredBy, lookingAt: (workspaceID: string) => looking.get(workspaceID) ?? null, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }
+  return { settle, vacated, titled, failedTurn, answeredBy, turnEnded, lookingAt: (workspaceID: string) => looking.get(workspaceID) ?? null, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }
 }
