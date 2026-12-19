@@ -11,7 +11,9 @@ const DESIGN = `How Sloperator's Spaces must look (the design page and the task 
 - Changes: new text tinted green; removed text only as ONE small closed "N lines removed" block on top. Never stacks of red or pink cards.
 - A failed turn says why in red with Retry. Nothing stays on "thinking" forever.
 - Readable contrast everywhere, nothing clipped or overflowing, no blank or white areas, no overlapping controls.
-- A long page scrolls inside its window: text continuing below the window's ask field is normal, not clipping.`
+- A long page scrolls inside its window: text continuing below the window's ask field is normal, not clipping.
+- A page may colour its own words (a red "bad" column beside a green "good" one): only a green-tinted background or bar marks new text, and only the fold marks removals.
+- Windows are on a desktop: a newer window may sit over part of an older one's page, so long as no title bar or button row is covered; a quote box may cover the content below the paragraph it quotes.`
 
 const dir = resolve(process.argv[2])
 const flowFailed = process.argv[3] !== undefined && process.argv[3] !== '0'
