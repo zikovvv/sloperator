@@ -8,7 +8,7 @@ import {
   type Artifact, type ArtifactRun, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
 } from '../shared/spaces.ts'
 import { numberOf } from '../shared/artifactView.ts'
-import { ANSWER_RULES, ROUTER_ONLY, WINDOWS_ONLY, answerRect, askMessage, askTitle, isAnswer, QUOTE_MAX, ROUTE_MAX, thinking, withVersion, type Ask } from '../shared/answers.ts'
+import { ANSWER_RULES, ROUTER_ONLY, WINDOWS_ONLY, answerRect, askMessage, askTitle, isAnswer, QUOTE_MAX, ROUTE_MAX, failure, thinking, withVersion, type Ask } from '../shared/answers.ts'
 import { setBrief } from '../shared/brief.ts'
 import { isDue, runCommand } from './artifacts.ts'
 import type { AppState } from './state.ts'
@@ -151,14 +151,23 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   let saving: NodeJS.Timeout | null = null
   const saveSoon = () => { saving ??= setTimeout(() => { saving = null; deps.save() }, 2000) }
   /** A main session's turn failed: the answer windows it was writing say so, with a way to ask again. */
-  /** Puts a failed turn on the answer windows waiting for it; says which, the latest asked first, so the notice points there. */
-  function failedTurn(sessionID: string, why: string): string[] {
-    const failed = { at: Date.now(), text: why.split('\n')[0].slice(0, 300) }
+  const answersOf = (sessionID: string) => {
     const managed = new Set(state.workspaces.filter((workspace) => workspace.managerID === sessionID).map((workspace) => workspace.id))
-    const waiting = state.artifacts.filter((artifact) => managed.has(artifact.workspaceID) && isAnswer(artifact) && thinking(artifact))
-    for (const artifact of waiting) artifactChanged({ ...artifact, failed })
-    return waiting.sort((a, b) => b.asks!.at(-1)!.at - a.asks!.at(-1)!.at).map((artifact) => artifact.id)   // the latest ask first
+    return state.artifacts.filter((artifact) => managed.has(artifact.workspaceID) && isAnswer(artifact) && artifact.asks?.length)
   }
+  const latest = (artifacts: Artifact[], at: (artifact: Artifact) => number) => [...artifacts].sort((a, b) => at(b) - at(a))[0]?.id
+
+  /** Puts a failed turn on the answer windows waiting for it; says which shows it (the latest asked), so the notice points there. */
+  function failedTurn(sessionID: string, why: string): string | undefined {
+    const failed = { at: Date.now(), text: why.split('\n')[0].slice(0, 300) }
+    const answers = answersOf(sessionID)
+    const waiting = answers.filter((entry) => thinking(entry))
+    for (const artifact of waiting) artifactChanged({ ...artifact, failed })
+    const now = answersOf(sessionID)
+    return latest(now.filter((entry) => failure(entry)), (entry) => entry.asks!.at(-1)!.at)
+  }
+  /** The answer window a finished turn wrote last, since it started: its notice points there. */
+  const answeredBy = (sessionID: string, since: number) => latest(answersOf(sessionID).filter((entry) => (entry.versions?.at(-1)?.at ?? 0) >= since), (entry) => entry.versions!.at(-1)!.at)
 
   function artifactChanged(artifact: Artifact, ran = false) {
     state.artifacts = state.artifacts.map((entry) => (entry.id === artifact.id ? artifact : entry))
@@ -662,5 +671,5 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     commit({ ...workspace, title: session.title })
   }
 
-  return { settle, vacated, titled, failedTurn, lookingAt: (workspaceID: string) => looking.get(workspaceID) ?? null, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }
+  return { settle, vacated, titled, failedTurn, answeredBy, lookingAt: (workspaceID: string) => looking.get(workspaceID) ?? null, boardText: (workspace: Workspace) => boardText(workspace, (id) => state.sessions.find((session) => session.id === id)?.title) }
 }

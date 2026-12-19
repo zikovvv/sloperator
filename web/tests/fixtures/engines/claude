@@ -50,6 +50,8 @@ turn() {
     background=1
   fi
   if [[ "$prompt" == *"SLOW"* ]]; then sleep 30; fi
+  # PAUSE: a short turn, long enough for something to be written while it runs.
+  if [[ "$prompt" == *"PAUSE"* ]]; then sleep 1.5; fi
   # NOCONV: the session Claude Code was asked to resume is gone.
   if [[ "$prompt" == *"NOCONV"* ]]; then
     echo '{"type":"result","is_error":true,"subtype":"error_during_execution","errors":["No conversation found with session ID: fake"]}'

@@ -131,6 +131,15 @@ describe('asking from the screen', () => {
     expect((await spaces(workspace.projectID)).workspaces[0].screens[0].windows.some((window) => window.ref === elsewhere.id)).toBe(true)
   })
 
+  it('a finished turn\'s notice points at the answer window it wrote, so no toast covers that window', async () => {
+    const asked = (await json(await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'PAUSE then answer' }))).artifact as Artifact
+    await run('update_artifact', { artifact: asked.id, content: '<p>Answered.</p>' })
+    const notice = await until(async () => (await json(await h.get('/api/notices'))).notices.findLast((entry: { title: string; at: number }) => entry.title.endsWith('finished') && entry.at > asked.asks![0].at),
+      (found) => !!found, 'the finished notice')
+    const window = (await spaces(workspace.projectID)).workspaces[0].screens.flatMap((screen) => screen.windows.map((entry) => ({ ...entry, screenID: screen.id }))).find((entry) => entry.ref === asked.id)!
+    expect(notice.where).toMatchObject({ screenID: window.screenID, windowID: window.id })
+  })
+
   it('says so in the window when the main session\'s turn fails, and asks again on Retry', async () => {
     const asked = (await json(await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'FAIL on purpose', quote: 'the pods' }))).artifact as Artifact
     const failed = await until(() => artifactNow(asked.id), (artifact) => !!artifact.failed, 'the failure')
@@ -159,6 +168,11 @@ describe('asking from the screen', () => {
     // A retried ask that was the second in its window is worded as an edit.
     await h.post(`/api/workspace/${workspace.id}/answer`, { text: 'FAIL again', artifactID: asked.id })
     await until(() => artifactNow(asked.id), (artifact) => (artifact.failed?.at ?? 0) > artifact.asks!.at(-1)!.at, 'the failure')
+    // Every notice of these failures, a second one for a window already failed too, points at that window.
+    const shown = (await spaces(workspace.projectID)).workspaces[0].screens.flatMap((screen) => screen.windows).find((entry) => entry.ref === asked.id)!
+    const errors = (await json(await h.get('/api/notices'))).notices.filter((entry: { kind: string; at: number }) => entry.kind === 'error' && entry.at >= asked.asks![0].at)
+    expect(errors.length).toBeGreaterThan(1)
+    expect(errors.map((entry: { where: { windowID: string } }) => entry.where.windowID)).toEqual(errors.map(() => shown.id))
     await h.post(`/api/workspace/${workspace.id}/answer`, { retry: true, artifactID: asked.id })
     expect((await transcript(workspace.managerID!)).filter((item) => item.text.startsWith('FAIL again') && item.text.includes('a later ask there'))).toHaveLength(2)
     // A window that failed before is left as it was when another turn fails.

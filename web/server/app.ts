@@ -491,7 +491,8 @@ export async function startServer(options: ServerOptions) {
         pushState()
         if (event.summary) append(session.id, { role: 'info', text: event.summary })
         const turn = running.get(session.id)   // none when the session was deleted while its last line was on the way
-        notices.raise({
+        const answered = turn && spaces.answeredBy(session.id, turn.startedAt)
+        notices.raise({ ...(answered ? { artifactID: answered } : {}),
           kind: turn && Date.now() - turn.startedAt >= LONG_TURN_MS ? 'long' : 'answer', title: `${session.title} finished`, sessionID: session.id,
           body: itemsOf(session.id).findLast((item) => item.role === 'assistant' && (!turn || item.timestamp >= turn.startedAt))?.text ?? event.summary ?? 'The turn finished.',
         })
@@ -502,7 +503,7 @@ export async function startServer(options: ServerOptions) {
         running.get(session.id)!.reported = true   // every engine's failure comes inside a turn
         append(session.id, { role: 'error', text: event.message, engine: session.engine, canRetry: true })
         // Raised where the failure shows: on the answer window waiting for it, which has no toast over it while in view.
-        const [shownOn] = spaces.failedTurn(session.id, event.message)
+        const shownOn = spaces.failedTurn(session.id, event.message)
         notices.raise({ kind: 'error', title: `${session.title} failed`, body: event.message.split('\n')[0], sessionID: session.id, ...(shownOn ? { artifactID: shownOn } : {}) })
         if (/no conversation found/i.test(event.message)) {
           if (session.engine === 'claude') session.claudeSessionID = null
@@ -568,7 +569,7 @@ export async function startServer(options: ServerOptions) {
         text: `Process exited with status ${code}${detail ? `\n${detail}` : ''}`,
         canRetry: true,
       })
-      const [shownOn] = spaces.failedTurn(sessionID, `Its process exited with status ${code}.`)
+      const shownOn = spaces.failedTurn(sessionID, `Its process exited with status ${code}.`)
       notices.raise({ kind: 'error', title: `${session.title} failed`, body: `Its process exited with status ${code}.`, sessionID, ...(shownOn ? { artifactID: shownOn } : {}) })
     }
     const [start, end] = await Promise.all([turn.before, snapshotTree(worktree.path)])
