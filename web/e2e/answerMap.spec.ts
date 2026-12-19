@@ -110,4 +110,9 @@ test('an answer window fits itself to each new page, only growing, until the per
   await expect(page.getByTestId('answer-window').frameLocator('iframe').locator('p').nth(20)).toBeAttached()
   await page.waitForTimeout(800)
   expect(Math.abs(await height() - left)).toBeLessThan(2)
+  // New text stays marked green even where the page gives the block a background of its own.
+  await call(page, 'PATCH', `/api/artifact/${id}`, { content: `<style>.rule{background:#333}</style><p>4</p><p class="rule">A rule of its own.</p>${filler(1, 20)}` })
+  const rule = page.getByTestId('answer-window').frameLocator('iframe').locator('p.rule')
+  await expect(rule).toHaveClass(/sl-new/)
+  expect(await rule.evaluate((element) => getComputedStyle(element).boxShadow)).toContain('inset')
 })
