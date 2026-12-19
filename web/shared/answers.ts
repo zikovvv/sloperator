@@ -48,9 +48,9 @@ export function answerRect(x: unknown, y: unknown): { x: number; y: number; w: n
 }
 
 /** Grown to fit its answer: as tall as the page, up to most of the screen, wide enough for it, and moved in to stay on screen. */
-export function grownRect(rect: { x: number; y: number; h: number }, page: { w: number; h: number }, stage: { w: number; h: number }) {
+export function grownRect(rect: { x: number; y: number; w: number; h: number }, page: { w: number; h: number }, stage: { w: number; h: number }) {
   const round = (value: number) => Math.round(value * 10) / 10
-  const w = round(Math.min(70, Math.max(40, ((page.w + 40) / stage.w) * 100)))
+  const w = round(Math.min(70, Math.max(40, rect.w, ((page.w + 40) / stage.w) * 100)))
   const h = round(Math.min(80, Math.max(rect.h, ((page.h + 90) / stage.h) * 100)))
   return { x: Math.min(rect.x, 100 - w), y: Math.min(rect.y, 100 - h), w, h }
 }

@@ -10,9 +10,9 @@ describe('answer windows, the pure parts', () => {
     expect(answerRect(10, 20)).toEqual({ x: 10, y: 20, w: 26, h: 16 })
     expect(answerRect(95, -5)).toEqual({ x: 74, y: 0, w: 26, h: 16 })
     // Grown to its answer: as tall as the page and wide enough, at most most of the screen, moved in to stay on it.
-    expect(grownRect({ x: 10, y: 20, h: 16 }, { w: 300, h: 400 }, { w: 1000, h: 1000 })).toEqual({ x: 10, y: 20, w: 40, h: 49 })
-    expect(grownRect({ x: 70, y: 70, h: 16 }, { w: 900, h: 2000 }, { w: 1000, h: 1000 })).toEqual({ x: 30, y: 20, w: 70, h: 80 })
-    expect(grownRect({ x: 0, y: 0, h: 30 }, { w: 10, h: 10 }, { w: 1000, h: 1000 })).toEqual({ x: 0, y: 0, w: 40, h: 30 })
+    expect(grownRect({ x: 10, y: 20, w: 26, h: 16 }, { w: 300, h: 400 }, { w: 1000, h: 1000 })).toEqual({ x: 10, y: 20, w: 40, h: 49 })
+    expect(grownRect({ x: 70, y: 70, w: 26, h: 16 }, { w: 900, h: 2000 }, { w: 1000, h: 1000 })).toEqual({ x: 30, y: 20, w: 70, h: 80 })
+    expect(grownRect({ x: 0, y: 0, w: 55, h: 30 }, { w: 10, h: 10 }, { w: 1000, h: 1000 })).toEqual({ x: 0, y: 0, w: 55, h: 30 })
     expect(answerRect(undefined, 3)).toBeUndefined()
     expect(answerRect(Number.NaN, 3)).toBeUndefined()
     expect(askMessage({ id: 'a1', title: 'Lag' }, 'why?', false)).toMatch(/^why\?\n\n\(Asked in answer window a1 "Lag": a new window\./)

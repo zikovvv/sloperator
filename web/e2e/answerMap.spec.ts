@@ -80,3 +80,34 @@ test('a right-click in an answer opens our menu, never the browser\'s; Ask about
   await page.getByRole('menuitem', { name: 'Ask about this' }).click()
   await expect(window.getByTestId('quote-box')).toContainText('The switcher reloads state.')
 })
+
+test('an answer window fits itself to each new page, only growing, until the person resizes it', async ({ page }) => {
+  await open(page)
+  await call(page, 'PUT', '/api/settings', { spacesMode: true })
+  await page.reload()
+  const main = await mainOf(page)
+  const id = (await call(page, 'POST', `/api/workspace/${main.id}/answer`, { text: 'Two plus two?', screenID: main.screens[0].id, x: 10, y: 5 }) as any).artifact.id
+  const frame = page.locator('.spaces-window').filter({ has: page.getByTestId('answer-window') })
+  const height = async () => (await frame.boundingBox())!.height
+  const settled = async () => { let last = -1; await expect.poll(async () => { const now = await height(); const same = now === last; last = now; return same }, { intervals: [300] }).toBe(true); return last }
+  await call(page, 'PATCH', `/api/artifact/${id}`, { content: '<p>4</p>' })
+  await expect(page.getByTestId('answer-window').frameLocator('iframe').locator('p')).toHaveText('4')
+  await expect.poll(height).toBeGreaterThan(100)
+  const first = await settled()
+  await call(page, 'PATCH', `/api/artifact/${id}`, { content: `<p>4</p>${filler(1, 8)}` })
+  await expect.poll(height).toBeGreaterThan(first + 80)
+  const grown = await settled()
+  // Pulled smaller by hand, it stays as it was left.
+  const grip = frame.getByLabel('Resize from the bottom', { exact: true })
+  const at = (await grip.boundingBox())!
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(at.x + at.width / 2, at.y - 120, { steps: 6 })
+  await page.mouse.up()
+  await expect.poll(height).toBeLessThan(grown - 60)
+  const left = await height()
+  await call(page, 'PATCH', `/api/artifact/${id}`, { content: `<p>4</p>${filler(1, 20)}` })
+  await expect(page.getByTestId('answer-window').frameLocator('iframe').locator('p').nth(20)).toBeAttached()
+  await page.waitForTimeout(800)
+  expect(Math.abs(await height() - left)).toBeLessThan(2)
+})

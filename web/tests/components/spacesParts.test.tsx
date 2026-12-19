@@ -446,7 +446,7 @@ describe('a window frame', () => {
   it('moves by its title bar and sizes by its corner as the pointer goes, saved once where it is let go', async () => {
     mockAPI()
     vi.doMock('../../src/store.ts', () => ({ loadTranscript: async () => [] }))
-    const { WindowFrame } = await import('../../src/components/spaces/WindowFrame.tsx')
+    const { sizedByHand, WindowFrame } = await import('../../src/components/spaces/WindowFrame.tsx')
     const answers: Array<(saved: boolean) => void> = []
     const onPlace = vi.fn((_rect: unknown) => new Promise<boolean>((resolve) => answers.push(resolve)))
     const answer = (index: number, saved: boolean) => act(async () => { answers[index](saved) })
@@ -562,6 +562,11 @@ describe('a window frame', () => {
     handlers.onPlace.mockClear()
     pull('top', 1, 1)
     expect(handlers.onPlace).not.toHaveBeenCalled()
+    // Resized by hand, it is remembered as sized: an answer window stops fitting itself to its page.
+    expect(sizedByHand(win.id)).toBe(true)   // by the corner above
+    expect(sizedByHand('other')).toBe(false)
+    pull('left', 40, 0)
+    expect(JSON.parse(localStorage.getItem('orchestrator.sizedByHand')!)).toEqual([win.id])
     // The bar's buttons do not start a drag; the menu sends the window to another screen.
     fireEvent.pointerDown(screen.getByLabelText('Close Usage'), { button: 0 })
     fireEvent.click(screen.getByLabelText('Close Usage'))

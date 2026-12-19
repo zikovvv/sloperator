@@ -496,11 +496,12 @@ describe('Spaces', () => {
     const asked = artifact('q1', { command: null, view: 'html', asks: [{ at: 1, text: 'why?' }], versions: [{ at: 2, content: '<p>Because.</p>' }], route: 'new window' })
     const small = { ...asked, id: 'q2' }
     const withAnswer = workspaceOf({ screens: [{ id: 'sc1', title: 'Screen 1', windows: [{ ...win('qw', 'artifact', 'q1'), w: 20 }, { ...win('qs', 'artifact', 'q2'), x: 50, y: 10, w: 26, h: 16 }] }] })
+    localStorage.setItem('orchestrator.sizedByHand', JSON.stringify(['qw']))
     const { calls } = await mount({}, { spaces: async () => ({ workspaces: [withAnswer, second], artifacts: [asked, small] }), answer: async () => ({}) })
     const stage = screen.getByTestId('screen')
     stage.getBoundingClientRect = () => ({ width: 1000, height: 1000, left: 0, top: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) })
     expect(screen.getAllByTestId('answer-window')[0].textContent).toContain('new window')
-    // Still as small as its ask, its first page grows it to fit; one already grown stays as it is.
+    // Each page grows it to fit; one the person resized stays as they left it.
     const [tall, small_] = [...document.querySelectorAll('iframe')].map((frame) => frame.contentWindow)
     act(() => { window.dispatchEvent(new MessageEvent('message', { data: { sloperator: 'size', w: 300, h: 400 }, source: tall as Window })) })
     act(() => { window.dispatchEvent(new MessageEvent('message', { data: { sloperator: 'size', w: 300, h: 400 }, source: small_ as Window })) })

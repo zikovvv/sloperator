@@ -25,6 +25,11 @@ const DROP_HELD_MS = 1500
  * on screen as the pointer does and is saved once, where it is let go; it stays there until the server's
  * word on it arrives, however late, or goes back if it could not be saved.
  */
+const SIZED_KEY = 'orchestrator.sizedByHand'
+/** Windows the person resized: an answer window stops fitting itself to its page once they have. */
+export const sizedByHand = (id: string): boolean => (JSON.parse(localStorage.getItem(SIZED_KEY) ?? '[]') as string[]).includes(id)
+const markSized = (id: string) => { if (!sizedByHand(id)) localStorage.setItem(SIZED_KEY, JSON.stringify([...JSON.parse(localStorage.getItem(SIZED_KEY) ?? '[]') as string[], id].slice(-200))) }
+
 export function WindowFrame({ window, title, kind, status = 'idle', quoteTarget, top, z, spread, shift, screens, currentScreen, children, onPlace, onCarry, onGiveUp, onFill, onRaise, onClose, onSend }: {
   window: SpaceWindow
   title: string
@@ -113,6 +118,7 @@ export function WindowFrame({ window, title, kind, status = 'idle', quoteTarget,
     drag.current = null
     if (!live) return
     if (!state?.moved) { if (same(live, window)) setLive(null); return }
+    if (state.mode !== 'move') markSized(window.id)
     const mine = ++drop.current
     const before = latest.current
     overdue.current = false
