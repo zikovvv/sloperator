@@ -18,7 +18,9 @@ export const ANSWER_SIZE = { w: 26, h: 16 }
 
 export const isAnswer = (artifact: Pick<Artifact, 'asks'>) => (artifact.asks?.length ?? 0) > 0
 /** Shown as an answer window, with its ask box: asked in, or a page a session wrote (not a command's output). */
-export const asksHere = (artifact: Pick<Artifact, 'asks' | 'view' | 'command'>) => isAnswer(artifact) || (artifact.view === 'html' && !artifact.command)
+export const asksHere = (artifact: Pick<Artifact, 'asks' | 'view' | 'command'>) => artifact.view === 'html' ? isAnswer(artifact) || !artifact.command : isAnswer(artifact) && !ASKS_UNDER.includes(artifact.view)
+/** Shown as they are, with an ask box under them, when asked in. */
+export const ASKS_UNDER: Artifact['view'][] = ['markdown', 'table', 'chart', 'number', 'text', 'auto']
 /** The version that answered each ask: the first page written after it, or null while it waits. */
 export function answeredBy(artifact: Pick<Artifact, 'asks' | 'versions'>): Array<number | null> {
   const versions = artifact.versions ?? []

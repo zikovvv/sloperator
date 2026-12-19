@@ -570,6 +570,8 @@ em[data-status] { color: var(--status); }
 .region-mark { @apply absolute rounded-sm border-2 border-accent; background: rgb(var(--accent) / .08); box-shadow: 0 0 0 9999px rgb(0 0 0 / .25); }
 .region-hint { @apply pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 rounded-full bg-ink-900/90 px-3 py-1 text-[12px] text-ink-100; }
 .ask-shot { @apply mb-1.5 max-h-40 w-full rounded border border-lift/10 object-contain; }
+.ask-strip { @apply flex shrink-0 flex-col border-t border-lift/10 p-1.5; }
+.ask-strip .answer-field { @apply m-0 w-auto self-stretch; }
 .worker-decision { @apply mx-2 mb-2 max-h-[60%] overflow-auto; }
 .worker-head { @apply flex items-center gap-2 px-2.5 pt-2; }
 .worker-status { @apply rounded-full border border-lift/10 px-2 py-0.5 text-[11px] text-ink-300; }

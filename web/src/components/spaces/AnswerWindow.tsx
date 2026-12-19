@@ -355,3 +355,18 @@ export function AnswerWindow({ artifact: given, onArchive, onGrow, onOpen, unsiz
       })()}
     </div>)
 }
+
+/** Under a markdown, table or chart window: ask about it there; the answer comes in this window or one beside it. */
+export function AskStrip({ artifact }: { artifact: Artifact }) {
+  const failed = failure(artifact)
+  return (
+    <div className="ask-strip" data-testid="ask-strip">
+      {thinking(artifact) && <p className="answer-thinking" role="status">Thinking…</p>}
+      {failed && (
+        <div className="answer-failed" role="alert">
+          <span className="min-w-0 flex-1">{failed}</span>
+          <button className="chip-button" title="Ask the last ask again" onClick={() => void api.answer(artifact.workspaceID, { retry: true, artifactID: artifact.id }).catch(reportError)}>Retry</button>
+        </div>)}
+      <AskField placeholder="Ask about this… Enter sends" onSend={(text) => api.answer(artifact.workspaceID, { text, artifactID: artifact.id })} />
+    </div>)
+}

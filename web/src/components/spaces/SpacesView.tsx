@@ -16,7 +16,7 @@ import { endWalk, left, leftAt, stepBack, visited } from '../../lib/visits.ts'
 import { BriefCard } from './Brief.tsx'
 import { SessionsPanel } from './SessionsPanel.tsx'
 import { Tickets, WorkerWindow } from './WorkerWindow.tsx'
-import { AnswerWindow, AskBox, AskField, QUOTE_TYPE } from './AnswerWindow.tsx'
+import { AnswerWindow, AskBox, AskField, AskStrip, QUOTE_TYPE } from './AnswerWindow.tsx'
 import { regionShot } from '../../lib/shot.ts'
 import { ANSWER_SIZE, asksHere, grownRect } from '../../../shared/answers.ts'
 import { readStored, writeStored } from '../../lib/resizable.ts'
@@ -518,7 +518,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
           }
           return <AnswerWindow artifact={artifact} onArchive={() => void op({ op: 'close_window', id: window.id })} onGrow={sizedByHand(window.id) || window.full ? undefined : grow} unsized={window.w <= ANSWER_SIZE.w && window.h <= ANSWER_SIZE.h} onOpen={openArtifact} />
         }
-        return artifact ? <ArtifactPane artifact={artifact} looking={!fullSessionID} onEdit={() => setDialog({ artifact })} onQuote={(at) => setQuoting({ artifact, ...at })} /> : <Gone what="This artifact" />
+        return artifact ? <div className="flex h-full min-h-0 flex-col"><div className="min-h-0 flex-1"><ArtifactPane artifact={artifact} looking={!fullSessionID} onEdit={() => setDialog({ artifact })} onQuote={(at) => setQuoting({ artifact, ...at })} /></div><AskStrip artifact={artifact} /></div> : <Gone what="This artifact" />
       }
       case 'board': return <BoardView workspace={workspace!} sessions={sessions} running={running} onShowSession={(id) => place('session', id)} onStartSession={(card) => setStarting({ card })} />
       case 'terminal': {
