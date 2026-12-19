@@ -98,7 +98,8 @@ test('the person\'s flows, as they look', async ({ page }) => {
   await page.keyboard.press('Escape')
   await shot(page, 'theme-light', 'The app AND the answer page both in a light paper theme: dark text on light backgrounds, good contrast, no dark panels left inside the answer.')
   await page.getByRole('button', { name: 'Settings' }).first().click()
-  await scheme().getByRole('button').nth(was).click()
+  // None pressed means the default, Warm dark: nth(-1) would pick the last one, a light theme.
+  await (was < 0 ? scheme().getByRole('button', { name: 'Warm dark' }) : scheme().getByRole('button').nth(was)).click()
   await page.keyboard.press('Escape')
 
   const main = await workspace(page)
