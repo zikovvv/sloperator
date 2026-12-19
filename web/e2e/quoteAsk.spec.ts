@@ -77,3 +77,25 @@ test('select words in an answer to ask about them, queue an ask, read the asks b
   expect(body.artifactID).toBeUndefined()
   await expect(answers(page)).toHaveCount(2)
 })
+
+test('the quote box opens below the whole paragraph, never over the words after the selection', async ({ page }) => {
+  await open(page)
+  await call(page, 'PUT', '/api/settings', { spacesMode: true })
+  await page.reload()
+  const projectID = (await state(page)).projects[0].id
+  const main = await page.evaluate(async (projectID) => (await (await fetch(`/api/project/${projectID}/spaces`)).json()).workspaces[0], projectID)
+  const made = (await call(page, 'POST', `/api/workspace/${main.id}/answer`, { text: 'Long?', screenID: main.screens[0].id, x: 0, y: 0 }) as any).artifact
+  const long = 'A review is useful when it spends human attention only on what tests, linters and type checkers cannot see, which is intent, design and the blast radius of a change.'
+  await call(page, 'PATCH', `/api/artifact/${made.id}`, { content: `<p>${long}</p><p>After.</p>` })
+  const paragraph = answers(page).frameLocator('iframe').locator('p').first()
+  await expect(paragraph).toContainText('blast radius')
+  await page.waitForTimeout(800)   // grown to its page
+  const at = (await paragraph.boundingBox())!
+  expect(at.height).toBeGreaterThan(30)   // two lines or more
+  await page.mouse.move(at.x + 2, at.y + 8)
+  await page.mouse.down()
+  await page.mouse.move(at.x + 120, at.y + 8, { steps: 6 })
+  await page.mouse.up()
+  const box = (await answers(page).getByTestId('quote-box').boundingBox())!
+  expect(box.y).toBeGreaterThanOrEqual(at.y + at.height - 1)
+})

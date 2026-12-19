@@ -31,8 +31,12 @@ export const PAGE_SCRIPT = `
 const look = () => setTimeout(() => {
   const picked = getSelection(), text = picked.toString().trim()
   if (!text) return parent.postMessage({ sloperator: 'select', text: '' }, '*')
-  const at = picked.getRangeAt(0).getBoundingClientRect()
-  parent.postMessage({ sloperator: 'select', text, x: at.left, y: at.bottom }, '*')
+  const range = picked.getRangeAt(0), at = range.getBoundingClientRect()
+  // Below the end of the paragraph, not the selection, so the box never covers the words after it.
+  const start = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement
+  const block = start && start.closest('p,li,td,th,blockquote,pre,h1,h2,h3,h4,h5,h6,dd,figcaption')
+  const end = block && block.contains(range.endContainer) ? Math.max(at.bottom, block.getBoundingClientRect().bottom) : at.bottom
+  parent.postMessage({ sloperator: 'select', text, x: at.left, y: end }, '*')
 })
 document.addEventListener('mouseup', look)
 document.addEventListener('dblclick', look)
