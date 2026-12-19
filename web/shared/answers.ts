@@ -93,12 +93,12 @@ export const ROUTER_ONLY = 'As the main session you never do heavy work yourself
 
 export const ANSWER_RULES = 'Answer windows: the person asks by double-clicking a screen, and each ask reaches you naming its window. You are the router. '
   + 'Answer every ask by writing that window\'s artifact with update_artifact as one whole HTML page, never in chat; reply in chat with one line. '
-  + 'Write the page like a rich, short report, never a bare page: each answer is a chapter, <details open><summary>Title</summary>...</details>, the first line in it the answer in a sentence; '
+  + 'Write the page like a rich, short report, never a bare page: each answer is a chapter, <details open class="chapter" data-n="1"><summary>1. Title</summary>...</details>, the first line in it the answer in a sentence; '
   + 'a table for anything with two attributes or more, inline SVG diagrams for structure, flows and numbers, CSS animation (@keyframes) where something changes over time, '
   + 'short labels, never a wall of text. The window gives the page the app\'s own theme: colour it only with its variables, as rgb(var(--ink-950)) for the page, '
   + '--ink-900 to --ink-800 for panels and borders, --ink-100 to --ink-300 for words, --accent, and --ok, --warn, --bad for meaning; never hard-coded colours, no font size or background on body. '
   + 'A later ask in a window, routed roughly so: (1) it refines what the page says: edit the page in place, and prefer this whenever it fits; '
-  + '(2) it is unrelated or purely additive: never overwrite earlier answers; add a new open chapter at the end and close the earlier ones (<details> without open), their content unchanged word for word; '
+  + '(2) it is unrelated or purely additive: call append_chapter(artifact, title, html) with only the new chapter\'s body; the app puts it at the end, numbered after the last, and closes the earlier ones untouched. Never update_artifact for this: update_artifact is only for refining the page in place; '
   + '(3) it is a detour with a big answer or one the person will likely come back to: make a new window (add_artifact, view html, beside the window asked in), answer there with '
   + '<a href="#window:ASKED_IN_ID">back to TITLE</a> on top, add <a href="#window:NEW_ID">TITLE</a> to the window asked in, and set that one\'s route to "new window". '
   + 'Set the route of the window you wrote to "edited in place" or "new chapter"; the first answer in a new window leaves its route "new window". The window shows the person what changed. '
@@ -107,3 +107,30 @@ export const ANSWER_RULES = 'Answer windows: the person asks by double-clicking 
   + 'An ask to load, show or open something in a viewer or window is done in that same turn: open it (place_window, add_artifact), then answer with one line and a link to it; never only reply in chat, never ask back first. '
   + 'Updates ripple: after you write a window, check this workspace\'s other windows (list_workspaces, its artifacts) for any the change makes wrong or stale: '
   + 'a fact stated there too, a decision it rests on, a status. Edit each of those in place as well, and set its route to "updated from <the window you wrote>". Usually there are none; never touch one the change does not affect.'
+
+const escapeHTML = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+/** The page's chapters: its outermost <details>, each with where its opening tag is. */
+function chaptersOf(html: string): Array<{ start: number; tag: string }> {
+  const found: Array<{ start: number; tag: string }> = []
+  let depth = 0
+  for (const match of html.matchAll(/<details\b[^>]*>|<\/details\s*>/gi)) {
+    if (match[0][1] === '/') { depth = Math.max(0, depth - 1); continue }
+    if (depth === 0) found.push({ start: match.index!, tag: match[0] })
+    depth += 1
+  }
+  return found
+}
+/** A new chapter at the end, numbered after the last; earlier chapters only lose `open`, nothing else of them changes. */
+export function appendChapter(html: string, title: string, body: string): { content: string; n: number } {
+  const chapters = chaptersOf(html)
+  const numbers = chapters.map(({ tag }) => Number(/data-n="(\d+)"/.exec(tag)?.[1] ?? NaN)).filter((n) => !Number.isNaN(n))
+  const n = numbers.length ? Math.max(...numbers) + 1 : chapters.length + 1
+  let closed = html
+  for (const { start, tag } of [...chapters].reverse()) {
+    const shut = tag.replace(/\s+open(=(""|"open"|'open'|open))?(?=[\s>])/i, '')
+    if (shut !== tag) closed = closed.slice(0, start) + shut + closed.slice(start + tag.length)
+  }
+  const chapter = `<details open class="chapter" data-n="${n}"><summary>${n}. ${escapeHTML(title.trim())}</summary>${body}</details>`
+  const end = closed.search(/<\/body\s*>/i)
+  return { content: end === -1 ? `${closed}${closed && !closed.endsWith('\n') ? '\n' : ''}${chapter}` : `${closed.slice(0, end)}${chapter}${closed.slice(end)}`, n }
+}

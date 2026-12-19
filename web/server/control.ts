@@ -864,6 +864,20 @@ CONTROL_OPERATIONS.push(
     },
   },
   {
+    name: 'append_chapter',
+    freeWhen: () => true,
+    description: 'Answers an unrelated or additive ask in an answer window: adds one chapter at the end of its page, numbered after the last, and closes the earlier chapters without changing them. '
+      + 'Give only the new chapter\'s title and its body html (the first line the answer in a sentence). It answers the ask, as update_artifact does; use update_artifact only to refine the page in place.',
+    inputSchema: { type: 'object', required: ['artifact', 'title', 'html'], properties: {
+      artifact: text('Artifact id, start of one, or its title.'), title: text('The chapter\'s title, without a number.'), html: text('The chapter\'s body, html.'),
+    } },
+    run: async (args, context) => {
+      const artifact = artifactOf(context, args.artifact)
+      const { artifact: changed, chapter } = await context.call('POST', `/api/artifact/${artifact.id}/chapter`, { title: String(args.title ?? ''), html: String(args.html ?? '') })
+      return { chapter, ...describeArtifact(changed) }
+    },
+  },
+  {
     name: 'read_asks',
     readOnly: true,
     description: 'The window index and the person\'s own words: every window of a workspace that was asked in, in the order asked, with each ask (and the words it quoted), '

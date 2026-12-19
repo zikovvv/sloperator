@@ -8,7 +8,7 @@ import {
   type Artifact, type ArtifactRun, type ArtifactView, type CardColumn, type Rect, type SessionRole, type WindowKind, type Workspace,
 } from '../shared/spaces.ts'
 import { numberOf } from '../shared/artifactView.ts'
-import { ANSWER_RULES, ROUTER_ONLY, WINDOWS_ONLY, answerRect, askMessage, askTitle, currentAsk, isAnswer, QUOTE_MAX, ROUTE_MAX, failure, thinking, withVersion, type Ask } from '../shared/answers.ts'
+import { ANSWER_RULES, ROUTER_ONLY, WINDOWS_ONLY, answerRect, appendChapter, askMessage, askTitle, currentAsk, isAnswer, QUOTE_MAX, ROUTE_MAX, failure, thinking, withVersion, type Ask } from '../shared/answers.ts'
 import { setBrief } from '../shared/brief.ts'
 import { isDue, runCommand } from './artifacts.ts'
 import { SHOTS, type AppState } from './state.ts'
@@ -201,7 +201,7 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
   const blockReason = (artifacts: Artifact[]) => artifacts.map((artifact) => {
     const ask = currentAsk(artifact)!
     const quoted = ask.quote ? `\n> ${ask.quote.split('\n').join('\n> ')}\n` : ''
-    return `Ask ${artifact.asks!.indexOf(ask) + 1} on window "${artifact.title}" (artifact ${artifact.id}) is not answered. Answer in a window: update this one with update_artifact, or create a new one with add_artifact beside ${artifact.id}; the person never reads your transcript.${quoted}\nThe ask: ${ask.text}`
+    return `Ask ${artifact.asks!.indexOf(ask) + 1} on window "${artifact.title}" (artifact ${artifact.id}) is not answered. Answer in a window: refine this one with update_artifact, add a chapter at its end with append_chapter, or create a new one with add_artifact beside ${artifact.id}; the person never reads your transcript.${quoted}\nThe ask: ${ask.text}`
   }).join('\n\n')
   const nudges = new Map<string, number>()
   /** How often a turn may end with an ask still open before it is given up on. */
@@ -719,6 +719,19 @@ export function mountSpaces(app: express.Express, deps: SpacesDeps) {
     } catch (error) {
       fail(response, 400, (error as Error).message)
     }
+  })
+
+  /** A new chapter at the end of an answer window: the earlier ones close and stay as they were, and its ask is answered. */
+  app.post('/api/artifact/:id/chapter', (request, response) => {
+    const artifact = artifactOf(request.params.id)
+    if (!artifact) return fail(response, 404, 'No such artifact')
+    const title = text(request.body.title), body = typeof request.body.html === 'string' ? request.body.html : ''
+    if (!title || !body.trim()) return fail(response, 400, 'A chapter needs a title and html.')
+    const { content, n } = appendChapter(artifact.content, title, body)
+    const at = Date.now()
+    artifactChanged({ ...artifact, content, view: 'html', route: 'new chapter', ...withVersion(artifact, content, at), updatedAt: at })
+    answerAsk(artifact.id)
+    response.json({ artifact: artifactOf(artifact.id), chapter: n })
   })
 
   app.delete('/api/artifact/:id', (request, response) => {
