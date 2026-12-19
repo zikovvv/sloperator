@@ -1,5 +1,5 @@
 // A Claude with vision looks at every screenshot of the look check; one FAIL blocks promotion (scripts/prod.sh).
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { CLI_ENV, MODEL } from './setup.ts'
@@ -18,31 +18,26 @@ const flowFailed = process.argv[3] !== undefined && process.argv[3] !== '0'
 const steps: Array<{ step: string; file: string; expect: string; must?: string[] }> = existsSync(join(dir, 'steps.json')) ? JSON.parse(readFileSync(join(dir, 'steps.json'), 'utf8')) : []
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim()
 
-let said = ''
-if (steps.length) {
-  const prompt = `You are a strict visual reviewer of an app's screenshots. ${DESIGN}
+// One call per screenshot: judged together, the model mixed up which screenshot was which.
+const judgeOne = (step: (typeof steps)[number]) => new Promise<{ step: string; file: string; verdict: string; reason: string }>((done) => {
+  const prompt = `You are a strict visual reviewer of an app's screenshot. ${DESIGN}
 
-Read each screenshot below with the Read tool and judge it against the rules above and its own expectation. Fail anything that looks broken:
-blank or white areas, stuck states, overflow or clipping, unreadable contrast, stacks of noise, missing controls, or a mismatch with the design.
-${steps.map((step) => `- step "${step.step}", file ${step.file}: ${step.expect}${step.must?.length ? `\n  Must be visible, each one: ${step.must.map((item) => `[${item}]`).join(' ')}` : ''}`).join('\n')}
+Read the screenshot ${step.file} with the Read tool (only that file) and judge it against the rules above and its expectation: ${step.expect}
+${step.must?.length ? `Must be visible, each one: ${step.must.map((item) => `[${item}]`).join(' ')}\n` : ''}Fail anything that looks broken: blank or white areas, stuck states, overflow or clipping, unreadable contrast, stacks of noise, missing controls, or a mismatch with the design.
+Be strict. Check every "must be visible" item one by one: if any is missing, cut off or unreadable, it FAILS and the reason names what is missing.
+Never PASS while noting that something it needs is not there.
 
-Be strict. Check every "must be visible" item one by one: if any is missing, cut off or unreadable, the step FAILS and the reason names what is missing.
-Never PASS a step while noting that something it needs is not there.
-
-Answer with exactly one line per step and nothing else, in this form:
-PASS <step> | <one short reason>
-FAIL <step> | <one short reason>`
-  try {
-    said = execFileSync('claude', ['-p', prompt, '--model', MODEL, '--allowedTools', 'Read', '--add-dir', dir], { encoding: 'utf8', timeout: 300_000, maxBuffer: 1 << 22, env: CLI_ENV })
-  } catch (error) {
-    said = `(the judge did not run: ${String((error as Error).message).slice(0, 300)}; run \`claude\`, then /login, if it is signed out)`
-  }
-}
-const lines = said.split('\n').map((line) => line.match(/^\s*\**\s*(PASS|FAIL)\**\s+"?([\w-]+)"?\s*\|\s*(.+)$/)).filter((match) => match !== null)
-const judged = steps.map((step) => {
-  const line = lines.find((match) => match[2] === step.step)
-  return { step: step.step, file: step.file, verdict: line?.[1] ?? 'FAIL', reason: line?.[3].trim() ?? `no verdict from the judge: ${said.slice(0, 200)}` }
+Answer with exactly one line and nothing else, in this form:
+PASS ${step.step} | <one short reason>
+FAIL ${step.step} | <one short reason>`
+  execFile('claude', ['-p', prompt, '--model', MODEL, '--allowedTools', 'Read', '--add-dir', dir], { encoding: 'utf8', timeout: 300_000, maxBuffer: 1 << 22, env: CLI_ENV }, (error, said) => {
+    const line = String(said ?? '').split('\n').map((text) => text.match(/^\s*\**\s*(PASS|FAIL)\**\s+"?([\w-]+)"?\s*\|\s*(.+)$/)).find((match) => match?.[2] === step.step)
+    const why = error ? `the judge did not run: ${String(error.message).slice(0, 200)}; run \`claude\`, then /login, if it is signed out` : `no verdict from the judge: ${String(said).slice(0, 200)}`
+    done({ step: step.step, file: step.file, verdict: line?.[1] ?? 'FAIL', reason: line?.[3].trim() ?? why })
+  })
 })
+const judged: Array<{ step: string; file: string; verdict: string; reason: string }> = []
+for (let at = 0; at < steps.length; at += 5) judged.push(...await Promise.all(steps.slice(at, at + 5).map(judgeOne)))
 if (flowFailed) judged.push({ step: 'flow', file: '', verdict: 'FAIL', reason: 'the flow stopped before its last step: see the Playwright output above' })
 if (!judged.length) judged.push({ step: 'flow', file: '', verdict: 'FAIL', reason: 'no screenshots were taken' })
 const pass = judged.every((entry) => entry.verdict === 'PASS')

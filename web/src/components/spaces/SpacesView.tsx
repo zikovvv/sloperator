@@ -17,7 +17,7 @@ import { BriefCard } from './Brief.tsx'
 import { SessionsPanel } from './SessionsPanel.tsx'
 import { Tickets, WorkerWindow } from './WorkerWindow.tsx'
 import { AnswerWindow, AskBox, AskField, QUOTE_TYPE } from './AnswerWindow.tsx'
-import { asksHere, grownRect } from '../../../shared/answers.ts'
+import { asksHere, clearOf, grownRect } from '../../../shared/answers.ts'
 import { readStored, writeStored } from '../../lib/resizable.ts'
 import { setInView } from '../../lib/notice.ts'
 import { quiet } from '../../lib/quiet.ts'
@@ -487,7 +487,7 @@ export function SpacesView({ project, projects, worktrees, sessions, running, as
           // It fits itself to each new page, only ever growing, until the person resizes it.
           const grow = (page: { w: number; h: number }) => {
             const box = stage.current!.getBoundingClientRect()
-            const rect = grownRect(window, page, { w: box.width, h: box.height })
+            const rect = clearOf(grownRect(window, page, { w: box.width, h: box.height }), screen!.windows.filter((other) => other.id !== window.id))
             if (rect.x !== window.x || rect.y !== window.y || rect.w !== window.w || rect.h !== window.h) void op({ op: 'move_window', id: window.id, ...rect })
           }
           return <AnswerWindow artifact={artifact} onArchive={() => void op({ op: 'close_window', id: window.id })} onGrow={sizedByHand(window.id) ? undefined : grow} onOpen={openArtifact} />

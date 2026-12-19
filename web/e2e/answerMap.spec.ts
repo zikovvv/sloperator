@@ -98,11 +98,11 @@ test('an answer window fits itself to each new page, only growing, until the per
   await expect.poll(height).toBeGreaterThan(first + 80)
   const grown = await settled()
   // Pulled smaller by hand, it stays as it was left.
-  const grip = frame.getByLabel('Resize from the bottom', { exact: true })
+  const grip = frame.getByLabel('Resize from the top', { exact: true })
   const at = (await grip.boundingBox())!
   await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
   await page.mouse.down()
-  await page.mouse.move(at.x + at.width / 2, at.y - 120, { steps: 6 })
+  await page.mouse.move(at.x + at.width / 2, at.y + 120, { steps: 6 })
   await page.mouse.up()
   await expect.poll(height).toBeLessThan(grown - 60)
   const left = await height()
